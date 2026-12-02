@@ -177,9 +177,13 @@ function Alerts() {
   const [seenTick, setSeenTick] = useState(0);
   const seen = readSeen();
   const notices = list.filter((a) => a.level === 'notice');
+  const personal = list.filter((a) => a.level === 'personal');
+  const unreadP = personal.filter((a) => !a.read_at);
+  const taskAlerts = list.filter((a) => !['notice', 'personal'].includes(a.level));
   const unseen = notices.filter((n) => !seen.includes(n.notice_id) && n.created_by !== me?.id);
   const markSeen = () => { try { localStorage.setItem('notices-seen', JSON.stringify([...new Set([...readSeen(), ...notices.map((n) => n.notice_id)])].slice(-200))); } catch { /* */ } setSeenTick(seenTick + 1); };
-  const countBadge = list.length - notices.length + unseen.length;
+  const countBadge = taskAlerts.length + unseen.length + unreadP.length;
+  const readPersonal = () => { if (unreadP.length) api('/notifications/read', { method: 'POST' }).then(() => emitLocal()).catch(() => {}); };
   // aviso na hora do lembrete (toast + notificação do navegador, uma vez por lembrete)
   useTick(30000);
   useEffect(() => {
@@ -195,6 +199,15 @@ function Alerts() {
       toast(`🔔 Lembrete: ${r.title}`, 'info');
       try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification('Lembrete', { body: r.title }); } catch { /* */ }
     }
+    for (const n of unreadP) {
+      const key = `pn-toast-${n.pn_id}`;
+      let shown = false;
+      try { shown = !!localStorage.getItem(key); } catch { /* */ }
+      if (shown) continue;
+      try { localStorage.setItem(key, '1'); } catch { /* */ }
+      toast(`${n.title}${n.body ? ' — ' + n.body : ''}`, 'info');
+      try { if (typeof Notification !== 'undefined' && Notification.permission === 'granted') new Notification(n.title, { body: n.body || '' }); } catch { /* */ }
+    }
     for (const n of unseen) {
       const key = `notice-toast-${n.notice_id}`;
       let shown = false;
@@ -207,13 +220,23 @@ function Alerts() {
   });
   return (
     <div className="alerts">
-      <button className="icon-btn" onClick={() => { if (!open) markSeen(); setOpen(!open); }} aria-label="Alertas">
-        <Icon name="bell" />{countBadge > 0 && <span className={'badge' + (overdue ? ' red' : unseen.length ? ' green' : '')}>{countBadge}</span>}
+      <button className="icon-btn" onClick={() => { if (!open) { markSeen(); readPersonal(); } setOpen(!open); }} aria-label="Alertas">
+        <Icon name="bell" />{countBadge > 0 && <span className={'badge' + (unreadP.length || overdue ? ' red' : unseen.length ? ' green' : '')}>{countBadge}</span>}
       </button>
       {open && (
         <>
           <div className="click-away" onClick={() => setOpen(false)} />
           <div className="dropdown alerts-list">
+            {personal.length > 0 && (<>
+              <h4>Para você</h4>
+              {personal.map((n) => (
+                <button key={'p' + n.pn_id} className={'alert-item' + (n.read_at ? '' : ' unread')} onClick={() => { if (n.link) navigate(n.link); setOpen(false); }}>
+                  <span className={'dot ' + (n.pn_kind === 'nudge' ? 'overdue' : 'notice')} />
+                  <span className="grow"><b>{n.title}</b><small>{n.body}</small>
+                    <small>{new Date(n.created_at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></span>
+                </button>
+              ))}
+            </>)}
             {notices.length > 0 && (<>
               <h4>Avisos do time</h4>
               {notices.map((n) => (
@@ -225,8 +248,15 @@ function Alerts() {
               ))}
             </>)}
             <h4>Alertas de prazo</h4>
-            {list.length === notices.length && <p className="muted pad">Nenhuma tarefa vencida ou próxima do vencimento.</p>}
-            {list.filter((a) => a.level !== 'notice').map((a) => (
+            {!taskAlerts.length && <p className="muted pad">Nenhuma tarefa vencida ou próxima do vencimento.</p>}
+            {taskAlerts.filter((a) => a.kind === 'ptask').map((a) => (
+              <button key={'pt' + a.ptask_id} className="alert-item" onClick={() => { navigate(`/projetos/${a.project_id}`); setOpen(false); }}>
+                <span className={'dot ' + a.level} />
+                <span className="grow"><b>{a.title}</b><small>{LABEL[a.level] === 'Não realizada' ? 'Atrasada' : LABEL[a.level]} · prazo {fmtDate(a.due_date)} · projeto {a.project_name}</small></span>
+                <span className="pill xs" style={{ background: '#579bfc' }}>Projeto</span>
+              </button>
+            ))}
+            {taskAlerts.filter((a) => a.kind !== 'ptask').map((a) => (
               <button key={(a.level === 'reminder' ? 'r' : 't') + (a.note_id || a.id)} className="alert-item" onClick={() => { if (a.id) openTask(a.id); setOpen(false); }}>
                 <span className={'dot ' + a.level} />
                 <span className="grow">

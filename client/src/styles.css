@@ -1086,3 +1086,38 @@ table.sheet.pj-ad-table { table-layout: auto; width: 100%; }
 .ava-stack i { font-style: normal; font-size: 11px; margin-left: 9px; color: var(--muted); }
 .ass-menu { min-width: 220px; gap: 4px; padding: 8px 10px; }
 .ass-menu label { display: flex; align-items: center; gap: 6px; }
+
+/* kanban + cobrança */
+.pj-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.wa-btn { color: #128c4a; border-color: #b7e4c7; }
+.wa-btn:hover { background: #effaf3; }
+a.btn.wa-solid { background: #25d366; border-color: #1fb457; color: #fff; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.wa-text { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: #f7fbf8; }
+.kanban { display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr)); gap: 12px; margin-bottom: 14px; align-items: start; }
+.kcol { background: #f3f4f8; border-radius: 10px; border-top: 4px solid var(--kc); padding: 8px; min-height: 200px; transition: background .1s; }
+.kcol.over { background: #e6f0fd; }
+.kcol-head { display: flex; align-items: center; gap: 8px; padding: 2px 4px 8px; }
+.kcol-head span { background: #fff; border-radius: 10px; padding: 0 8px; font-size: 12px; font-weight: 700; }
+.kcol-body { display: flex; flex-direction: column; gap: 8px; }
+.kcard { background: #fff; border: 1px solid #e3e6ee; border-radius: 8px; padding: 8px 10px; cursor: grab; display: flex; flex-direction: column; gap: 5px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.kcard:hover { border-color: #c5ccdb; }
+.kcard.is-late { border-left: 4px solid #e2445c; }
+.kcard b { font-size: 13.5px; font-weight: 600; }
+.kcard b.strike { text-decoration: line-through; color: #9aa0b4; }
+.kstage { align-self: flex-start; font-size: 10.5px; background: #eef2fb; color: #3d5a99; border-radius: 8px; padding: 0 7px; }
+.kn { font-size: 11.5px; white-space: pre-wrap; }
+.kfoot { display: flex; align-items: center; gap: 6px; }
+.kmove { display: none; gap: 8px; align-items: center; border-top: 1px dashed #eceef3; padding-top: 5px; }
+.kcard:hover .kmove { display: flex; }
+.kmove input { font-size: 11.5px; padding: 1px 4px; margin-left: auto; }
+.kempty { text-align: center; padding: 18px 0; }
+.due-chip { font-size: 11px; border-radius: 9px; padding: 1px 7px; background: #f1f2f6; color: #4b5064; white-space: nowrap; }
+.due-chip.late { background: #fde5e8; color: #c22b43; font-weight: 700; }
+.due-chip.today { background: #fff1dc; color: #a35b00; font-weight: 700; }
+.due-chip.ok { background: #dcf7ea; color: #037f4c; }
+.icon-mini.nudge { font-size: 13px; }
+.alert-item.unread { background: #fff7e8; }
+@media (max-width: 900px) { .kanban { grid-template-columns: 1fr; } }
+.kcol-head b { color: #323338; font-size: 13.5px; }
+.kcol-head span { color: #323338; }
+.alert-item .grow small { display: block; }

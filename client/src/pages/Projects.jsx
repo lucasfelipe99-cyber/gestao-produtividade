@@ -29,6 +29,7 @@ export default function Projects() {
   const [st, setSt] = useState('ativos');
   const [owner, setOwner] = useState('');
   const [creating, setCreating] = useState(false);
+  const [wa, setWa] = useState(false);
   const nav = useNavigate();
   if (!data) return <Loading />;
   const list = data.filter((p) => (!biz || p.business_id === Number(biz))
@@ -39,7 +40,10 @@ export default function Projects() {
     <div>
       <div className="page-head">
         <div><h1>Projetos</h1><p className="muted">Projetos por cliente: etapas, tarefas com responsável e prazo, e os anúncios envolvidos</p></div>
-        <button className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Novo projeto</button>
+        <div className="row gap-s">
+          <button className="btn wa-btn" onClick={() => setWa(true)}><WaIcon /> Cobrança no WhatsApp</button>
+          <button className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Novo projeto</button>
+        </div>
       </div>
       <div className="ads-kpis" style={{ marginBottom: 12 }}>
         <div className="kp"><small>Projetos ativos</small><b>{active.length}</b></div>
@@ -79,6 +83,7 @@ export default function Projects() {
         )}
       </>)}
       {creating && <NewProject onClose={() => setCreating(false)} people={people} onCreated={(id) => nav(`/projetos/${id}`)} />}
+      {wa && <WhatsCobranca onClose={() => setWa(false)} people={people} business={biz} />}
     </div>
   );
 }
@@ -150,6 +155,10 @@ export function ProjectDetail() {
   const sales = useData('/sales/summary');
   const [linking, setLinking] = useState(false);
   const [newStage, setNewStage] = useState('');
+  const [view, setView] = useState(() => { try { return localStorage.getItem(`pj.view.${me.id}`) || 'lista'; } catch { return 'lista'; } });
+  const changeView = (v) => { setView(v); try { localStorage.setItem(`pj.view.${me.id}`, v); } catch { /* */ } };
+  const [wa, setWa] = useState(false);
+  const nudgeAll = async () => { const r = await call(`/projects/${p.id}/nudge`, 'POST'); if (r) toast(r.notified ? `Cobrança enviada no sistema para ${r.notified} pessoa(s)` : 'Ninguém com tarefa atrasada ou vencendo hoje', r.notified ? 'success' : 'info'); };
   const nav = useNavigate();
   const call = async (path, method, body) => { try { const r = await api(path, { method, body }); emitLocal(); return r; } catch (e) { toast(e.message, 'error'); reload(); return null; } };
   const canManage = p && (isAdmin || p.owner_id === me.id || p.created_by === me.id);
@@ -188,6 +197,13 @@ export function ProjectDetail() {
       <textarea className="pj-desc" placeholder="Descrição / objetivo do projeto…" defaultValue={p.description || ''} disabled={!canManage} rows={2}
         onBlur={(e) => e.target.value !== (p.description || '') && call(`/projects/${p.id}`, 'PATCH', { description: e.target.value })} />
 
+      <div className="pj-toolbar">
+        <div className="mini-seg"><button className={view === 'lista' ? 'on' : ''} onClick={() => changeView('lista')}>Lista por etapa</button><button className={view === 'kanban' ? 'on' : ''} onClick={() => changeView('kanban')}>Kanban</button></div>
+        <span className="grow" />
+        <button className="btn sm" onClick={nudgeAll} title="Manda uma notificação no sistema para quem tem tarefa atrasada ou vencendo hoje"><Icon name="bell" size={14} /> Cobrar atrasadas no sistema</button>
+        <button className="btn sm wa-btn" onClick={() => setWa(true)}><WaIcon /> Cobrança no WhatsApp</button>
+      </div>
+      {view === 'kanban' ? <Kanban p={p} people={people} call={call} /> : (
       <div className="pj-stages-list">
         {stages.map((s, si) => {
           const ts = p.tasks.filter((t) => (t.stage_id || null) === s.id);
@@ -212,7 +228,7 @@ export function ProjectDetail() {
           <input placeholder="+ Nova etapa (Enter)" value={newStage} onChange={(e) => setNewStage(e.target.value)}
             onKeyDown={async (e) => { if (e.key === 'Enter' && newStage.trim()) { await call(`/projects/${p.id}/stages`, 'POST', { name: newStage }); setNewStage(''); } }} />
         </div>
-      </div>
+      </div>)}
 
       <div className="card pad pj-ads">
         <div className="row gap wrap" style={{ marginBottom: 8 }}>
@@ -245,6 +261,7 @@ export function ProjectDetail() {
         )}
         {linked.length > 0 && <p className="muted small" style={{ margin: '6px 0 0' }}>O checklist é marcado na aba Anúncios — aqui é só o acompanhamento.</p>}
       </div>
+      {wa && <WhatsCobranca onClose={() => setWa(false)} people={people} project={p} />}
       {linking && <LinkAds p={p} ads={ads.data} onClose={() => setLinking(false)} channels={channels} />}
     </div>
   );
@@ -267,6 +284,7 @@ function TaskRow({ t, people, call, stages }) {
       <input type="date" className={'pj-date' + (isLate ? ' late' : '')} value={t.due_date || ''} title={isLate ? 'Atrasada' : 'Prazo'} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
       <select className="cell-sel pj-move" value="" title="Mover para outra etapa" onChange={(e) => e.target.value && call(`/project-tasks/${t.id}`, 'PATCH', { stage_id: e.target.value })}>
         <option value="">⇄</option>{stages.filter((s) => s.id !== t.stage_id).map((s) => <option key={s.id} value={s.id}>Mover para: {s.name}</option>)}</select>
+      {t.status !== 'done' && (t.assignee_ids || []).length > 0 && <NudgeBtn t={t} />}
       <button className="icon-mini" title="Observações" onClick={() => setOpen(!open)}>✎</button>
       <button className="icon-mini" title="Excluir tarefa" onClick={() => confirm('Excluir esta tarefa?') && call(`/project-tasks/${t.id}`, 'DELETE')}>✕</button>
     </div>
@@ -340,5 +358,130 @@ function Assignees({ ids, people, onChange }) {
         </div>
       )}
     </span>
+  );
+}
+
+const WaIcon = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.8 11.9 11.9 0 0 0 4.6 4c1.7.7 2.3.8 3.2.7.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.5-.3z"/></svg>;
+
+function NudgeBtn({ t }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    try { const r = await api(`/project-tasks/${t.id}/nudge`, { method: 'POST', body: {} }); toast(r.notified ? `Cobrança enviada para ${r.notified} pessoa(s)` : 'Você é o único responsável por esta tarefa', r.notified ? 'success' : 'info'); }
+    catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  return <button className="icon-mini nudge" disabled={busy} title="Cobrar os responsáveis (notificação no sistema)" onClick={go}>🔔</button>;
+}
+
+// ---------------- Kanban ----------------
+const KCOLS = [['todo', 'A fazer', '#c4c4c4'], ['doing', 'Fazendo', '#fdab3d'], ['done', 'Feito', '#00c875']];
+function dueChip(d, st) {
+  if (!d) return null;
+  const t = today();
+  const cls = st === 'done' ? 'ok' : d < t ? 'late' : d === t ? 'today' : '';
+  const label = st !== 'done' && d < t ? `Atrasada · ${fmtDate(d)}` : d === t && st !== 'done' ? 'Vence hoje' : fmtDate(d);
+  return <span className={'due-chip ' + cls}>📅 {label}</span>;
+}
+function Kanban({ p, people, call }) {
+  const [drag, setDrag] = useState(null);
+  const [over, setOver] = useState(null);
+  const [who, setWho] = useState('');
+  const [stage, setStage] = useState('');
+  const name = (id) => people.find((x) => x.id === id)?.name || '?';
+  const tasks = p.tasks.filter((t) => (!who || (who === 'none' ? !(t.assignee_ids || []).length : (t.assignee_ids || []).includes(Number(who)))) && (!stage || String(t.stage_id) === stage));
+  const sortT = (a, b) => (a.due_date || '9999') .localeCompare(b.due_date || '9999') || a.position - b.position;
+  const drop = (st) => { if (drag && drag.status !== st) call(`/project-tasks/${drag.id}`, 'PATCH', { status: st }); setDrag(null); setOver(null); };
+  return (
+    <div>
+      <div className="row gap-s wrap" style={{ marginBottom: 8 }}>
+        <select className="sm" value={who} onChange={(e) => setWho(e.target.value)}><option value="">Todas as pessoas</option><option value="none">Sem responsável</option>{people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        <select className="sm" value={stage} onChange={(e) => setStage(e.target.value)}><option value="">Todas as etapas</option>{p.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+        <span className="muted small">Arraste os cartões entre as colunas. Ordenados pelo prazo.</span>
+      </div>
+      <div className="kanban">
+        {KCOLS.map(([st, label, color]) => {
+          const list = tasks.filter((t) => t.status === st).sort(sortT);
+          return (
+            <div key={st} className={'kcol' + (over === st ? ' over' : '')} style={{ '--kc': color }}
+              onDragOver={(e) => { e.preventDefault(); setOver(st); }} onDragLeave={() => setOver(null)} onDrop={() => drop(st)}>
+              <div className="kcol-head"><b>{label}</b><span>{list.length}</span>{st !== 'done' && <small className="late">{list.filter((t) => late(t.due_date, t.status)).length || ''}{list.some((t) => late(t.due_date, t.status)) ? ' atrasada(s)' : ''}</small>}</div>
+              <div className="kcol-body">
+                {list.map((t) => {
+                  const ids = t.assignee_ids || [];
+                  const stg = p.stages.find((s) => s.id === t.stage_id);
+                  return (
+                    <div key={t.id} className={'kcard' + (late(t.due_date, t.status) ? ' is-late' : '')} draggable onDragStart={() => setDrag(t)} onDragEnd={() => { setDrag(null); setOver(null); }}>
+                      {stg && <span className="kstage">{stg.name}</span>}
+                      <b className={t.status === 'done' ? 'strike' : ''}>{t.title}</b>
+                      {t.notes && <small className="muted kn">{t.notes}</small>}
+                      <div className="kfoot">
+                        {dueChip(t.due_date, t.status)}
+                        <span className="grow" />
+                        {t.status !== 'done' && ids.length > 0 && <NudgeBtn t={t} />}
+                        <span className="ava-stack" title={ids.map(name).join(', ')}>{ids.slice(0, 3).map((id) => <Avatar key={id} name={name(id)} id={id} size={22} />)}{ids.length > 3 && <i>+{ids.length - 3}</i>}</span>
+                      </div>
+                      <div className="kmove">
+                        {KCOLS.filter(([k]) => k !== st).map(([k, l]) => <button key={k} className="link small" onClick={() => call(`/project-tasks/${t.id}`, 'PATCH', { status: k })}>→ {l}</button>)}
+                        <input type="date" value={t.due_date || ''} title="Prazo" onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
+                      </div>
+                    </div>
+                  );
+                })}
+                {!list.length && <p className="muted small kempty">Arraste uma tarefa para cá</p>}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- cobrança pronta para o grupo do WhatsApp ----------------
+function WhatsCobranca({ onClose, people, project, business }) {
+  const { businesses } = useApp();
+  const [days, setDays] = useState(3);
+  const [biz, setBiz] = useState(business || '');
+  const qs = project ? `project=${project.id}` : biz ? `business=${biz}` : '';
+  const { data } = useData(`/project-due-tasks?days=${days}${qs ? '&' + qs : ''}`);
+  const [edited, setEdited] = useState(null);
+  const name = (id) => (people.find((x) => x.id === id)?.name || '?').split(' ')[0];
+  const t0 = today();
+  const text = useMemo(() => {
+    if (!data) return '';
+    const hoje = `${t0.slice(8, 10)}/${t0.slice(5, 7)}`;
+    const groups = new Map();
+    for (const t of data) {
+      const ids = t.assignee_ids?.length ? t.assignee_ids : [0];
+      for (const id of ids) { const l = groups.get(id) || []; l.push(t); groups.set(id, l); }
+    }
+    const title = project ? `${project.name} (${project.business_name})` : biz ? `Projetos — ${businesses.find((b) => b.id === Number(biz))?.name}` : 'Projetos';
+    if (!data.length) return `✅ *${title}*\nNenhuma tarefa atrasada ou vencendo até ${days ? `daqui ${days} dia(s)` : 'hoje'}. Bom trabalho, time!`;
+    const line = (t) => {
+      const icon = t.due_date < t0 ? '🔴' : t.due_date === t0 ? '🟡' : '⚪';
+      const when = t.due_date < t0 ? `atrasada desde ${fmtDate(t.due_date)}` : t.due_date === t0 ? 'vence hoje' : `vence ${fmtDate(t.due_date)}`;
+      return `${icon} ${t.title} — _${when}_${project ? '' : ` · ${t.project_name}`}`;
+    };
+    const order = [...groups.keys()].sort((a, b) => (a === 0) - (b === 0) || name(a).localeCompare(name(b)));
+    const late = data.filter((t) => t.due_date < t0).length, hj = data.filter((t) => t.due_date === t0).length;
+    let out = `📋 *Cobrança — ${title}*\n_${hoje}_ · 🔴 ${late} atrasada(s) · 🟡 ${hj} para hoje\n`;
+    for (const id of order) out += `\n*${id === 0 ? 'Sem responsável' : name(id)}*\n${groups.get(id).map(line).join('\n')}\n`;
+    out += `\nAtualizem no sistema quando concluírem 🙏\n${window.location.origin}${project ? `/projetos/${project.id}` : '/projetos'}`;
+    return out;
+  }, [data, days, project, biz]); // eslint-disable-line
+  const msg = edited ?? text;
+  const copy = async () => { try { await navigator.clipboard.writeText(msg); toast('Mensagem copiada — cole no grupo do WhatsApp', 'success'); } catch { toast('Não consegui copiar — selecione o texto e copie', 'error'); } };
+  return (
+    <Modal title="Cobrança no WhatsApp" onClose={onClose} wide
+      footer={<><button className="btn" onClick={onClose}>Fechar</button><button className="btn" onClick={copy}>Copiar mensagem</button>
+        <a className="btn primary wa-solid" href={`https://wa.me/?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer"><WaIcon /> Abrir no WhatsApp</a></>}>
+      <p className="muted small" style={{ marginTop: 0 }}>O sistema monta a cobrança com as tarefas de cada pessoa. Clique em <b>Abrir no WhatsApp</b> e escolha o grupo do time (ou copie e cole). Dá para editar o texto antes.</p>
+      <div className="row gap wrap" style={{ marginBottom: 8 }}>
+        {!project && <select value={biz} onChange={(e) => { setBiz(e.target.value); setEdited(null); }}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
+        <div className="mini-seg">{[[0, 'Atrasadas e hoje'], [3, '+ próximos 3 dias'], [7, '+ próximos 7 dias']].map(([d, l]) => <button key={d} className={days === d ? 'on' : ''} onClick={() => { setDays(d); setEdited(null); }}>{l}</button>)}</div>
+        {edited != null && <button className="link small" onClick={() => setEdited(null)}>Desfazer edições</button>}
+      </div>
+      {!data ? <Loading /> : <textarea className="wa-text" rows={16} value={msg} onChange={(e) => setEdited(e.target.value)} />}
+    </Modal>
   );
 }

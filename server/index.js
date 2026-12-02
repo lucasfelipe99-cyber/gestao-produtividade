@@ -2299,9 +2299,21 @@ app.get('/api/alerts', wrap(async (req, res) => {
   const notices = canTab(u, 'tarefas') ? await many(
     `SELECT n.id AS notice_id, n.kind AS notice_kind, n.title, n.body, n.group_id, n.created_by, n.created_at, 'notice' AS level, 'notice' AS kind
      FROM team_notices n WHERE n.company_id=$1 AND n.created_at > now() - interval '3 days' ORDER BY n.created_at DESC LIMIT 20`, [u.company_id]) : [];
+  // notificações pessoais (cobranças, inclusão em tarefa) e tarefas de projeto com prazo
+  const personal = await many(`SELECT id AS pn_id, kind AS pn_kind, title, body, link, created_at, read_at, created_by, 'personal' AS level, 'personal' AS kind
+    FROM user_notifications WHERE user_id=$1 AND (read_at IS NULL OR created_at > now() - interval '3 days') ORDER BY created_at DESC LIMIT 30`, [u.id]);
+  const ptasks = await many(`SELECT t.id AS ptask_id, t.title, t.due_date, p.id AS project_id, p.name AS project_name, 'ptask' AS kind,
+      CASE WHEN t.due_date < $2 THEN 'overdue' WHEN t.due_date = $2 THEN 'today' ELSE 'tomorrow' END AS level
+    FROM project_tasks t JOIN projects p ON p.id=t.project_id AND NOT p.archived AND p.status NOT IN ('concluido','cancelado')
+    WHERE p.company_id=$1 AND $4 = ANY(t.assignee_ids) AND t.status<>'done' AND t.due_date <= $3 ORDER BY t.due_date LIMIT 30`, [u.company_id, today, tomorrow, u.id]);
   // a tarefa do lembrete já aparece como lembrete: evita duplicar
   const ids = new Set(reminders.map((r) => r.id));
-  res.json([...notices, ...reminders, ...rows.filter((r) => !ids.has(r.id))]);
+  res.json([...personal, ...notices, ...reminders, ...ptasks, ...rows.filter((r) => !ids.has(r.id))]);
+}));
+
+app.post('/api/notifications/read', wrap(async (req, res) => {
+  await q('UPDATE user_notifications SET read_at=now() WHERE user_id=$1 AND read_at IS NULL', [req.user.id]);
+  res.json({ ok: true });
 }));
 
 // ---------- histórico ----------

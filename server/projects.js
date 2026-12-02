@@ -51,6 +51,13 @@ export function registerProjects(app, { requireTab }) {
     const ok = (await db.query('SELECT id FROM users WHERE company_id=$1 AND id = ANY($2::int[])', [u.company_id, ids])).rows.map((r) => r.id);
     return ids.filter((x) => ok.includes(x));
   };
+  // notificação pessoal (sino) para cada pessoa
+  const notify = async (db, u, userIds, kind, title, body, link) => {
+    for (const id of [...new Set(userIds)].filter((x) => x && x !== u.id)) {
+      await db.query('INSERT INTO user_notifications (company_id, user_id, kind, title, body, link, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)', [u.company_id, id, kind, title, body, link, u.id]);
+    }
+  };
+  const fmtD = (d) => (d ? `${String(d).slice(8, 10)}/${String(d).slice(5, 7)}` : null);
   const touch = (db, id) => db.query('UPDATE projects SET updated_at=now() WHERE id=$1', [id]);
   const done = (u) => { broadcast(u.company_id, { type: 'projects' }); };
 
@@ -192,8 +199,10 @@ export function registerProjects(app, { requireTab }) {
       if (st && !(await db.query('SELECT 1 FROM project_stages WHERE id=$1 AND project_id=$2', [st, p.id])).rowCount) throw new HttpError(400, 'Etapa inválida');
       const pos = (await db.query('SELECT COALESCE(max(position),-1)+1 AS p FROM project_tasks WHERE project_id=$1', [p.id])).rows[0].p;
       await touch(db, p.id);
-      return (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, assignee_ids, due_date, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      const row = (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, assignee_ids, due_date, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
         [p.id, st, title, txt(b.notes, 4000), ids[0] || null, ids, day(b.due_date), pos, u.id])).rows[0];
+      await notify(db, u, ids, 'assigned', `Nova tarefa para você: ${title}`, `${p.name}${row.due_date ? ` · prazo ${fmtD(row.due_date)}` : ''} · por ${u.name}`, `/projetos/${p.id}`);
+      return row;
     });
     done(u); res.json(r);
   }));
@@ -207,7 +216,12 @@ export function registerProjects(app, { requireTab }) {
       const put = (c, x) => { v.push(x); set.push(`${c}=$${v.length}`); };
       if ('title' in b) { const n = txt(b.title, 300); if (!n) throw new HttpError(400, 'Escreva a tarefa'); put('title', n); }
       if ('notes' in b) put('notes', txt(b.notes, 4000));
-      if ('assignee_ids' in b) { const ids = await cleanIds(db, u, b.assignee_ids); put('assignee_ids', ids); put('assignee_id', ids[0] || null); }
+      if ('assignee_ids' in b) {
+        const ids = await cleanIds(db, u, b.assignee_ids); put('assignee_ids', ids); put('assignee_id', ids[0] || null);
+        const added = ids.filter((x) => !(t.assignee_ids || []).includes(x));
+        const p = (await db.query('SELECT name FROM projects WHERE id=$1', [t.project_id])).rows[0];
+        await notify(db, u, added, 'assigned', `Você foi incluído na tarefa: ${t.title}`, `${p.name}${t.due_date ? ` · prazo ${fmtD(t.due_date)}` : ''} · por ${u.name}`, `/projetos/${t.project_id}`);
+      }
       else if ('assignee_id' in b) { const ids = await cleanIds(db, u, b.assignee_id ? [b.assignee_id] : []); put('assignee_ids', ids); put('assignee_id', ids[0] || null); }
       if ('due_date' in b) put('due_date', day(b.due_date));
       if ('stage_id' in b) put('stage_id', int(b.stage_id));
@@ -233,6 +247,50 @@ export function registerProjects(app, { requireTab }) {
       await touch(db, t.project_id);
     });
     done(u); res.json({ ok: true });
+  }));
+
+  // cobrar: notifica no sistema os responsáveis de uma tarefa
+  app.post('/api/project-tasks/:id/nudge', T, wrap(async (req, res) => {
+    const u = req.user;
+    const n = await tx(async (db) => {
+      const t = (await db.query('SELECT t.*, p.name AS project_name FROM project_tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=$1 AND p.company_id=$2', [req.params.id, u.company_id])).rows[0];
+      if (!t) throw new HttpError(404, 'Tarefa não encontrada');
+      if (!(t.assignee_ids || []).length) throw new HttpError(400, 'A tarefa não tem responsável para cobrar');
+      const msg = txt(req.body?.message, 500);
+      await notify(db, u, t.assignee_ids, 'nudge', `🔔 ${u.name.split(' ')[0]} está cobrando: ${t.title}`,
+        `${t.project_name}${t.due_date ? ` · prazo ${fmtD(t.due_date)}` : ''}${msg ? ` — ${msg}` : ''}`, `/projetos/${t.project_id}`);
+      return t.assignee_ids.filter((x) => x !== u.id).length;
+    });
+    broadcast(u.company_id, { type: 'alerts' });
+    res.json({ notified: n });
+  }));
+  // cobra de uma vez todos com tarefa atrasada ou vencendo hoje no projeto
+  app.post('/api/projects/:id/nudge', T, wrap(async (req, res) => {
+    const u = req.user;
+    const n = await tx(async (db) => {
+      const p = await load(db, u, req.params.id);
+      const tz = u.timezone || 'America/Sao_Paulo';
+      const ts = (await db.query(`SELECT * FROM project_tasks WHERE project_id=$1 AND status<>'done' AND due_date <= (now() AT TIME ZONE $2)::date AND array_length(assignee_ids,1) > 0`, [p.id, tz])).rows;
+      const byUser = new Map();
+      for (const t of ts) for (const id of t.assignee_ids) { const l = byUser.get(id) || []; l.push(t); byUser.set(id, l); }
+      for (const [id, l] of byUser) await notify(db, u, [id], 'nudge', `🔔 ${u.name.split(' ')[0]} está cobrando ${l.length} tarefa(s) de ${p.name}`, l.map((t) => `${t.title}${t.due_date ? ` (${fmtD(t.due_date)})` : ''}`).join(' · '), `/projetos/${p.id}`);
+      return [...byUser.keys()].filter((x) => x !== u.id).length;
+    });
+    broadcast(u.company_id, { type: 'alerts' });
+    res.json({ notified: n });
+  }));
+  // tarefas abertas com prazo até daqui N dias (para a mensagem de cobrança do WhatsApp)
+  app.get('/api/project-due-tasks', T, wrap(async (req, res) => {
+    const u = req.user;
+    const days = Math.min(30, Math.max(0, parseInt(req.query.days, 10) || 0));
+    const p = [u.company_id, u.timezone || 'America/Sao_Paulo', days];
+    let w = '';
+    if (int(req.query.project)) { p.push(int(req.query.project)); w += ` AND p.id=$${p.length}`; }
+    if (int(req.query.business)) { p.push(int(req.query.business)); w += ` AND p.business_id=$${p.length}`; }
+    res.json(await many(`SELECT t.id, t.title, t.due_date, t.status, t.assignee_ids, p.id AS project_id, p.name AS project_name, b.name AS business_name
+      FROM project_tasks t JOIN projects p ON p.id=t.project_id AND NOT p.archived AND p.status NOT IN ('concluido','cancelado') JOIN businesses b ON b.id=p.business_id
+      WHERE p.company_id=$1 AND t.status<>'done' AND t.due_date IS NOT NULL AND t.due_date <= (now() AT TIME ZONE $2)::date + $3::int ${w}
+      ORDER BY t.due_date, p.name, t.id`, p));
   }));
 
   // anúncios ligados ao projeto (por seleção ou por lista de SKUs)
