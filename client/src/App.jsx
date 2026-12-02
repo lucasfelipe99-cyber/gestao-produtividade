@@ -39,6 +39,22 @@ export default function App() {
   );
 }
 
+// identifica acesso pelo celular: mostra o selo e usa o layout de celular (dá para trocar para a versão computador)
+const IS_PHONE = typeof navigator !== 'undefined' && (/Android|iPhone|iPod|Mobile|Windows Phone/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && Math.min(window.screen.width, window.screen.height) < 768));
+function DeviceBadge() {
+  const [desk, setDesk] = useState(() => { try { return localStorage.getItem('force-desktop') === '1'; } catch { return false; } });
+  useEffect(() => {
+    document.documentElement.classList.toggle('is-mobile', IS_PHONE && !desk);
+    try { localStorage.setItem('force-desktop', desk ? '1' : '0'); } catch { /* */ }
+  }, [desk]);
+  if (!IS_PHONE) return null;
+  return (
+    <button className={'device-badge' + (desk ? ' desk' : '')} onClick={() => setDesk(!desk)} title={desk ? 'Voltar para o layout de celular' : 'Mudar para a versão computador'}>
+      {desk ? '🖥 Versão computador' : '📱 Celular'}
+    </button>
+  );
+}
+
 function Shell({ me, onLogout }) {
   const users = useData('/users');
   const categories = useData('/categories');
@@ -103,6 +119,7 @@ function Shell({ me, onLogout }) {
             <button className="icon-btn burger" onClick={() => setMenu(true)} aria-label="Menu"><Icon name="menu" /></button>
             <ActiveTimer />
             <div className="grow" />
+            <DeviceBadge />
             <Alerts />
           </header>
           <div className="content">
