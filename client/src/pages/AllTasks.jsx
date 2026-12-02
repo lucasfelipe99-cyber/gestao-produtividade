@@ -6,10 +6,11 @@ import { useApp } from '../App.jsx';
 import { TaskTable, Kanban, CalendarView, TaskFilters, qs } from '../components/Tasks.jsx';
 import TaskForm from '../components/TaskForm.jsx';
 import { GroupsView } from './Groups.jsx';
+import { ProjectTasksBlock } from './Projects.jsx';
 
-const TYPES = [['all', 'Todas'], ['daily', 'Diárias'], ['weekly', 'Semanais'], ['oneoff', 'Pontuais'], ['group', 'Em grupo']];
+const TYPES = [['all', 'Todas'], ['daily', 'Diárias'], ['weekly', 'Semanais'], ['oneoff', 'Pontuais'], ['projeto', 'De projetos'], ['group', 'Em grupo']];
 // padrão: separado por empresa (cada cliente em um grupo)
-const DEFAULT_GROUP = { all: 'business', daily: 'business', weekly: 'business', oneoff: 'business', group: 'business' };
+const DEFAULT_GROUP = { all: 'business', daily: 'business', weekly: 'business', oneoff: 'business', projeto: 'business', group: 'business' };
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* */ } return null; };
 
 // Aba única de tarefas: diárias do dia, semanais da semana e pontuais em aberto
@@ -37,6 +38,8 @@ export default function AllTasks() {
   const oneoff = useData(`/tasks?${qs({ kind: 'oneoff', ...filters })}`);
   const cal = useData(isCal ? `/tasks?${qs({ ...(type !== 'all' && { kind: type }), from: monthStart(date), to: monthEnd(date), ...filters })}` : null);
   const late = useData(`/tasks?${qs({ to: addDays(me.today, -1), status: 'late' })}`);
+  const ptasks = useData(`/project-tasks/open?${qs({ ...(filters.assignee && { user: filters.assignee }), ...(filters.business && { business: filters.business }) })}`);
+  const ptOpen = (ptasks.data || []).filter((t) => t.status !== 'done').length;
   const lateList = (late.data || []).filter((t) => t.due_date < me.today);
 
   // pontuais: em aberto + concluídas no dia escolhido (ou nos últimos 30 dias, se o filtro for "Pontuais")
@@ -84,12 +87,13 @@ export default function AllTasks() {
         {TYPES.map(([k, l]) => (
           <button key={k} className={type === k ? 'on' : ''} onClick={() => setType(k)}>
             {l} {k === 'group' ? groupsOpen.data && <b title="em andamento">{groupsOpen.data.length}</b>
-              : loaded && <b title="em aberto">{k === 'all' ? openCount(lists.daily) + openCount(lists.weekly) + openCount(lists.oneoff) : openCount(lists[k])}</b>}
+              : k === 'projeto' ? ptasks.data && <b title="em aberto">{ptOpen}</b>
+              : loaded && <b title="em aberto">{k === 'all' ? openCount(lists.daily) + openCount(lists.weekly) + openCount(lists.oneoff) + ptOpen : openCount(lists[k])}</b>}
           </button>
         ))}
       </div>
 
-      {isGroup ? <GroupsView creating={creatingGroup} setCreating={setCreatingGroup} /> : (<>
+      {type === 'projeto' ? <ProjectTasksBlock data={ptasks.data} full /> : isGroup ? <GroupsView creating={creatingGroup} setCreating={setCreatingGroup} /> : (<>
       <div className="toolbar">
         <Segmented value={view} onChange={changeView} options={[['table', 'Tabela', 'list'], ['kanban', 'Kanban', 'kanban'], ['calendar', 'Calendário', 'calendar']]} />
         {view === 'table' && (
@@ -123,6 +127,7 @@ export default function AllTasks() {
         : !loaded ? <Loading />
         : view === 'table' ? <TaskTable tasks={tasks} groupBy={group} showDate={type !== 'daily'} />
         : <Kanban tasks={tasks} />}
+      {!isCal && type === 'all' && ptasks.data?.length > 0 && <ProjectTasksBlock data={ptasks.data} />}
 
       </>)}
       {creating && (

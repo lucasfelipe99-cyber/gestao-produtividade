@@ -1121,3 +1121,11 @@ a.btn.wa-solid { background: #25d366; border-color: #1fb457; color: #fff; displa
 .kcol-head b { color: #323338; font-size: 13.5px; }
 .kcol-head span { color: #323338; }
 .alert-item .grow small { display: block; }
+
+.pt-block { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+.pt-title { margin: 0; font-size: 15px; }
+.pt-group { border-left: 4px solid var(--c); padding: 6px 10px; }
+.pt-group-head { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 4px 2px 6px; border-bottom: 1px solid #f0f1f4; }
+.pt-group-head i { width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
+.pt-name { font-size: 13.5px; }
+.pt-name.strike { text-decoration: line-through; color: #9aa0b4; }

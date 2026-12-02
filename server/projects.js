@@ -82,6 +82,21 @@ export function registerProjects(app, { requireTab }) {
     res.json(rows);
   }));
 
+  // tarefas de projeto na aba Tarefas: abertas + concluídas hoje (admin vê todas, ou de uma pessoa)
+  app.get('/api/project-tasks/open', requireTab('tarefas'), wrap(async (req, res) => {
+    const u = req.user;
+    const who = isAdmin(u) ? int(req.query.user) : u.id;
+    const p = [u.company_id, u.timezone || 'America/Sao_Paulo'];
+    let w = '';
+    if (who) { p.push(who); w += ` AND $${p.length} = ANY(t.assignee_ids)`; }
+    if (int(req.query.business)) { p.push(int(req.query.business)); w += ` AND pr.business_id=$${p.length}`; }
+    res.json(await many(`SELECT t.id, t.title, t.status, t.due_date, t.assignee_ids, t.done_at, t.project_id, pr.name AS project_name, pr.business_id, b.name AS business_name, b.color AS business_color, s.name AS stage_name
+      FROM project_tasks t JOIN projects pr ON pr.id=t.project_id AND NOT pr.archived AND pr.status NOT IN ('concluido','cancelado')
+      JOIN businesses b ON b.id=pr.business_id AND NOT b.archived LEFT JOIN project_stages s ON s.id=t.stage_id
+      WHERE pr.company_id=$1 AND (t.status<>'done' OR (t.done_at AT TIME ZONE $2)::date = (now() AT TIME ZONE $2)::date) ${w}
+      ORDER BY b.name, t.due_date NULLS LAST, t.id`, p));
+  }));
+
   // minhas tarefas de projeto (todas as abertas atribuídas a mim)
   app.get('/api/projects/my-tasks', T, wrap(async (req, res) => {
     const u = req.user;

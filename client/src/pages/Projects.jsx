@@ -485,3 +485,41 @@ function WhatsCobranca({ onClose, people, project, business }) {
     </Modal>
   );
 }
+
+// tarefas de projeto dentro da aba Tarefas (por cliente)
+export function ProjectTasksBlock({ data, full }) {
+  const { me } = useApp();
+  const people = usePeople();
+  const name = (id) => people.find((x) => x.id === id)?.name || '?';
+  if (!data) return <Loading />;
+  if (!data.length) return full ? <Empty>Nenhuma tarefa de projeto em aberto.</Empty> : null;
+  const set = async (t, body) => { try { await api(`/project-tasks/${t.id}`, { method: 'PATCH', body }); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
+  const byBiz = new Map();
+  for (const t of data) { const l = byBiz.get(t.business_id) || []; l.push(t); byBiz.set(t.business_id, l); }
+  return (
+    <div className="pt-block">
+      {!full && <h3 className="pt-title">Tarefas de projetos <small className="muted">{data.filter((t) => t.status !== 'done').length} em aberto</small></h3>}
+      {[...byBiz.values()].map((list) => (
+        <div key={list[0].business_id} className="card pt-group" style={{ '--c': list[0].business_color || '#0073ea' }}>
+          <div className="pt-group-head"><i />{list[0].business_name}<small className="muted">{list.filter((t) => t.status !== 'done').length} em aberto</small></div>
+          {list.map((t) => {
+            const ids = t.assignee_ids || [];
+            return (
+              <div key={t.id} className={'pj-task' + (t.status === 'done' ? ' done' : '') + (late(t.due_date, t.status) ? ' is-late' : '')}>
+                <button className={'pj-check' + (t.status === 'done' ? ' on' : t.status === 'doing' ? ' doing' : '')} title={t.status === 'done' ? 'Reabrir' : 'Concluir'}
+                  onClick={() => set(t, { status: t.status === 'done' ? 'todo' : 'done' })}>{t.status === 'done' ? '✓' : ''}</button>
+                <div className="grow">
+                  <span className={'pt-name' + (t.status === 'done' ? ' strike' : '')}>{t.title}</span>
+                  <div className="small muted"><Link to={`/projetos/${t.project_id}`}>📁 {t.project_name}</Link>{t.stage_name ? ` · ${t.stage_name}` : ''}</div>
+                </div>
+                {t.status !== 'done' && <button className={'pj-doing' + (t.status === 'doing' ? ' on' : '')} onClick={() => set(t, { status: t.status === 'doing' ? 'todo' : 'doing' })}>{t.status === 'doing' ? 'Fazendo' : 'A fazer'}</button>}
+                {dueChip(t.due_date, t.status)}
+                <span className="ava-stack" title={ids.map(name).join(', ')}>{ids.slice(0, 3).map((id) => <Avatar key={id} name={id === me.id ? me.name : name(id)} id={id} size={22} />)}{ids.length > 3 && <i>+{ids.length - 3}</i>}</span>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
