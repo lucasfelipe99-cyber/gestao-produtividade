@@ -57,8 +57,6 @@ export default function AllTasks() {
 
   const valid = tasks.filter((t) => t.status !== 'cancelled');
   const done = valid.filter((t) => t.status === 'done').length;
-  const est = valid.reduce((s, t) => s + t.estimated_minutes, 0);
-  const spent = valid.reduce((s, t) => s + t.tracked_seconds, 0);
   const shiftDays = (n) => setDate(isCal ? addDays(n < 0 ? monthStart(date) : monthEnd(date), n < 0 ? -1 : 1) : addDays(date, n));
 
   return (
@@ -118,8 +116,6 @@ export default function AllTasks() {
         <div className="summary-strip">
           <div><small>Concluídas</small><b>{done}/{valid.length}</b></div>
           <div className="grow"><Progress value={valid.length ? (done / valid.length) * 100 : 0} /></div>
-          <div><small>Estimado</small><b>{fmtMin(est)}</b></div>
-          <div><small>Realizado</small><b>{fmtDur(spent)}</b></div>
         </div>
       )}
 

@@ -59,17 +59,7 @@ export default function TaskDrawer({ id, onClose }) {
           {task.overdue && <span className="tag danger">Vencida</span>}
         </div>
         <h2>{task.title}</h2>
-        <div className="timer-box">
-          <div>
-            <small>Tempo utilizado</small>
-            <div className={'big-timer mono' + (task.active_started_at ? ' running' : '')}>{fmtClock(secs)}</div>
-            {!task.active_started_at && <small className="muted">Calculado pela hora da conclusão (desde a conclusão anterior ou do início da jornada)</small>}
-            {estSecs > 0 && <Progress value={(secs / estSecs) * 100} color={secs > estSecs ? '#e2445c' : '#0073ea'} label={`${fmtMin(task.estimated_minutes)} estimado`} />}
-            {task.active_started_at && <small className="muted">Cronômetro ativo com {task.active_user_name} desde {fmtDateTime(task.active_started_at)}
-              {task.active_subtask_title ? <> · subtarefa <b>{task.active_subtask_title}</b></> : ''}</small>}
-          </div>
-          {canStatus && <TaskButtons task={task} />}
-        </div>
+        {canStatus && <div className="timer-box"><TaskButtons task={task} /></div>}
         {task.parent_task_id && (
           <button className="group-banner" onClick={() => openTask(task.parent_task_id)}>
             <Icon name="share" size={15} /> Entrega para a tarefa <b>“{task.parent_title}”</b>{task.parent_assignee_name ? ` de ${task.parent_assignee_name}` : ''}
@@ -79,7 +69,7 @@ export default function TaskDrawer({ id, onClose }) {
       </div>
 
       <div className="tabs">
-        {[['details', 'Detalhes'], ['time', `Tempo (${data.entries.length})`], ['notes', `Observações (${data.notes.length})`], ['history', 'Histórico']].map(([k, l]) => (
+        {[['details', 'Detalhes'], ['notes', `Observações (${data.notes.length})`], ['history', 'Histórico']].map(([k, l]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
@@ -97,7 +87,7 @@ export default function TaskDrawer({ id, onClose }) {
               <dt>Canal</dt><dd>{task.channel_name ? <span className="chan" style={{ background: task.channel_color }}>{task.channel_name}</span> : '—'}</dd>
               <dt>Categoria</dt><dd>{task.category_name ? <span className="cat"><i style={{ background: task.category_color }} />{task.category_name}</span> : '—'}</dd>
               <dt>Equipe</dt><dd>{task.team_name || '—'}</dd>
-              <dt>Tempo estimado</dt><dd>{task.estimated_minutes ? fmtMin(task.estimated_minutes) : '—'}</dd>
+              <dt>Objetivo (OKR)</dt><dd>{task.kr_title ? <a href="/okrs">🎯 {task.objective_title} → {task.kr_title}</a> : '—'}</dd>
               <dt>Início</dt><dd>{fmtDateTime(task.started_at)}</dd>
               <dt>Conclusão</dt><dd>{fmtDateTime(task.completed_at)}</dd>
               <dt>Criada por</dt><dd>{task.created_by_name || 'Automação'} em {fmtDateTime(task.created_at)}</dd>

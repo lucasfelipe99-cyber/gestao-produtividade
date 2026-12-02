@@ -18,6 +18,7 @@ import Volume from './pages/Volume.jsx';
 import Settings from './pages/Settings.jsx';
 import Projects, { ProjectDetail } from './pages/Projects.jsx';
 import { ProductsPage } from './pages/Skus.jsx';
+import Okrs from './pages/Okrs.jsx';
 import TaskDrawer from './components/TaskDrawer.jsx';
 
 const Ctx = createContext(null);
@@ -62,6 +63,7 @@ function Shell({ me, onLogout }) {
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
+    ['/okrs', 'key', 'OKRs', 'okrs', <Okrs />],
     ['/tarefas', 'today', 'Tarefas', 'tarefas', <AllTasks />],
     ['/volume', 'chart', 'Volume', 'volume', <Volume />],
     ['/clientes', 'chat', 'Clientes', 'clientes', <Clients />],

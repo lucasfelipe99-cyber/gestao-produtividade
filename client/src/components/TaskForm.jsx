@@ -8,7 +8,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
   const editing = !!initial.id;
   const [f, setF] = useState({
     title: '', description: '', kind: 'daily', assignee_id: '', team_id: '', category_id: '', business_id: '', channel_id: '', priority: 'medium',
-    due_date: me.today, scheduled_time: '', estimated_minutes: '', shared: false, recurrence: '', notes: '',
+    due_date: me.today, scheduled_time: '', estimated_minutes: '', shared: false, recurrence: '', notes: '', kr_id: '',
     ...initial,
     scheduled_time: initial.scheduled_time ? initial.scheduled_time.slice(0, 5) : '',
   });
@@ -32,7 +32,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
     const body = {
       title: f.title, description: f.description, kind: f.kind, assignee_id: f.assignee_id || null, team_id: f.team_id || null,
       category_id: f.category_id || null, business_id: f.business_id || null, channel_id: f.channel_id || null, priority: f.priority, due_date: f.due_date, scheduled_time: f.scheduled_time || null,
-      estimated_minutes: (Number(estH) || 0) * 60 + (Number(estM) || 0), shared: f.shared,
+      estimated_minutes: (Number(estH) || 0) * 60 + (Number(estM) || 0), shared: f.shared, kr_id: f.kr_id || null,
     };
     if (!editing) { body.recurrence = f.kind === 'oneoff' || isReq ? null : f.recurrence || null; body.notes = f.notes; }
     if (isReq) { body.request_to = requestTo; body.kind = 'oneoff'; body.assignee_id = null; }
@@ -107,17 +107,14 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
         <Field label="Prioridade">
           <select value={f.priority} onChange={set('priority')}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
         </Field>
+        <Field label="Objetivo (OKR)" hint="Liga a tarefa a um resultado-chave — ela passa a contar no progresso do OKR">
+          <OkrSelect value={f.kr_id || ''} onChange={(v) => setF({ ...f, kr_id: v })} business={f.business_id} />
+        </Field>
         <Field label="Categoria da atividade">
           <select value={f.category_id || ''} onChange={set('category_id')}>
             <option value="">—</option>
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
-        </Field>
-        <Field label="Tempo estimado">
-          <div className="row gap-s">
-            <input type="number" min="0" value={estH} onChange={(e) => setEstH(e.target.value)} placeholder="0" /> <span>h</span>
-            <input type="number" min="0" max="59" value={estM} onChange={(e) => setEstM(e.target.value)} placeholder="0" /> <span>min</span>
-          </div>
         </Field>
         {!editing && isAdmin && f.kind !== 'oneoff' && (
           <Field label="Recorrência" hint="As ocorrências dos próximos 3 meses já ficam criadas no calendário (e o sistema vai estendendo automaticamente)">
@@ -133,5 +130,23 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
         {!editing && <Field label="Observações"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>}
       </div>
     </Modal>
+  );
+}
+
+// seletor de resultado-chave (agrupado por objetivo)
+export function OkrSelect({ value, onChange, business, className }) {
+  const { data } = useData('/okr-options');
+  const list = (data || []).filter((k) => !business || !k.business_id || String(k.business_id) === String(business) || String(k.id) === String(value));
+  const byObj = new Map();
+  for (const k of list) { const l = byObj.get(k.objective_id) || []; l.push(k); byObj.set(k.objective_id, l); }
+  return (
+    <select className={className} value={value || ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
+      <option value="">— sem objetivo —</option>
+      {[...byObj.values()].map((ks) => (
+        <optgroup key={ks[0].objective_id} label={`${ks[0].objective_title} (${ks[0].period.replace('-Q', ' · T').replace('-S', ' · S').replace('-A', ' · ano')})`}>
+          {ks.map((k) => <option key={k.id} value={k.id}>{k.title}</option>)}
+        </optgroup>
+      ))}
+    </select>
   );
 }

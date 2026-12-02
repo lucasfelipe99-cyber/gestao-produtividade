@@ -152,8 +152,6 @@ export function TaskTable({ tasks, groupBy = 'status', showDate = false }) {
         const valid = g.items.filter((t) => t.status !== 'cancelled');
         const done = valid.filter((t) => t.status === 'done').length;
         const pct = valid.length ? (done / valid.length) * 100 : 0;
-        const est = g.items.reduce((s, t) => s + t.estimated_minutes, 0);
-        const spent = g.items.reduce((s, t) => s + t.tracked_seconds, 0);
         return (
           <div className="group" key={g.key} style={{ '--g': g.color }}>
             <div className="group-title" onClick={() => setCollapsed({ ...collapsed, [g.key]: !collapsed[g.key] })}>
@@ -165,11 +163,11 @@ export function TaskTable({ tasks, groupBy = 'status', showDate = false }) {
               <div className="table-scroll">
                 <table className="tasks desktop-only">
                   <colgroup><col /><col style={{ width: 150 }} />{isAdmin && <col style={{ width: 105 }} />}<col style={{ width: 122 }} /><col style={{ width: 92 }} />
-                    <col style={{ width: showDate ? 92 : 66 }} /><col style={{ width: 78 }} /><col style={{ width: 92 }} /><col style={{ width: 182 }} /></colgroup>
+                    <col style={{ width: showDate ? 92 : 66 }} /><col style={{ width: 182 }} /></colgroup>
                   <thead>
                     <tr>
                       <th className="c-title">Tarefa</th><th>Empresa · Canal</th>{isAdmin && <th>Responsável</th>}<th>Status</th><th>Prioridade</th>
-                      <th>{showDate ? 'Prazo' : 'Horário'}</th><th>Estimado</th><th>Tempo</th><th className="c-actions">Ações</th>
+                      <th>{showDate ? 'Prazo' : 'Horário'}</th><th className="c-actions">Ações</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -184,8 +182,6 @@ export function TaskTable({ tasks, groupBy = 'status', showDate = false }) {
                             options={isAdmin ? undefined : ['not_started', 'in_progress', 'paused', 'done']} /></td>
                           <td className="c-pill"><PriorityPill priority={t.priority} /></td>
                           <td className="nowrap">{showDate ? <>{fmtWeekday(t.due_date)} {fmtDate(t.due_date)}</> : (fmtTime(t.scheduled_time) || <span className="muted">—</span>)}</td>
-                          <td className="nowrap">{t.estimated_minutes ? fmtMin(t.estimated_minutes) : <span className="muted">—</span>}</td>
-                          <td className="nowrap"><TimerCell task={t} /></td>
                           <td className="c-actions"><TaskButtons task={t} /></td>
                         </tr>
                       );
@@ -198,7 +194,7 @@ export function TaskTable({ tasks, groupBy = 'status', showDate = false }) {
               <div className="mobile-only mcards">
                 {g.items.map((t) => (
                   <div key={t.id} className="mcard" onClick={() => openTask(t.id)}>
-                    <div className="row between gap-s"><b className={t.status === 'done' ? 'title-text done' : 'title-text'}>{t.title}</b><TimerCell task={t} /></div>
+                    <div className="row between gap-s"><b className={t.status === 'done' ? 'title-text done' : 'title-text'}>{t.title}</b></div>
                     <Badges task={t} />
                     <div className="row gap-s wrap">
                       <Pill color={STATUS[t.status].color} className="xs">{STATUS[t.status].label}</Pill>
@@ -208,16 +204,13 @@ export function TaskTable({ tasks, groupBy = 'status', showDate = false }) {
                     {(t.business_name || t.channel_name) && <BizChannel task={t} inline />}
                     <div className="row between">
                       <span className="row gap-s"><Avatar name={t.assignee_name} id={t.assignee_id} size={22} />
-                        <small className="muted">{showDate ? fmtDate(t.due_date) : fmtTime(t.scheduled_time)}{t.estimated_minutes ? ' · est. ' + fmtMin(t.estimated_minutes) : ''}</small></span>
+                        <small className="muted">{showDate ? fmtDate(t.due_date) : fmtTime(t.scheduled_time)}</small></span>
                       <TaskButtons task={t} />
                     </div>
                   </div>
                 ))}
               </div>
             )}
-            <div className="group-foot">
-              <span>Estimado: <b>{fmtMin(est)}</b></span><span>Realizado: <b>{fmtDur(spent)}</b></span>
-            </div>
           </div>
         );
       })}
@@ -246,7 +239,7 @@ export function Kanban({ tasks }) {
             <div className="kcol-body">
               {items.map((t) => (
                 <div key={t.id} className="kcard" draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', t.id)} onClick={() => openTask(t.id)}>
-                  <div className="row between"><Pill color={PRIORITY[t.priority].color} className="xs">{PRIORITY[t.priority].label}</Pill><TimerCell task={t} /></div>
+                  <div className="row between"><Pill color={PRIORITY[t.priority].color} className="xs">{PRIORITY[t.priority].label}</Pill></div>
                   <b className="kcard-title">{t.title}</b>
                   {(t.business_name || t.channel_name) && <BizChannel task={t} inline />}
                   <Badges task={t} />

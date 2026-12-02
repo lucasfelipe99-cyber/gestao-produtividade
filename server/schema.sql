@@ -704,3 +704,42 @@ CREATE INDEX IF NOT EXISTS user_notifications_user ON user_notifications (user_i
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_tenant TEXT;          -- slug do cliente no dashboard
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_synced_at TIMESTAMPTZ;
 ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_sync JSONB;           -- resultado da última sincronização
+
+-- v37: OKRs (objetivos e resultados-chave) ligados às tarefas e projetos
+CREATE TABLE IF NOT EXISTS okr_objectives (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT REFERENCES businesses(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  description TEXT,
+  period TEXT NOT NULL,
+  owner_id INT REFERENCES users(id) ON DELETE SET NULL,
+  archived BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS okr_objectives_company ON okr_objectives (company_id, period);
+CREATE TABLE IF NOT EXISTS okr_krs (
+  id SERIAL PRIMARY KEY,
+  objective_id INT NOT NULL REFERENCES okr_objectives(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'number' CHECK (kind IN ('number','percent','money','tasks')),
+  start_value NUMERIC(16,2) NOT NULL DEFAULT 0,
+  target_value NUMERIC(16,2) NOT NULL DEFAULT 100,
+  current_value NUMERIC(16,2) NOT NULL DEFAULT 0,
+  unit TEXT,
+  owner_id INT REFERENCES users(id) ON DELETE SET NULL,
+  position INT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL
+);
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS kr_id INT REFERENCES okr_krs(id) ON DELETE SET NULL;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS kr_id INT REFERENCES okr_krs(id) ON DELETE SET NULL;
+ALTER TABLE project_tasks ADD COLUMN IF NOT EXISTS kr_id INT REFERENCES okr_krs(id) ON DELETE SET NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'v37_aba_okrs') THEN
+    UPDATE users SET allowed_tabs = allowed_tabs || ARRAY['okrs']
+      WHERE allowed_tabs IS NOT NULL AND ('tarefas' = ANY(allowed_tabs) OR 'projetos' = ANY(allowed_tabs)) AND NOT 'okrs' = ANY(allowed_tabs);
+    INSERT INTO app_meta (key) VALUES ('v37_aba_okrs');
+  END IF;
+END $$;

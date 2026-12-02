@@ -97,6 +97,21 @@ export function registerProjects(app, { requireTab }) {
       ORDER BY b.name, t.due_date NULLS LAST, t.id`, p));
   }));
 
+  // cronograma (Gantt): projetos com etapas e tarefas datadas
+  app.get('/api/projects-gantt', T, wrap(async (req, res) => {
+    const u = req.user;
+    const all = req.query.all === '1';
+    const projects = await many(`SELECT p.id, p.name, p.business_id, p.status, p.start_date, p.due_date, p.created_at, p.owner_id, b.name AS business_name, b.color AS business_color
+      FROM projects p JOIN businesses b ON b.id=p.business_id AND NOT b.archived
+      WHERE p.company_id=$1 AND NOT p.archived ${all ? '' : "AND p.status NOT IN ('concluido','cancelado')"} ORDER BY b.name, p.start_date NULLS LAST, p.id`, [u.company_id]);
+    const ids = projects.map((p) => p.id);
+    const [stages, tasks] = ids.length ? await Promise.all([
+      many('SELECT id, project_id, name, position, due_date FROM project_stages WHERE project_id = ANY($1::int[]) ORDER BY position, id', [ids]),
+      many('SELECT id, project_id, stage_id, title, due_date, status, assignee_ids, done_at FROM project_tasks WHERE project_id = ANY($1::int[]) ORDER BY due_date NULLS LAST, id', [ids]),
+    ]) : [[], []];
+    res.json(projects.map((p) => ({ ...p, stages: stages.filter((s) => s.project_id === p.id), tasks: tasks.filter((t) => t.project_id === p.id) })));
+  }));
+
   // minhas tarefas de projeto (todas as abertas atribuídas a mim)
   app.get('/api/projects/my-tasks', T, wrap(async (req, res) => {
     const u = req.user;
@@ -153,6 +168,11 @@ export function registerProjects(app, { requireTab }) {
       if ('start_date' in b) put('start_date', day(b.start_date));
       if ('due_date' in b) put('due_date', day(b.due_date));
       if ('archived' in b) put('archived', !!b.archived);
+      if ('kr_id' in b) {
+        const k = int(b.kr_id);
+        if (k && !(await db.query('SELECT 1 FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE k.id=$1 AND o.company_id=$2', [k, u.company_id])).rowCount) throw new HttpError(400, 'Resultado-chave inválido');
+        put('kr_id', k);
+      }
       if (set.length) await db.query(`UPDATE projects SET ${set.join(', ')}, updated_at=now() WHERE id=$1`, v);
     });
     done(u);

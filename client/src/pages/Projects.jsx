@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useData, toast, emitLocal, toISODate, fmtDate } from '../lib.js';
 import { Icon, Avatar, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
+import { OkrSelect } from '../components/TaskForm.jsx';
 import { usePeople, weightsFor, scoreOf, levelOf, CHECKS, CURVE, curveOf } from './Ads.jsx';
 
 export const PSTATUS = {
@@ -53,9 +54,10 @@ export default function Projects() {
       </div>
       <div className="mini-seg" style={{ marginBottom: 12 }}>
         <button className={tab === 'projetos' ? 'on' : ''} onClick={() => setTab('projetos')}>Projetos</button>
+        <button className={tab === 'gantt' ? 'on' : ''} onClick={() => setTab('gantt')}>Cronograma (Gantt)</button>
         <button className={tab === 'minhas' ? 'on' : ''} onClick={() => setTab('minhas')}>Minhas tarefas</button>
       </div>
-      {tab === 'minhas' ? <MyTasks me={me} people={people} /> : (<>
+      {tab === 'gantt' ? <Gantt /> : tab === 'minhas' ? <MyTasks me={me} people={people} /> : (<>
         <div className="ads-filters" style={{ marginBottom: 12 }}>
           <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
           <select value={st} onChange={(e) => setSt(e.target.value)}>
@@ -185,6 +187,7 @@ export function ProjectDetail() {
               {Object.entries(PSTATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
             <label>Responsável <select disabled={!canManage} value={p.owner_id || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { owner_id: e.target.value || null })}><option value="">—</option>{people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             <label>Início <input type="date" disabled={!canManage} value={p.start_date || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { start_date: e.target.value })} /></label>
+            <label title="As tarefas do projeto contam no progresso deste resultado-chave">🎯 OKR <OkrSelect value={p.kr_id || ''} business={p.business_id} onChange={(v) => canManage && call(`/projects/${p.id}`, 'PATCH', { kr_id: v })} /></label>
             <label className={p.due_date && p.due_date < today() && !['concluido', 'cancelado'].includes(p.status) ? 'late' : ''}>Prazo <input type="date" disabled={!canManage} value={p.due_date || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { due_date: e.target.value })} /></label>
           </div>
         </div>
@@ -520,6 +523,130 @@ export function ProjectTasksBlock({ data, full }) {
           })}
         </div>
       ))}
+    </div>
+  );
+}
+
+// ---------------- Gantt geral por cliente ----------------
+const DAY = 864e5;
+const dnum = (d) => Math.floor(new Date(`${String(d).slice(0, 10)}T12:00:00`).getTime() / DAY);
+const dstr = (n) => new Date(n * DAY + 12 * 3600e3).toISOString().slice(0, 10);
+const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function Gantt() {
+  const { businesses } = useApp();
+  const people = usePeople();
+  const [all, setAll] = useState(false);
+  const { data } = useData(`/projects-gantt${all ? '?all=1' : ''}`);
+  const [biz, setBiz] = useState('');
+  const [zoom, setZoom] = useState(() => { try { return localStorage.getItem('gantt.zoom') || 'semana'; } catch { return 'semana'; } });
+  const [closed, setClosed] = useState({});
+  const nav = useNavigate();
+  const scroller = React.useRef(null);
+  React.useEffect(() => { const el = scroller.current?.querySelector('.g-today'); if (el && scroller.current) scroller.current.scrollLeft = Math.max(0, el.offsetLeft - 160); }, [data, zoom, biz]);
+  if (!data) return <Loading />;
+  const list = data.filter((p) => !biz || p.business_id === Number(biz));
+  if (!list.length) return <Empty>Nenhum projeto {data.length ? 'deste cliente' : 'ativo'} para mostrar no cronograma.</Empty>;
+  const T = dnum(today());
+  // período de cada projeto e de cada etapa
+  const rows = list.map((p) => {
+    const tdates = p.tasks.filter((t) => t.due_date).map((t) => dnum(t.due_date));
+    const start = p.start_date ? dnum(p.start_date) : dnum(p.created_at);
+    const end = Math.max(start + 1, p.due_date ? dnum(p.due_date) : 0, ...tdates, ...p.stages.filter((s) => s.due_date).map((s) => dnum(s.due_date)));
+    let cur = start;
+    const stages = p.stages.map((s) => {
+      const td = p.tasks.filter((t) => t.stage_id === s.id && t.due_date).map((t) => dnum(t.due_date));
+      const sEnd = s.due_date ? dnum(s.due_date) : td.length ? Math.max(...td) : null;
+      const sStart = Math.min(cur, td.length ? Math.min(...td) : cur);
+      const st = { ...s, start: sStart, end: sEnd ?? sStart, undated: sEnd == null, tasks: p.tasks.filter((t) => t.stage_id === s.id), };
+      if (sEnd != null) cur = Math.max(cur, sEnd);
+      return st;
+    });
+    const done = p.tasks.filter((t) => t.status === 'done').length;
+    return { ...p, start, end, stages, done, total: p.tasks.length, late: p.due_date && dnum(p.due_date) < T && !['concluido', 'cancelado'].includes(p.status) };
+  });
+  const min = Math.min(T - 3, ...rows.map((r) => r.start)) - 2;
+  const max = Math.max(T + 14, ...rows.map((r) => r.end)) + 5;
+  const px = { dia: 30, semana: 12, mes: 4 }[zoom];
+  const W = (max - min + 1) * px;
+  const x = (n) => (n - min) * px;
+  // cabeçalho: meses e marcações
+  const months = []; const ticks = [];
+  for (let n = min; n <= max; n++) {
+    const d = new Date(n * DAY + 12 * 3600e3);
+    if (d.getUTCDate() === 1 || n === min) months.push({ n, label: `${MES[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(2)}` });
+    if (zoom === 'dia' || (zoom === 'semana' && d.getUTCDay() === 1) || (zoom === 'mes' && [1, 15].includes(d.getUTCDate()))) ticks.push({ n, label: String(d.getUTCDate()), wk: d.getUTCDay() === 0 || d.getUTCDay() === 6 });
+  }
+  const byBiz = new Map();
+  for (const r of rows) { const l = byBiz.get(r.business_id) || []; l.push(r); byBiz.set(r.business_id, l); }
+  const setZ = (z) => { setZoom(z); try { localStorage.setItem('gantt.zoom', z); } catch { /* */ } };
+  const name = (id) => (people.find((p) => p.id === id)?.name || '?').split(' ')[0];
+  const pct = (d, t) => (t ? Math.round((d / t) * 100) : 0);
+  return (
+    <div>
+      <div className="row gap wrap" style={{ marginBottom: 10 }}>
+        <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        <div className="mini-seg">{[['dia', 'Dias'], ['semana', 'Semanas'], ['mes', 'Meses']].map(([k, l]) => <button key={k} className={zoom === k ? 'on' : ''} onClick={() => setZ(k)}>{l}</button>)}</div>
+        <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> incluir concluídos</label>
+        <span className="muted small">Barra = período do projeto/etapa (parte escura = % concluído) · ◆ = prazo de tarefa · linha vermelha = hoje</span>
+      </div>
+      <div className="gantt">
+        <div className="g-left">
+          <div className="g-hrow" />
+          {[...byBiz.values()].map((ps) => (
+            <React.Fragment key={ps[0].business_id}>
+              <div className="g-row g-client" style={{ '--c': ps[0].business_color }}><i />{ps[0].business_name}<small>{ps.length} projeto(s)</small></div>
+              {ps.map((r) => (
+                <React.Fragment key={r.id}>
+                  <div className={'g-row g-proj' + (r.late ? ' late' : '')}>
+                    <button className="icon-mini" onClick={() => setClosed({ ...closed, [r.id]: !closed[r.id] })}>{closed[r.id] ? '▸' : '▾'}</button>
+                    <Link to={`/projetos/${r.id}`} className="ellip">{r.name}</Link><small>{pct(r.done, r.total)}%</small>
+                  </div>
+                  {!closed[r.id] && r.stages.map((s) => <div key={s.id} className="g-row g-stage"><span className="ellip">{s.name}</span><small>{s.tasks.filter((t) => t.status === 'done').length}/{s.tasks.length}</small></div>)}
+                </React.Fragment>
+              ))}
+            </React.Fragment>
+          ))}
+        </div>
+        <div className="g-right" ref={scroller}>
+          <div style={{ width: W, position: 'relative' }}>
+            <div className="g-hrow g-head">
+              {months.map((m) => <span key={m.n} className="g-month" style={{ left: x(m.n) }}>{m.label}</span>)}
+              {ticks.map((t) => <span key={t.n} className={'g-tick' + (t.wk ? ' wk' : '')} style={{ left: x(t.n), width: zoom === 'dia' ? px : undefined }}>{t.label}</span>)}
+            </div>
+            <div className="g-body">
+              {ticks.map((t) => <span key={t.n} className={'g-grid' + (t.wk && zoom === 'dia' ? ' wk' : '')} style={{ left: x(t.n), width: zoom === 'dia' ? px : 1 }} />)}
+              <span className="g-today" style={{ left: x(T) + px / 2 }} title={`Hoje · ${fmtFull(today())}`} />
+              {[...byBiz.values()].map((ps) => (
+                <React.Fragment key={ps[0].business_id}>
+                  <div className="g-row g-client-band" />
+                  {ps.map((r) => (
+                    <React.Fragment key={r.id}>
+                      <div className="g-row">
+                        <div className={'g-bar proj' + (r.late ? ' late' : '') + (r.status === 'concluido' ? ' done' : '')} style={{ left: x(r.start), width: Math.max(px, (r.end - r.start + 1) * px), '--c': r.business_color || '#579bfc' }}
+                          onClick={() => nav(`/projetos/${r.id}`)} title={`${r.name}\n${fmtFull(dstr(r.start))} → ${fmtFull(dstr(r.end))}${r.due_date ? '' : ' (sem prazo final: até a última tarefa)'}\n${r.done}/${r.total} tarefas · ${PSTATUS[r.status][0]}`}>
+                          <i style={{ width: `${pct(r.done, r.total)}%` }} /><span>{r.name}</span>
+                        </div>
+                      </div>
+                      {!closed[r.id] && r.stages.map((s) => (
+                        <div key={s.id} className="g-row">
+                          {!s.undated && <div className={'g-bar stage' + (s.tasks.length && s.tasks.every((t) => t.status === 'done') ? ' done' : s.end < T && s.tasks.some((t) => t.status !== 'done') ? ' late' : '')}
+                            style={{ left: x(s.start), width: Math.max(px, (s.end - s.start + 1) * px) }} title={`${s.name}: ${fmtFull(dstr(s.start))} → ${fmtFull(dstr(s.end))}`}>
+                            <i style={{ width: `${pct(s.tasks.filter((t) => t.status === 'done').length, s.tasks.length)}%` }} /></div>}
+                          {s.tasks.filter((t) => t.due_date).map((t) => (
+                            <span key={t.id} className={'g-dia' + (t.status === 'done' ? ' done' : dnum(t.due_date) < T ? ' late' : dnum(t.due_date) === T ? ' today' : '')} style={{ left: x(dnum(t.due_date)) + px / 2 }}
+                              title={`${t.title}\nPrazo ${fmtFull(t.due_date)} · ${t.status === 'done' ? 'feita' : t.status === 'doing' ? 'fazendo' : 'a fazer'}${(t.assignee_ids || []).length ? ' · ' + t.assignee_ids.map(name).join(', ') : ''}`} />
+                          ))}
+                        </div>
+                      ))}
+                    </React.Fragment>
+                  ))}
+                </React.Fragment>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <p className="muted small" style={{ marginTop: 6 }}>Etapas sem prazo e sem tarefas com data não aparecem no gráfico — defina o prazo da etapa ou das tarefas dentro do projeto.</p>
     </div>
   );
 }

@@ -17,6 +17,7 @@ import { todayIn, addDays, weekStart, isDate, isBusinessDay, addMonths } from '.
 import { buildWorkbook } from './export.js';
 import { registerAds, migrateToAds, syncAllFromDashboard, syncFromDashboardTenant } from './ads.js';
 import { registerProjects } from './projects.js';
+import { registerOkrs } from './okrs.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -64,7 +65,7 @@ async function auth(req, _res, next) {
 }
 const adminOnly = (req, _res, next) => (isAdmin(req.user) ? next() : next(new HttpError(403, 'Apenas administradores')));
 // Abas do sistema que o administrador pode liberar/bloquear por colaborador
-export const TABS = ['anuncios', 'projetos', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
+export const TABS = ['anuncios', 'projetos', 'okrs', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
 const canTab = (u, tab) => isAdmin(u) || !u.allowed_tabs || u.allowed_tabs.includes(tab);
 const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next() : next(new HttpError(403, 'Você não tem acesso a esta área')));
 
@@ -96,7 +97,7 @@ async function isRelated(db, t, userId) {
 const TASK_SELECT = `
   SELECT t.*, u.name AS assignee_name, c.name AS category_name, c.color AS category_color, tm.name AS team_name,
     b.name AS business_name, b.color AS business_color, ch.name AS channel_name, ch.color AS channel_color,
-    cb.name AS created_by_name,
+    cb.name AS created_by_name, okk.title AS kr_title, okk.objective_id AS objective_id, oko.title AS objective_title,
     a.user_id AS active_user_id, au.name AS active_user_name, a.started_at AS active_started_at,
     a.subtask_id AS active_subtask_id, ast.title AS active_subtask_title,
     COALESCE(sc.total, 0) AS subtasks_total, COALESCE(sc.done, 0) AS subtasks_done,
@@ -116,6 +117,8 @@ const TASK_SELECT = `
   LEFT JOIN teams tm ON tm.id=t.team_id
   LEFT JOIN businesses b ON b.id=t.business_id
   LEFT JOIN channels ch ON ch.id=t.channel_id
+  LEFT JOIN okr_krs okk ON okk.id=t.kr_id
+  LEFT JOIN okr_objectives oko ON oko.id=okk.objective_id
   LEFT JOIN LATERAL (SELECT user_id, started_at, subtask_id FROM time_entries e WHERE e.task_id=t.id AND e.ended_at IS NULL LIMIT 1) a ON TRUE
   LEFT JOIN users au ON au.id=a.user_id
   LEFT JOIN subtasks ast ON ast.id=a.subtask_id
@@ -148,7 +151,7 @@ function cleanTask(body, { partial = false } = {}) {
     out.scheduled_time = v;
   }
   if (has('estimated_minutes')) out.estimated_minutes = Math.max(0, Math.min(100000, parseInt(body.estimated_minutes, 10) || 0));
-  for (const k of ['assignee_id', 'team_id', 'category_id', 'business_id', 'channel_id']) if (has(k)) out[k] = body[k] ? parseInt(body[k], 10) : null;
+  for (const k of ['assignee_id', 'team_id', 'category_id', 'business_id', 'channel_id', 'kr_id']) if (has(k)) out[k] = body[k] ? parseInt(body[k], 10) : null;
   if (has('shared')) out.shared = !!body.shared;
   return out;
 }
@@ -161,6 +164,7 @@ async function assertRefs(db, companyId, data) {
       if (!r.rowCount) throw new HttpError(400, `Referência inválida: ${k}`);
     }
   }
+  if (data.kr_id && !(await db.query('SELECT 1 FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE k.id=$1 AND o.company_id=$2', [data.kr_id, companyId])).rowCount) throw new HttpError(400, 'Resultado-chave inválido');
 }
 
 // null = todas as abas; lista vazia não é permitida (precisa ao menos uma aba de tarefas)
@@ -488,6 +492,7 @@ app.patch('/api/tasks/:id', wrap(async (req, res) => {
     // colaborador: pode atualizar andamento (status) e observações
     const allowed = {};
     if ('notes' in data) allowed.notes = data.notes;
+    if ('kr_id' in data) allowed.kr_id = data.kr_id;
     if ('status' in data) {
       if (!['not_started', 'paused', 'in_progress', 'done'].includes(data.status)) throw new HttpError(403, 'Status não permitido');
       allowed.status = data.status;
@@ -2438,6 +2443,7 @@ if ((process.env.DASHBOARD_TOKEN || '').length >= 24) {
   setInterval(syncDash, 3 * 60 * 60 * 1000);
 }
 registerProjects(app, { requireTab });
+registerOkrs(app, { requireTab });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {
