@@ -604,6 +604,7 @@ export function AccountsPanel({ biz, data, people }) {
     <div>
       <div className="row gap wrap" style={{ marginBottom: 10 }}>
         <select value={only} onChange={(e) => setOnly(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+        {isAdmin && <NewClient onCreated={(id) => setOnly(String(id))} />}
         <span className="muted small grow">Cada cliente tem seus próprios canais. Em cada canal: o <b>responsável pelo anúncio</b> (cadastro, anúncio no ar, fotos e vídeo) e o <b>responsável estratégico</b> (ADS, afiliados, promoção, cupom e oferta relâmpago). Um canal pode ter várias contas (ex.: conta principal e secundária).</span>
       </div>
       <div className="client-ch-list">
@@ -664,6 +665,26 @@ export function AccountsPanel({ biz, data, people }) {
       </div>
       {isAdmin && <Removed />}
     </div>
+  );
+}
+const CLIENT_COLORS = ['#00c875', '#579bfc', '#fdab3d', '#e2445c', '#a25ddc', '#ff7a45', '#037f4c', '#0086c0', '#9cd326', '#784bd1'];
+function NewClient({ onCreated }) {
+  const { businesses } = useApp();
+  const [name, setName] = useState('');
+  const [color, setColor] = useState(CLIENT_COLORS[businesses.length % CLIENT_COLORS.length]);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!name.trim()) return;
+    setBusy(true);
+    try { const r = await api('/businesses', { method: 'POST', body: { name: name.trim(), color } }); toast(`Cliente ${r.name} criado — agora adicione os canais dele`, 'success'); setName(''); emitLocal(); onCreated?.(r.id); }
+    catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <span className="new-client">
+      <input type="color" value={color} onChange={(e) => setColor(e.target.value)} title="Cor do cliente" />
+      <input placeholder="Nome do novo cliente" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && save()} />
+      <button className="btn primary sm" disabled={busy || !name.trim()} onClick={save}><Icon name="plus" size={14} /> Novo cliente</button>
+    </span>
   );
 }
 function Removed() {

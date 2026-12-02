@@ -294,6 +294,10 @@ for (const [route, table] of [['teams', 'teams'], ['categories', 'categories'], 
   app.post(`/api/${route}`, adminOnly, wrap(async (req, res) => {
     const name = String(req.body?.name || '').trim();
     if (!name) throw new HttpError(400, 'Informe o nome');
+    if (table === 'businesses' || table === 'channels') {
+      const ex = await one(`SELECT archived FROM ${table} WHERE company_id=$1 AND lower(name)=lower($2) LIMIT 1`, [req.user.company_id, name]);
+      if (ex) throw new HttpError(400, ex.archived ? `"${name}" já existe e foi removido — use "Restaurar" para trazer de volta com todos os dados` : `"${name}" já está cadastrado`);
+    }
     const row = COLORED.includes(table)
       ? await one(`INSERT INTO ${table} (company_id, name, color) VALUES ($1,$2,$3) RETURNING *`, [req.user.company_id, name, req.body.color || '#579bfc'])
       : await one('INSERT INTO teams (company_id, name) VALUES ($1,$2) RETURNING *', [req.user.company_id, name]);

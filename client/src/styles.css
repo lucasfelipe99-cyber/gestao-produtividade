@@ -1073,3 +1073,7 @@ table.sheet td.num .curve { margin-right: 6px; }
 table.sheet.pj-ad-table { table-layout: auto; width: 100%; }
 .pj-ad-table td.ck-c .ck { width: 26px; height: 20px; }
 .page-head + .ads-kpis { margin-top: 10px; }
+
+.new-client { display: inline-flex; align-items: center; gap: 6px; }
+.new-client input[type=color] { width: 34px; height: 32px; padding: 2px; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+.new-client input:not([type]) { width: 200px; }
