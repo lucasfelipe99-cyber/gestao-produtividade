@@ -2,6 +2,7 @@
 // Tudo aqui usa tabelas novas (ads, mkt_accounts, sku_info…). A estrutura antiga (tarefas em grupo) não é alterada.
 import ExcelJS from 'exceljs';
 import { one, many, q, tx, broadcast } from './db.js';
+import { dashboardTenants, dashboardSalesRows, dashboardEnabled } from './dashboard.js';
 
 export const CHECK_KEYS = ['anuncio', 'capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra', 'video', 'ads', 'afiliados', 'promocao', 'cupom', 'relampago'];
 export const DEFAULT_WEIGHTS = { anuncio: 5, capa: 15, ambientada: 10, beneficios: 8, objecao: 5, como_usar: 5, extra: 4, video: 8, ads: 10, afiliados: 10, promocao: 7, cupom: 7, relampago: 6 };
@@ -129,6 +130,14 @@ export async function migrateToAds() {
 // --------------------------------------------------------------------------------------------
 // ROTAS
 // --------------------------------------------------------------------------------------------
+let syncImpl = null;
+const NO_SALES = /Não encontrei vendas/i; // arquivo ou Dashboard sem vendas no mês
+/**
+ * Sincronização automática: para cada cliente vinculado a um cliente do Dashboard, puxa as vendas do mês
+ * (e do mês anterior nos 3 primeiros dias) e grava com a mesma rotina da tela. Nunca mexe no checklist.
+ */
+export async function syncAllFromDashboard(onlyBusinessId = null) { return syncImpl ? syncImpl(onlyBusinessId) : []; }
+
 export function registerAds(app, { requireTab }) {
   const T = requireTab('anuncios');
   const ready = async () => !!(await one("SELECT 1 AS x FROM app_meta WHERE key='v30_migracao_anuncios'"));
@@ -608,7 +617,8 @@ export function registerAds(app, { requireTab }) {
   async function parseSales(db, u, body) {
     const businessId = int(body.business_id);
     await assertBiz(db, u, businessId);
-    const { rows } = await readFile(body.filename, body.data);
+    // origem: arquivo enviado ou vendas puxadas do Marketplace Dashboard (mesmas colunas do relatório consolidado)
+    const { rows } = body.source === 'dashboard' ? await dashboardSalesRows(body.tenant, body.month) : await readFile(body.filename, body.data);
     const hi = rows.findIndex((r) => { const h = r.map((c) => norm(c.v)); return h.includes('marketplace') && h.some((x) => /^id anuncio/.test(x)) && h.some((x) => /^valor/.test(x)); });
     if (hi < 0) throw new HttpError(400, 'Não reconheci o relatório de vendas. Ele precisa das colunas: Marketplace, Marketplace venda, SKU, Id anúncio, Data, Categoria, Sub Categoria, Valor completo e Type.');
     const h = rows[hi].map((c) => norm(c.v));
@@ -644,7 +654,7 @@ export function registerAds(app, { requireTab }) {
       lines++;
       if (!from || day < from) from = day; if (!to || day > to) to = day;
     }
-    if (!agg.size) throw new HttpError(400, unknownChan.size ? `Nenhum marketplace do arquivo está cadastrado: ${[...unknownChan].join(', ')}` : 'Não encontrei vendas no arquivo');
+    if (!agg.size) throw new HttpError(400, unknownChan.size ? `Nenhum marketplace do arquivo está cadastrado: ${[...unknownChan].join(', ')}` : body.source === 'dashboard' ? 'Não encontrei vendas deste cliente no Dashboard nesse mês' : 'Não encontrei vendas no arquivo');
     // contas do relatório → contas do sistema
     const sources = new Map();
     for (const a of agg.values()) {
@@ -711,9 +721,9 @@ export function registerAds(app, { requireTab }) {
   app.post('/api/sales/preview', T, wrap(async (req, res) => {
     res.json(salesView(await tx((db) => parseSales(db, req.user, req.body || {}))));
   }));
-  app.post('/api/sales/apply', T, wrap(async (req, res) => {
-    const u = req.user, b = req.body || {};
-    const out = await tx(async (db) => {
+  // grava as vendas (arquivo ou Dashboard) — usada pela tela e pela sincronização automática
+  async function applySales(u, b) {
+    return tx(async (db) => {
       const p = await parseSales(db, u, b);
       // contas: cria as que forem "nova" e guarda o de/para para as próximas importações
       for (const s of p.sources) {
@@ -758,9 +768,56 @@ export function registerAds(app, { requireTab }) {
       await db.query('UPDATE ad_imports SET counts=$2 WHERE id=$1', [imp, JSON.stringify(counts)]);
       return counts;
     });
+  }
+  app.post('/api/sales/apply', T, wrap(async (req, res) => {
+    const u = req.user, b = req.body || {};
+    const out = await applySales(u, b);
+    if (b.source === 'dashboard' && b.tenant) await q('UPDATE businesses SET dashboard_tenant=$2, dashboard_synced_at=now(), dashboard_sync=$3 WHERE id=$1 AND company_id=$4', [int(b.business_id), String(b.tenant).slice(0, 120), JSON.stringify({ ...out, mes: b.month, por: u.name || null, auto: false }), u.company_id]);
     broadcast(u.company_id, { type: 'ads' });
     res.json(out);
   }));
+  syncImpl = async (onlyBusinessId = null, companyId = null) => {
+    if (!dashboardEnabled()) return [];
+    const ontem = new Date(Date.now() - 3 * 3600 * 1000 - 86400000).toISOString().slice(0, 10); // ontem em São Paulo
+    const months = [ontem.slice(0, 7)];
+    if (Number(ontem.slice(8, 10)) <= 3) { const d = new Date(ontem.slice(0, 8) + '01T00:00:00Z'); d.setUTCDate(0); months.unshift(d.toISOString().slice(0, 7)); }
+    const linked = await many(`SELECT id, company_id, name, dashboard_tenant FROM businesses WHERE dashboard_tenant IS NOT NULL AND NOT archived
+      AND ($1::int IS NULL OR id = $1) AND ($2::int IS NULL OR company_id = $2)`, [onlyBusinessId, companyId]);
+    const out = [];
+    for (const biz of linked) {
+      const u = { id: null, company_id: biz.company_id, role: 'admin', name: 'Sincronização automática' };
+      const results = [];
+      for (const month of months) {
+        try { results.push({ mes: month, ...(await applySales(u, { source: 'dashboard', tenant: biz.dashboard_tenant, month, business_id: biz.id, filename: `Dashboard ${month}`, create_missing: true })) }); }
+        catch (e) { results.push(NO_SALES.test(e.message) ? { mes: month, sem_vendas: true } : { mes: month, erro: e.message }); }
+      }
+      // guarda o resultado mais útil: um erro, senão o último mês com vendas
+      const last = results.find((r) => r.erro) || [...results].reverse().find((r) => !r.sem_vendas) || results[results.length - 1];
+      await q('UPDATE businesses SET dashboard_synced_at=now(), dashboard_sync=$2 WHERE id=$1', [biz.id, JSON.stringify({ ...last, auto: true })]);
+      broadcast(biz.company_id, { type: 'ads' });
+      out.push({ business: biz.name, results });
+    }
+    return out;
+  };
+  // clientes do Dashboard (para escolher qual corresponde ao cliente daqui)
+  app.get('/api/dashboard/tenants', T, wrap(async (_req, res) => {
+    res.json({ enabled: dashboardEnabled(), tenants: dashboardEnabled() ? await dashboardTenants() : [] });
+  }));
+  // sincroniza agora um cliente já vinculado (mesma rotina da sincronização automática)
+  app.post('/api/dashboard/sync', T, wrap(async (req, res) => {
+    const u = req.user;
+    const r = await syncImpl(int(req.body?.business_id), u.company_id);
+    if (!r.length) throw new HttpError(400, 'Este cliente não está vinculado ao Dashboard.');
+    res.json(r[0]);
+  }));
+  // tira o vínculo de um cliente com o Dashboard (para de sincronizar sozinho)
+  app.post('/api/dashboard/unlink', T, wrap(async (req, res) => {
+    const u = req.user;
+    await q('UPDATE businesses SET dashboard_tenant=NULL WHERE id=$1 AND company_id=$2', [int(req.body?.business_id), u.company_id]);
+    broadcast(u.company_id, { type: 'ads' });
+    res.json({ ok: true });
+  }));
+
   // vendas do mês por anúncio (até a última data importada)
   app.get('/api/sales/summary', T, wrap(async (req, res) => {
     const u = req.user;

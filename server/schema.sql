@@ -699,3 +699,8 @@ CREATE TABLE IF NOT EXISTS user_notifications (
   read_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS user_notifications_user ON user_notifications (user_id, created_at DESC);
+
+-- v37: vendas puxadas do Marketplace Dashboard (sem subir a mesma base duas vezes)
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_tenant TEXT;          -- slug do cliente no dashboard
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_synced_at TIMESTAMPTZ;
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS dashboard_sync JSONB;           -- resultado da última sincronização

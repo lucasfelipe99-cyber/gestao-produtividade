@@ -841,23 +841,49 @@ function ImportAds({ onClose, biz, accounts }) {
   );
 }
 
+const normName = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const yesterdayMonth = () => new Date(Date.now() - 3 * 3600 * 1000 - 86400000).toISOString().slice(0, 7);
+
 function ImportSales({ onClose, biz }) {
   const { businesses, channels } = useApp();
   const [b, setB] = useState(biz !== 'all' ? String(biz) : '');
   const [file, setFile] = useState(null);
+  // origem das vendas: arquivo ou o Marketplace Dashboard (sem subir a base duas vezes)
+  const bizRow = businesses.find((x) => String(x.id) === String(b));
+  const [src, setSrc] = useState(bizRow?.dashboard_tenant ? 'dashboard' : 'file');
+  const [tenant, setTenant] = useState('');
+  const [month, setMonth] = useState(yesterdayMonth());
+  const [dash, setDash] = useState(null);
+  useEffect(() => {
+    if (src !== 'dashboard' || dash) return;
+    api('/dashboard/tenants').then(setDash).catch((e) => { toast(e.message, 'error'); setDash({ enabled: false, tenants: [] }); });
+  }, [src]); // eslint-disable-line
+  useEffect(() => {
+    // escolhe sozinho o cliente do Dashboard: o já vinculado ou o de mesmo nome
+    if (!dash || !bizRow) return;
+    const linked = bizRow.dashboard_tenant && dash.tenants.find((t) => t.slug === bizRow.dashboard_tenant);
+    const byName = dash.tenants.find((t) => normName(t.name) === normName(bizRow.name));
+    const pick = linked || byName || {};
+    setTenant(pick.slug || '');
+    if (pick.lastSale) setMonth(pick.lastSale.slice(0, 7)); // abre no mês da última venda importada no Dashboard
+  }, [dash, b]); // eslint-disable-line
+  useEffect(() => { if (bizRow?.dashboard_tenant) setSrc('dashboard'); }, [b]); // eslint-disable-line
   const [pv, setPv] = useState(null);
   const [map, setMap] = useState({});
   const [chMap, setChMap] = useState({});
   const [create, setCreate] = useState(true);
   const [busy, setBusy] = useState(false);
-  const body = (extra = {}) => ({ business_id: b, filename: file.name, data: file.data, account_map: map, channel_map: chMap, ...extra });
+  const ready = () => !!b && (src === 'dashboard' ? !!(tenant && month) : !!file);
+  const body = (extra = {}) => (src === 'dashboard'
+    ? { business_id: b, source: 'dashboard', tenant, month, filename: `Dashboard ${month}`, account_map: map, channel_map: chMap, ...extra }
+    : { business_id: b, filename: file.name, data: file.data, account_map: map, channel_map: chMap, ...extra });
   const preview = async (m = map, cm = chMap) => {
-    if (!file || !b) return;
+    if (!ready()) return;
     setBusy(true);
     try { const r = await api('/sales/preview', { method: 'POST', body: { ...body(), account_map: m, channel_map: cm } }); setPv(r); setMap(Object.fromEntries(r.sources.map((x) => [x.key, x.account]))); }
     catch (e) { toast(e.message, 'error'); setPv(null); } finally { setBusy(false); }
   };
-  useEffect(() => { setPv(null); if (file && b) preview({}, chMap); }, [file, b]); // eslint-disable-line
+  useEffect(() => { setPv(null); if (ready()) preview({}, chMap); }, [file, b, src, tenant, month]); // eslint-disable-line
   const pick = async (e) => { const x = e.target.files[0]; if (!x) return; setFile({ name: x.name, data: await fileToData(x) }); };
   const apply = async () => {
     setBusy(true);
@@ -872,10 +898,41 @@ function ImportSales({ onClose, biz }) {
     <Modal title="Importar base de vendas" onClose={onClose} wide
       footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={busy || !pv} onClick={apply}>{pv ? `Confirmar importação de ${fmtD(pv.from)} a ${fmtD(pv.to)}` : 'Confirmar importação'}</button></>}>
       <p className="muted small" style={{ marginTop: 0 }}>Formato padrão: <b>relatório consolidado</b> (colunas Marketplace, Marketplace venda, SKU, Id anúncio, Data, Categoria, Sub Categoria, Valor completo, Type). Um arquivo pode ter vários marketplaces e contas. Reimportar um período <b>substitui</b> as vendas daquele período (não duplica) e nunca mexe no checklist, responsáveis ou observações.</p>
-      <div className="grid2">
-        <Field label="Cliente"><select value={b} onChange={(e) => setB(e.target.value)}><option value="">Escolha…</option>{businesses.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></Field>
-        <Field label="Arquivo (.xlsx ou .csv)"><input type="file" accept=".xlsx,.csv,.txt" disabled={!b} onChange={pick} /></Field>
+      <div className="row gap-s" style={{ marginBottom: 10 }}>
+        <label className="check"><input type="radio" name="src" checked={src === 'file'} onChange={() => setSrc('file')} /> Arquivo</label>
+        <label className="check"><input type="radio" name="src" checked={src === 'dashboard'} onChange={() => setSrc('dashboard')} /> Puxar do Marketplace Dashboard</label>
       </div>
+      <div className="grid2">
+        <Field label="Cliente"><select value={b} onChange={(e) => setB(e.target.value)}><option value="">Escolha…</option>{businesses.map((x) => <option key={x.id} value={x.id}>{x.name}{x.dashboard_tenant ? ' · Dashboard' : ''}</option>)}</select></Field>
+        {src === 'file'
+          ? <Field label="Arquivo (.xlsx ou .csv)"><input type="file" accept=".xlsx,.csv,.txt" disabled={!b} onChange={pick} /></Field>
+          : <div className="grid2">
+              <Field label="Cliente no Dashboard"><select value={tenant} disabled={!b || !dash?.enabled} onChange={(e) => { setTenant(e.target.value); const t = dash.tenants.find((x) => x.slug === e.target.value); if (t?.lastSale) setMonth(t.lastSale.slice(0, 7)); }}>
+                <option value="">{dash ? (dash.enabled ? 'Escolha…' : 'Ligação não configurada') : 'Carregando…'}</option>
+                {(dash?.tenants || []).map((t) => <option key={t.slug} value={t.slug}>{t.name}{t.demo ? ' (demonstração)' : ''}{t.lastSale ? ` · até ${t.lastSale.slice(8, 10)}/${t.lastSale.slice(5, 7)}` : ''}</option>)}</select></Field>
+              <Field label="Mês"><input type="month" value={month} disabled={!b} onChange={(e) => setMonth(e.target.value)} /></Field>
+            </div>}
+      </div>
+      {src === 'dashboard' && (
+        <p className="muted small" style={{ margin: '6px 0 0' }}>
+          Puxa as vendas que já foram importadas no Dashboard (sempre até ontem) — não precisa subir o arquivo aqui.{' '}
+          {bizRow?.dashboard_tenant
+            ? <>Este cliente já está vinculado e <b>sincroniza sozinho a cada 3 horas</b>{bizRow.dashboard_synced_at ? ` (última: ${fmtDateTime(bizRow.dashboard_synced_at)}${bizRow.dashboard_sync?.erro ? ' — erro: ' + bizRow.dashboard_sync.erro : bizRow.dashboard_sync?.periodo ? ' — ' + bizRow.dashboard_sync.periodo : ''})` : ''}.{' '}
+                <button className="btn sm" type="button" disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const r = await api('/dashboard/sync', { method: 'POST', body: { business_id: b } });
+                    const ok = r.results.filter((x) => !x.erro && !x.sem_vendas);
+                    const err = r.results.find((x) => x.erro);
+                    if (err) toast('Erro ao sincronizar ' + err.mes + ': ' + err.erro, 'error');
+                    else toast(ok.length ? `Sincronizado: ${ok.map((x) => `${x.periodo} (${brl(x.faturamento)})`).join(' · ')}` : 'Ainda não há vendas deste mês no Dashboard', 'success');
+                    emitLocal(); onClose();
+                  } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+                }}>Sincronizar agora</button>{' '}
+                <button className="btn sm" type="button" onClick={async () => { try { await api('/dashboard/unlink', { method: 'POST', body: { business_id: b } }); toast('Vínculo removido: o cliente não sincroniza mais sozinho', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } }}>Desvincular</button></>
+            : <>Ao confirmar, o cliente fica vinculado e passa a <b>sincronizar sozinho a cada 3 horas</b>.</>}
+        </p>
+      )}
       {busy && !pv && <Loading />}
       {pv && (<>
         <div className="imp-counts">

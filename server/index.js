@@ -15,7 +15,7 @@ import { aiEnabled, summarizeNotes } from './ai.js';
 import { dashboard, report, attainment, perUser, weeklySeries } from './metrics.js';
 import { todayIn, addDays, weekStart, isDate, isBusinessDay, addMonths } from './dates.js';
 import { buildWorkbook } from './export.js';
-import { registerAds, migrateToAds } from './ads.js';
+import { registerAds, migrateToAds, syncAllFromDashboard } from './ads.js';
 import { registerProjects } from './projects.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2413,6 +2413,14 @@ app.post('/api/automation/run', adminOnly, wrap(async (req, res) => {
 
 // ---------- erros e frontend ----------
 registerAds(app, { requireTab });
+// vendas do Marketplace Dashboard: sincroniza os clientes vinculados a cada 3 horas (e 2 min depois de iniciar)
+if ((process.env.DASHBOARD_TOKEN || '').length >= 24) {
+  const syncDash = () => syncAllFromDashboard()
+    .then((r) => { if (r.length) console.log('[dashboard] sincronizado:', r.map((x) => `${x.business}: ${x.results.map((y) => y.erro ? y.mes + ' erro (' + y.erro + ')' : y.mes + ' ok').join(', ')}`).join(' | ')); })
+    .catch((e) => console.error('[dashboard] falha na sincronização:', e.message));
+  setTimeout(syncDash, 2 * 60 * 1000);
+  setInterval(syncDash, 3 * 60 * 60 * 1000);
+}
 registerProjects(app, { requireTab });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
