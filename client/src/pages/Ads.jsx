@@ -386,6 +386,7 @@ function MoreMenu({ isAdmin, onPick }) {
           <button onClick={() => { onPick('accounts'); setOpen(false); }}>Canais e responsáveis dos clientes</button>
           <button onClick={() => { onPick('weights'); setOpen(false); }}>Pesos da pontuação</button>
           <button onClick={() => { onPick('imports'); setOpen(false); }}>Histórico de importações</button>
+          {isAdmin && <a href="/configuracoes?aba=skus">Produtos que faltam em algum canal</a>}
           {isAdmin && <a href="/api/admin/backup" onClick={() => setOpen(false)}>Baixar cópia completa dos dados</a>}
         </div>
       )}

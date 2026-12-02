@@ -9,7 +9,9 @@ const fileToData = (file) => new Promise((ok, fail) => { const r = new FileReade
 // Catálogo de SKUs por cliente: planilha com SKU e descrição + quais canais ainda não têm anúncio
 export default function SkuCatalog({ data }) {
   const { businesses, channels, isAdmin } = useApp();
-  const [b, setB] = useState(String(businesses[0]?.id || ''));
+  const skuCount = (id) => new Set([...data.skus.filter((x) => x.business_id === id).map((x) => x.sku.toLowerCase()), ...data.ads.filter((a) => a.business_id === id && a.sku).map((a) => a.sku.trim().toLowerCase())]).size;
+  const [bSel, setB] = useState('');
+  const b = bSel || String((businesses.find((x) => skuCount(x.id)) || businesses[0])?.id || '');
   const [show, setShow] = useState('all');
   const [q, setQ] = useState('');
   const [add, setAdd] = useState({ sku: '', description: '' });
@@ -19,7 +21,12 @@ export default function SkuCatalog({ data }) {
   const ads = data.ads.filter((a) => a.business_id === bid);
   const cover = new Map();
   for (const a of ads) { const k = `${(a.sku || '').toLowerCase()}|${a.channel_id}`; cover.set(k, (cover.get(k) || 0) + 1); }
-  const skus = data.skus.filter((s) => s.business_id === bid).map((s) => {
+  // catálogo + todo SKU que já tem anúncio em algum canal (mesmo sem ter subido a planilha)
+  const cat = data.skus.filter((s) => s.business_id === bid);
+  const inCat = new Set(cat.map((s) => s.sku.toLowerCase()));
+  const fromAds = new Map();
+  for (const a of ads) { const k = (a.sku || '').trim().toLowerCase(); if (k && !inCat.has(k) && !fromAds.has(k)) fromAds.set(k, { id: null, business_id: bid, sku: a.sku.trim(), description: a.title, created_at: null, onlyAds: true }); }
+  const skus = [...cat, ...fromAds.values()].sort((x, y) => x.sku.localeCompare(y.sku)).map((s) => {
     const miss = chans.filter((c) => !cover.get(`${s.sku.toLowerCase()}|${c.id}`));
     return { ...s, miss, novo: isNew(s.created_at) };
   });
@@ -46,14 +53,14 @@ export default function SkuCatalog({ data }) {
   return (
     <div>
       <div className="biz-chips" style={{ marginBottom: 10 }}>
-        {businesses.map((x) => <button key={x.id} className={String(b) === String(x.id) ? 'on' : ''} style={{ '--c': x.color }} onClick={() => setB(String(x.id))}><i />{x.name} <small>{data.skus.filter((s) => s.business_id === x.id).length} SKU(s)</small></button>)}
+        {businesses.map((x) => <button key={x.id} className={String(b) === String(x.id) ? 'on' : ''} style={{ '--c': x.color }} onClick={() => setB(String(x.id))}><i />{x.name} <small>{skuCount(x.id)} SKU(s)</small></button>)}
       </div>
       <div className="row gap wrap" style={{ marginBottom: 10 }}>
         <label className="btn primary"><Icon name="download" size={15} /> Subir planilha (SKU e Descrição)<input type="file" accept=".xlsx,.csv,.txt" hidden onChange={upload} disabled={busy || !bid} /></label>
         <span className="muted small grow">A planilha precisa das colunas <b>SKU</b> e <b>Descrição</b>. Ao subir, cada SKU ganha um anúncio vazio (sem link e sem Drive) em todo canal ativo do cliente onde ainda não tem. Pode subir de novo: SKUs novos entram, os que já existem só atualizam a descrição.</span>
       </div>
       <div className="ads-kpis" style={{ marginBottom: 10 }}>
-        <div className="kp"><small>SKUs</small><b>{skus.length}</b></div>
+        <div className="kp"><small>SKUs</small><b>{skus.length}</b>{fromAds.size > 0 && <span>{fromAds.size} só nos anúncios</span>}</div>
         <div className="kp click" style={{ '--kc': '#a25ddc' }} onClick={() => setShow(show === 'new' ? 'all' : 'new')}><small>Novos (7 dias)</small><b>{skus.filter((s) => s.novo).length}</b></div>
         <div className="kp click" style={{ '--kc': '#e2445c' }} onClick={() => setShow(show === 'miss' ? 'all' : 'miss')}><small>SKUs com anúncio faltando</small><b>{skus.filter((s) => s.miss.length).length}</b></div>
         <div className="kp" style={{ '--kc': '#fdab3d' }}><small>Anúncios faltando</small><b>{totalMiss}</b><span>em {chans.length} canal(is)</span></div>
@@ -81,8 +88,8 @@ export default function SkuCatalog({ data }) {
             </tr>
             {list.map((s) => (
               <tr key={s.id} className={s.miss.length ? 'has-pend' : ''}>
-                <td><span className="sku-cell"><span className="mono">{s.sku}</span>{s.novo && <span className="novo-tag">NOVO</span>}</span></td>
-                <td><DescCell value={s.description} onSave={(v) => patch(s, { description: v })} /></td>
+                <td><span className="sku-cell"><span className="mono">{s.sku}</span>{s.novo && <span className="novo-tag">NOVO</span>}{s.onlyAds && <span className="ads-only-tag" title="Este SKU tem anúncio, mas não está na planilha de SKUs do cliente">só anúncios</span>}</span></td>
+                <td>{s.id ? <DescCell value={s.description} onSave={(v) => patch(s, { description: v })} /> : <span className="small ellip muted" title={s.description || ''}>{s.description || '—'}</span>}</td>
                 <td className="small muted">{fmtDateFull((s.created_at || '').slice(0, 10))}</td>
                 {chans.map((c) => {
                   const n = cover.get(`${s.sku.toLowerCase()}|${c.id}`) || 0;
@@ -91,7 +98,7 @@ export default function SkuCatalog({ data }) {
                       : <button className="cov-miss" title="Criar anúncio pendente (sem link do anúncio e sem Drive)" disabled={busy} onClick={() => createAds([{ sku: s.sku, channel_id: c.id }])}>Falta +</button>}
                   </td>;
                 })}
-                {isAdmin && <td><button className="icon-mini" title="Tirar este SKU do catálogo (os anúncios continuam)" onClick={() => confirm(`Tirar o SKU ${s.sku} do catálogo? Os anúncios dele continuam na planilha.`) && patch(s, { archived: true })}>✕</button></td>}
+                {isAdmin && <td>{s.id && <button className="icon-mini" title="Tirar este SKU do catálogo (os anúncios continuam)" onClick={() => confirm(`Tirar o SKU ${s.sku} do catálogo? Os anúncios dele continuam na planilha.`) && patch(s, { archived: true })}>✕</button>}</td>}
               </tr>
             ))}
           </tbody>

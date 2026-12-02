@@ -9,7 +9,7 @@ import SkuCatalog from './Skus.jsx';
 export default function Settings() {
   const { data } = useData('/ads');
   const people = usePeople();
-  const [tab, setTab] = useState('canais');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('aba') || 'canais');
   return (
     <div>
       <div className="page-head"><div><h1>Configurações</h1><p className="muted">Canais e contas de cada cliente, responsáveis, pontuação e cadastros da equipe</p></div></div>
