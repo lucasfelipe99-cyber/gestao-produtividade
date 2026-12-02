@@ -263,8 +263,7 @@ function TaskRow({ t, people, call, stages }) {
         {(open || t.notes) && <textarea className="pj-notes" rows={open ? 2 : 1} placeholder="Observações…" defaultValue={t.notes || ''} onBlur={(e) => e.target.value !== (t.notes || '') && call(`/project-tasks/${t.id}`, 'PATCH', { notes: e.target.value })} />}
       </div>
       {t.status !== 'done' && <button className={'pj-doing' + (t.status === 'doing' ? ' on' : '')} onClick={() => call(`/project-tasks/${t.id}`, 'PATCH', { status: t.status === 'doing' ? 'todo' : 'doing' })}>{t.status === 'doing' ? 'Fazendo' : 'A fazer'}</button>}
-      <select className="cell-sel pj-ass" value={t.assignee_id || ''} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { assignee_id: e.target.value || null })}>
-        <option value="">— responsável —</option>{people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+      <Assignees ids={t.assignee_ids || []} people={people} onChange={(ids) => call(`/project-tasks/${t.id}`, 'PATCH', { assignee_ids: ids })} />
       <input type="date" className={'pj-date' + (isLate ? ' late' : '')} value={t.due_date || ''} title={isLate ? 'Atrasada' : 'Prazo'} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
       <select className="cell-sel pj-move" value="" title="Mover para outra etapa" onChange={(e) => e.target.value && call(`/project-tasks/${t.id}`, 'PATCH', { stage_id: e.target.value })}>
         <option value="">⇄</option>{stages.filter((s) => s.id !== t.stage_id).map((s) => <option key={s.id} value={s.id}>Mover para: {s.name}</option>)}</select>
@@ -319,5 +318,27 @@ function LinkAds({ p, ads, onClose, channels }) {
         <small className="muted">{sel.size} selecionado(s)</small>
       </>)}
     </Modal>
+  );
+}
+
+// vários responsáveis por tarefa
+function Assignees({ ids, people, onChange }) {
+  const [open, setOpen] = useState(false);
+  const name = (id) => people.find((p) => p.id === id)?.name || '?';
+  const toggle = (id) => onChange(ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]);
+  return (
+    <span className="pj-ass menu-wrap">
+      <button className="pj-ass-btn" onClick={() => setOpen(!open)} title={ids.length ? ids.map(name).join(', ') : 'Escolher responsáveis'}>
+        {ids.length ? <span className="ava-stack">{ids.slice(0, 4).map((id) => <Avatar key={id} name={name(id)} id={id} size={22} />)}{ids.length > 4 && <i>+{ids.length - 4}</i>}</span> : <span className="muted small">+ responsável</span>}
+        {ids.length === 1 && <span className="small">{name(ids[0]).split(' ')[0]}</span>}
+      </button>
+      {open && (
+        <div className="pop-menu right ass-menu" onMouseLeave={() => setOpen(false)}>
+          <small className="muted">Responsáveis (pode marcar vários)</small>
+          {people.map((p) => <label key={p.id} className="check"><input type="checkbox" checked={ids.includes(p.id)} onChange={() => toggle(p.id)} /> <Avatar name={p.name} id={p.id} size={18} /> {p.name}</label>)}
+          {ids.length > 0 && <button className="link small" onClick={() => onChange([])}>Tirar todos</button>}
+        </div>
+      )}
+    </span>
   );
 }

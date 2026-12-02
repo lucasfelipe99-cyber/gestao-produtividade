@@ -674,3 +674,13 @@ DO $$ BEGIN
     INSERT INTO app_meta (key) VALUES ('v34_aba_projetos');
   END IF;
 END $$;
+
+-- v35: tarefas de projeto com mais de um responsável
+ALTER TABLE project_tasks ADD COLUMN IF NOT EXISTS assignee_ids INT[] NOT NULL DEFAULT '{}';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'v35_multi_resp_projeto') THEN
+    UPDATE project_tasks SET assignee_ids = ARRAY[assignee_id] WHERE assignee_id IS NOT NULL AND assignee_ids = '{}';
+    INSERT INTO app_meta (key) VALUES ('v35_multi_resp_projeto');
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS project_tasks_assignees ON project_tasks USING gin (assignee_ids);

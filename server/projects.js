@@ -45,6 +45,12 @@ export function registerProjects(app, { requireTab }) {
     return p;
   };
   const assertUser = async (db, u, id) => { if (id && !(await db.query('SELECT 1 FROM users WHERE id=$1 AND company_id=$2', [id, u.company_id])).rowCount) throw new HttpError(400, 'Colaborador inválido'); };
+  const cleanIds = async (db, u, list) => {
+    const ids = [...new Set((Array.isArray(list) ? list : []).map(int).filter(Boolean))].slice(0, 20);
+    if (!ids.length) return [];
+    const ok = (await db.query('SELECT id FROM users WHERE company_id=$1 AND id = ANY($2::int[])', [u.company_id, ids])).rows.map((r) => r.id);
+    return ids.filter((x) => ok.includes(x));
+  };
   const touch = (db, id) => db.query('UPDATE projects SET updated_at=now() WHERE id=$1', [id]);
   const done = (u) => { broadcast(u.company_id, { type: 'projects' }); };
 
@@ -76,7 +82,7 @@ export function registerProjects(app, { requireTab }) {
     res.json(await many(`SELECT t.*, p.name AS project_name, p.business_id, b.name AS business_name, s.name AS stage_name
       FROM project_tasks t JOIN projects p ON p.id=t.project_id AND NOT p.archived AND p.status NOT IN ('concluido','cancelado')
       JOIN businesses b ON b.id=p.business_id LEFT JOIN project_stages s ON s.id=t.stage_id
-      WHERE p.company_id=$1 AND t.assignee_id=$2 AND t.status<>'done' ORDER BY t.due_date NULLS LAST, t.id`, [u.company_id, who]));
+      WHERE p.company_id=$1 AND $2 = ANY(t.assignee_ids) AND t.status<>'done' ORDER BY t.due_date NULLS LAST, t.id`, [u.company_id, who]));
   }));
 
   app.post('/api/projects', T, wrap(async (req, res) => {
@@ -181,13 +187,13 @@ export function registerProjects(app, { requireTab }) {
     const r = await tx(async (db) => {
       const p = await load(db, u, req.params.id);
       const title = txt(b.title, 300); if (!title) throw new HttpError(400, 'Escreva a tarefa');
-      const a = int(b.assignee_id); await assertUser(db, u, a);
+      const ids = await cleanIds(db, u, b.assignee_ids ?? (b.assignee_id ? [b.assignee_id] : []));
       const st = int(b.stage_id);
       if (st && !(await db.query('SELECT 1 FROM project_stages WHERE id=$1 AND project_id=$2', [st, p.id])).rowCount) throw new HttpError(400, 'Etapa inválida');
       const pos = (await db.query('SELECT COALESCE(max(position),-1)+1 AS p FROM project_tasks WHERE project_id=$1', [p.id])).rows[0].p;
       await touch(db, p.id);
-      return (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, due_date, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [p.id, st, title, txt(b.notes, 4000), a, day(b.due_date), pos, u.id])).rows[0];
+      return (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, assignee_ids, due_date, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [p.id, st, title, txt(b.notes, 4000), ids[0] || null, ids, day(b.due_date), pos, u.id])).rows[0];
     });
     done(u); res.json(r);
   }));
@@ -201,7 +207,8 @@ export function registerProjects(app, { requireTab }) {
       const put = (c, x) => { v.push(x); set.push(`${c}=$${v.length}`); };
       if ('title' in b) { const n = txt(b.title, 300); if (!n) throw new HttpError(400, 'Escreva a tarefa'); put('title', n); }
       if ('notes' in b) put('notes', txt(b.notes, 4000));
-      if ('assignee_id' in b) { const a = int(b.assignee_id); await assertUser(db, u, a); put('assignee_id', a); }
+      if ('assignee_ids' in b) { const ids = await cleanIds(db, u, b.assignee_ids); put('assignee_ids', ids); put('assignee_id', ids[0] || null); }
+      else if ('assignee_id' in b) { const ids = await cleanIds(db, u, b.assignee_id ? [b.assignee_id] : []); put('assignee_ids', ids); put('assignee_id', ids[0] || null); }
       if ('due_date' in b) put('due_date', day(b.due_date));
       if ('stage_id' in b) put('stage_id', int(b.stage_id));
       if ('status' in b) {
