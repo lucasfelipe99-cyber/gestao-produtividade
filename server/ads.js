@@ -137,6 +137,8 @@ const NO_SALES = /Não encontrei vendas/i; // arquivo ou Dashboard sem vendas no
  * (e do mês anterior nos 3 primeiros dias) e grava com a mesma rotina da tela. Nunca mexe no checklist.
  */
 export async function syncAllFromDashboard(onlyBusinessId = null) { return syncImpl ? syncImpl(onlyBusinessId) : []; }
+/** Aviso do Dashboard ("acabei de publicar a base deste cliente"): sincroniza na hora os clientes vinculados a ele. */
+export async function syncFromDashboardTenant(tenant, months) { return syncImpl ? syncImpl(null, null, { tenant, months }) : []; }
 
 export function registerAds(app, { requireTab }) {
   const T = requireTab('anuncios');
@@ -776,13 +778,16 @@ export function registerAds(app, { requireTab }) {
     broadcast(u.company_id, { type: 'ads' });
     res.json(out);
   }));
-  syncImpl = async (onlyBusinessId = null, companyId = null) => {
+  syncImpl = async (onlyBusinessId = null, companyId = null, opts = {}) => {
     if (!dashboardEnabled()) return [];
     const ontem = new Date(Date.now() - 3 * 3600 * 1000 - 86400000).toISOString().slice(0, 10); // ontem em São Paulo
-    const months = [ontem.slice(0, 7)];
+    let months = [ontem.slice(0, 7)];
     if (Number(ontem.slice(8, 10)) <= 3) { const d = new Date(ontem.slice(0, 8) + '01T00:00:00Z'); d.setUTCDate(0); months.unshift(d.toISOString().slice(0, 7)); }
+    // aviso do Dashboard: os meses que acabaram de ser publicados lá
+    const sent = (opts.months || []).filter((m) => /^\d{4}-\d{2}$/.test(m)).slice(0, 3);
+    if (sent.length) months = [...new Set(sent)].sort();
     const linked = await many(`SELECT id, company_id, name, dashboard_tenant FROM businesses WHERE dashboard_tenant IS NOT NULL AND NOT archived
-      AND ($1::int IS NULL OR id = $1) AND ($2::int IS NULL OR company_id = $2)`, [onlyBusinessId, companyId]);
+      AND ($1::int IS NULL OR id = $1) AND ($2::int IS NULL OR company_id = $2) AND ($3::text IS NULL OR dashboard_tenant = $3)`, [onlyBusinessId, companyId, opts.tenant || null]);
     const out = [];
     for (const biz of linked) {
       const u = { id: null, company_id: biz.company_id, role: 'admin', name: 'Sincronização automática' };

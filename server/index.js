@@ -15,7 +15,7 @@ import { aiEnabled, summarizeNotes } from './ai.js';
 import { dashboard, report, attainment, perUser, weeklySeries } from './metrics.js';
 import { todayIn, addDays, weekStart, isDate, isBusinessDay, addMonths } from './dates.js';
 import { buildWorkbook } from './export.js';
-import { registerAds, migrateToAds, syncAllFromDashboard } from './ads.js';
+import { registerAds, migrateToAds, syncAllFromDashboard, syncFromDashboardTenant } from './ads.js';
 import { registerProjects } from './projects.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -202,6 +202,22 @@ app.post('/api/auth/login', wrap(async (req, res) => {
 }));
 
 app.post('/api/auth/logout', (_req, res) => { res.clearCookie('sid'); res.json({ ok: true }); });
+
+// Aviso do Marketplace Dashboard (servidor → servidor): "publiquei a base deste cliente" → sincroniza na hora.
+// Autenticado pela mesma chave da integração (Authorization: Bearer DASHBOARD_TOKEN); responde logo e sincroniza em seguida.
+app.post('/api/integration/dashboard-updated', wrap(async (req, res) => {
+  const expected = process.env.DASHBOARD_TOKEN || '';
+  const given = String(req.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  const h = (v) => crypto.createHash('sha256').update(v).digest();
+  if (expected.length < 24 || !given || !crypto.timingSafeEqual(h(given), h(expected))) throw new HttpError(401, 'Token inválido');
+  const tenant = String(req.body?.tenant || '').trim().slice(0, 120);
+  if (!tenant) throw new HttpError(400, 'Informe o cliente');
+  const months = Array.isArray(req.body?.months) ? req.body.months.map(String) : [];
+  res.status(202).json({ ok: true });
+  syncFromDashboardTenant(tenant, months)
+    .then((r) => console.log(`[dashboard] aviso de ${tenant} (${months.join(', ') || 'mês atual'}):`, r.length ? r.map((x) => `${x.business}: ${x.results.map((y) => y.erro ? y.mes + ' erro (' + y.erro + ')' : y.sem_vendas ? y.mes + ' sem vendas' : y.mes + ' ok').join(', ')}`).join(' | ') : 'nenhum cliente vinculado'))
+    .catch((e) => console.error('[dashboard] falha ao sincronizar após aviso:', e.message));
+}));
 
 app.use('/api', auth, ensureAutomation);
 
