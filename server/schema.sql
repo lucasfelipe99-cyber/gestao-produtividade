@@ -617,3 +617,60 @@ CREATE TABLE IF NOT EXISTS company_settings (
   company_id INT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
   abc JSONB NOT NULL DEFAULT '{"a":80,"b":95}'::jsonb
 );
+
+-- v34: gestão de projetos por cliente (etapas, tarefas com responsável e prazo, anúncios ligados)
+CREATE TABLE IF NOT EXISTS projects (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  owner_id INT REFERENCES users(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'andamento' CHECK (status IN ('planejado','andamento','pausado','concluido','cancelado')),
+  start_date DATE,
+  due_date DATE,
+  template TEXT,
+  archived BOOLEAN NOT NULL DEFAULT FALSE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS projects_company ON projects (company_id, business_id);
+CREATE TABLE IF NOT EXISTS project_stages (
+  id SERIAL PRIMARY KEY,
+  project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  position INT NOT NULL DEFAULT 0,
+  due_date DATE
+);
+CREATE TABLE IF NOT EXISTS project_tasks (
+  id SERIAL PRIMARY KEY,
+  project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  stage_id INT REFERENCES project_stages(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  notes TEXT,
+  assignee_id INT REFERENCES users(id) ON DELETE SET NULL,
+  due_date DATE,
+  status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','doing','done')),
+  done_at TIMESTAMPTZ,
+  done_by INT REFERENCES users(id) ON DELETE SET NULL,
+  position INT NOT NULL DEFAULT 0,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS project_tasks_project ON project_tasks (project_id);
+CREATE INDEX IF NOT EXISTS project_tasks_assignee ON project_tasks (assignee_id) WHERE status <> 'done';
+CREATE TABLE IF NOT EXISTS project_ads (
+  project_id INT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  ad_id INT NOT NULL REFERENCES ads(id) ON DELETE CASCADE,
+  added_by INT REFERENCES users(id) ON DELETE SET NULL,
+  added_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (project_id, ad_id)
+);
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'v34_aba_projetos') THEN
+    UPDATE users SET allowed_tabs = allowed_tabs || ARRAY['projetos']
+      WHERE allowed_tabs IS NOT NULL AND ('tarefas' = ANY(allowed_tabs) OR 'anuncios' = ANY(allowed_tabs)) AND NOT 'projetos' = ANY(allowed_tabs);
+    INSERT INTO app_meta (key) VALUES ('v34_aba_projetos');
+  END IF;
+END $$;

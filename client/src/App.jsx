@@ -16,6 +16,7 @@ import Summary from './pages/Summary.jsx';
 import Ads from './pages/Ads.jsx';
 import Volume from './pages/Volume.jsx';
 import Settings from './pages/Settings.jsx';
+import Projects, { ProjectDetail } from './pages/Projects.jsx';
 import TaskDrawer from './components/TaskDrawer.jsx';
 
 const Ctx = createContext(null);
@@ -58,6 +59,7 @@ function Shell({ me, onLogout }) {
   // menu enxuto: a planilha de anúncios é o ambiente principal
   const ALL = [
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
+    ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
     ['/tarefas', 'today', 'Tarefas', 'tarefas', <AllTasks />],
     ['/volume', 'chart', 'Volume', 'volume', <Volume />],
     ['/clientes', 'chat', 'Clientes', 'clientes', <Clients />],
@@ -65,7 +67,7 @@ function Shell({ me, onLogout }) {
   ];
   // telas antigas: saíram do menu, mas os dados e os endereços continuam (nada foi apagado)
   const HIDDEN = [
-    ['/painel', 'dashboard', <Dashboard />], ['/resumo', null, <Summary />], ['/nao-realizadas', 'tarefas', <NotDone />],
+    ['/projetos/:id', 'projetos', <ProjectDetail />], ['/painel', 'dashboard', <Dashboard />], ['/resumo', null, <Summary />], ['/nao-realizadas', 'tarefas', <NotDone />],
     ['/acompanhamento', 'acompanhamento', <Acompanhamento />], ['/linha-do-tempo', 'linha-do-tempo', <Timeline />], ['/metas', 'metas', <Goals />],
     ['/relatorios', 'relatorios', <Reports />], ['/historico', 'historico', <History />],
     ...(isAdmin ? [['/equipe', null, <Team />]] : []),

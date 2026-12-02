@@ -826,6 +826,9 @@ export function registerAds(app, { requireTab }) {
       SELECT 'task', NULL, t.assignee_id, t.completed_at, t.business_id, t.channel_id, NULL, t.title, NULL
         FROM tasks t WHERE t.company_id=$1 AND t.status='done' AND t.completed_at IS NOT NULL AND ${inR('t.completed_at')} ${who('t.assignee_id')}
       UNION ALL
+      SELECT 'task', NULL, t.done_by, t.done_at, p.business_id, NULL, NULL, t.title, NULL
+        FROM project_tasks t JOIN projects p ON p.id=t.project_id
+        WHERE p.company_id=$1 AND t.status='done' AND t.done_at IS NOT NULL AND ${inR('t.done_at')} ${who('t.done_by')}      UNION ALL
       SELECT 'note', NULL, n.user_id, n.created_at, n.business_id, n.channel_id, NULL, left(n.body, 140), NULL
         FROM notes n WHERE n.company_id=$1 AND n.kind='note' AND ${inR('n.created_at')} ${who('n.user_id')}
       ORDER BY at DESC`, p);
