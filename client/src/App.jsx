@@ -17,6 +17,7 @@ import Ads from './pages/Ads.jsx';
 import Volume from './pages/Volume.jsx';
 import Settings from './pages/Settings.jsx';
 import Projects, { ProjectDetail } from './pages/Projects.jsx';
+import { ProductsPage } from './pages/Skus.jsx';
 import TaskDrawer from './components/TaskDrawer.jsx';
 
 const Ctx = createContext(null);
@@ -59,6 +60,7 @@ function Shell({ me, onLogout }) {
   // menu enxuto: a planilha de anúncios é o ambiente principal
   const ALL = [
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
+    ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
     ['/tarefas', 'today', 'Tarefas', 'tarefas', <AllTasks />],
     ['/volume', 'chart', 'Volume', 'volume', <Volume />],

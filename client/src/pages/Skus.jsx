@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api, toast, emitLocal, fmtDateFull } from '../lib.js';
-import { Icon, Empty } from '../ui.jsx';
+import { Icon, Empty, Loading } from '../ui.jsx';
+import { useData } from '../lib.js';
 import { useApp } from '../App.jsx';
 
 export const isNew = (iso) => iso && Date.now() - new Date(iso).getTime() < 7 * 864e5;
@@ -112,4 +113,15 @@ export default function SkuCatalog({ data }) {
 function DescCell({ value, onSave }) {
   const [v, setV] = useState(value || '');
   return <input className="cell-in" value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v.trim() !== (value || '') && onSave(v.trim() || null)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />;
+}
+
+// página própria no menu (abaixo de Anúncios)
+export function ProductsPage() {
+  const { data } = useData('/ads');
+  return (
+    <div>
+      <div className="page-head"><div><h1>Produtos por canal</h1><p className="muted">SKUs de cada cliente e em quais marketplaces ainda falta anúncio</p></div></div>
+      {!data ? <Loading /> : <div className="card pad"><SkuCatalog data={data} /></div>}
+    </div>
+  );
 }
