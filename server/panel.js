@@ -1,0 +1,107 @@
+// Painel do gestor: visão geral por pessoa e por cliente (rotina diária, tarefas, projetos e anúncios)
+import { pool } from './db.js';
+import { todayIn, addDays } from './dates.js';
+import { itemsFor } from './routines.js';
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+export function registerPanel(app) {
+  app.get('/api/manager-panel', wrap(async (req, res) => {
+    const u = req.user;
+    if (u.role !== 'admin') throw new HttpError(403, 'Só administradores veem o painel do gestor');
+    const today = todayIn(u.timezone);
+    const days = Array.from({ length: 7 }, (_, i) => addDays(today, -6 + i));
+    const tz = u.timezone || 'America/Sao_Paulo';
+    const Q = async (sql, p) => (await pool.query(sql, p)).rows;
+
+    const users = await Q('SELECT id, name, role FROM users WHERE company_id=$1 AND active ORDER BY name', [u.company_id]);
+    const clients = await Q('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id]);
+
+    // ---- rotina diária: últimos 7 dias, por pessoa e por cliente ----
+    const checks = await Q(`SELECT routine_id, business_id, COALESCE(channel_id,0) AS c, day::text AS day, user_id FROM routine_checks WHERE company_id=$1 AND day BETWEEN $2 AND $3`, [u.company_id, days[0], today]);
+    const ck = new Map(checks.map((k) => [`${k.day}|${k.routine_id}:${k.business_id}:${k.c}`, k]));
+    const rotUser = {}; const rotBiz = {}; const rotDays = [];
+    const missed = []; // pendências de ontem (não feitas)
+    for (const d of days) {
+      const { items, routines } = await itemsFor(pool, u, d);
+      const title = new Map(routines.map((r) => [r.id, r.title]));
+      let tot = 0, done = 0;
+      for (const it of items) {
+        const k = ck.get(`${d}|${it.routine_id}:${it.business_id}:${it.channel_id || 0}`);
+        tot++; if (k) done++;
+        const owners = it.resp.length ? it.resp : [];
+        for (const id of owners) {
+          const x = (rotUser[id] = rotUser[id] || { today: [0, 0], week: [0, 0] });
+          x.week[0]++; if (k) x.week[1]++;
+          if (d === today) { x.today[0]++; if (k) x.today[1]++; }
+        }
+        if (!owners.length && k) { // rotina de "qualquer pessoa": conta para quem fez
+          const x = (rotUser[k.user_id] = rotUser[k.user_id] || { today: [0, 0], week: [0, 0] });
+          x.week[0]++; x.week[1]++; if (d === today) { x.today[0]++; x.today[1]++; }
+        }
+        if (d === today) { const y = (rotBiz[it.business_id] = rotBiz[it.business_id] || [0, 0]); y[0]++; if (k) y[1]++; }
+        if (d === addDays(today, -1) && !k) missed.push({ routine: title.get(it.routine_id), business_id: it.business_id, channel_id: it.channel_id, resp: it.resp });
+      }
+      rotDays.push({ day: d, total: tot, done });
+    }
+
+    // ---- tarefas (responsável principal + pessoas marcadas) ----
+    const tasks = await Q(`
+      SELECT x.uid, t.business_id,
+        count(*) FILTER (WHERE t.due_date=$2 AND t.status<>'cancelled')::int AS hoje,
+        count(*) FILTER (WHERE t.due_date=$2 AND t.status='done')::int AS hoje_feitas,
+        count(*) FILTER (WHERE t.status NOT IN ('done','cancelled') AND t.due_date < $2)::int AS atrasadas,
+        count(*) FILTER (WHERE t.status NOT IN ('done','cancelled') AND (t.due_date <= $2 OR t.kind='oneoff'))::int AS abertas,
+        count(*) FILTER (WHERE t.status='done' AND (t.completed_at AT TIME ZONE $3)::date > $2::date - 7)::int AS feitas7
+      FROM tasks t CROSS JOIN LATERAL unnest(array_prepend(t.assignee_id, t.member_ids)) AS x(uid)
+      WHERE t.company_id=$1 AND x.uid IS NOT NULL AND (t.due_date >= $2::date - 60 OR t.status NOT IN ('done','cancelled'))
+      GROUP BY 1,2`, [u.company_id, today, tz]);
+    const lateTasks = await Q(`
+      SELECT t.id, t.title, t.due_date::text AS due_date, t.assignee_id, us.name AS assignee_name, t.business_id, b.name AS business_name
+        FROM tasks t LEFT JOIN users us ON us.id=t.assignee_id LEFT JOIN businesses b ON b.id=t.business_id
+       WHERE t.company_id=$1 AND t.status NOT IN ('done','cancelled') AND t.due_date < $2
+       ORDER BY t.due_date LIMIT 60`, [u.company_id, today]);
+
+    // ---- projetos ----
+    const ptasks = await Q(`
+      SELECT x.uid, pr.business_id,
+        count(*) FILTER (WHERE t.status<>'done')::int AS abertas,
+        count(*) FILTER (WHERE t.status<>'done' AND t.due_date < $2)::int AS atrasadas
+      FROM project_tasks t JOIN projects pr ON pr.id=t.project_id AND NOT pr.archived AND pr.status NOT IN ('concluido','cancelado')
+      CROSS JOIN LATERAL unnest(CASE WHEN cardinality(t.assignee_ids) > 0 THEN t.assignee_ids ELSE ARRAY[NULL::int] END) AS x(uid)
+      WHERE pr.company_id=$1 GROUP BY 1,2`, [u.company_id, today]);
+    const projects = await Q(`
+      SELECT pr.id, pr.name, pr.business_id, pr.status, pr.due_date::text AS due_date, pr.owner_id,
+        count(t.*)::int AS total, count(t.*) FILTER (WHERE t.status='done')::int AS feitas,
+        count(t.*) FILTER (WHERE t.status<>'done' AND t.due_date < $2)::int AS atrasadas
+      FROM projects pr LEFT JOIN project_tasks t ON t.project_id=pr.id
+      WHERE pr.company_id=$1 AND NOT pr.archived AND pr.status NOT IN ('concluido','cancelado')
+      GROUP BY pr.id ORDER BY pr.due_date NULLS LAST, pr.id`, [u.company_id, today]);
+    const lateProj = await Q(`
+      SELECT t.id, t.title, t.due_date::text AS due_date, t.assignee_ids, pr.id AS project_id, pr.name AS project_name, pr.business_id
+        FROM project_tasks t JOIN projects pr ON pr.id=t.project_id AND NOT pr.archived AND pr.status NOT IN ('concluido','cancelado')
+       WHERE pr.company_id=$1 AND t.status<>'done' AND t.due_date < $2 ORDER BY t.due_date LIMIT 60`, [u.company_id, today]);
+
+    // ---- volume de anúncios (marcações do checklist, IDs/links colocados e anúncios criados) ----
+    const vol = await Q(`
+      SELECT uid, count(*) FILTER (WHERE d=$2::date)::int AS hoje, count(*)::int AS semana FROM (
+        SELECT (c.value->>'by')::int AS uid, ((c.value->>'at')::timestamptz AT TIME ZONE $3)::date AS d
+          FROM ads a CROSS JOIN LATERAL jsonb_each(a.checks) c
+         WHERE a.company_id=$1 AND c.value->>'s'='ok' AND c.value->>'at' IS NOT NULL AND (c.value->>'at')::timestamptz > now() - interval '8 days'
+        UNION ALL SELECT a.link_by, (a.link_at AT TIME ZONE $3)::date FROM ads a WHERE a.company_id=$1 AND a.link_by IS NOT NULL AND a.link_at > now() - interval '8 days'
+      ) v WHERE d > $2::date - 7 AND uid IS NOT NULL GROUP BY uid`, [u.company_id, today, tz]);
+
+    // ---- última atividade de cada pessoa ----
+    const last = await Q(`
+      SELECT uid, max(at) AS at FROM (
+        SELECT (c.value->>'by')::int AS uid, (c.value->>'at')::timestamptz AS at FROM ads a CROSS JOIN LATERAL jsonb_each(a.checks) c
+          WHERE a.company_id=$1 AND c.value->>'at' IS NOT NULL AND (c.value->>'at')::timestamptz > now() - interval '30 days'
+        UNION ALL SELECT user_id, created_at FROM routine_checks WHERE company_id=$1 AND created_at > now() - interval '30 days'
+        UNION ALL SELECT assignee_id, completed_at FROM tasks WHERE company_id=$1 AND completed_at > now() - interval '30 days'
+        UNION ALL SELECT done_by, done_at FROM project_tasks t JOIN projects p ON p.id=t.project_id WHERE p.company_id=$1 AND done_at > now() - interval '30 days'
+      ) x WHERE uid IS NOT NULL GROUP BY uid`, [u.company_id]);
+
+    res.json({ today, days, users, clients, rotUser, rotBiz, rotDays, missed, tasks, lateTasks, ptasks, projects, lateProj, vol, last });
+  }));
+}

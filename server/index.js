@@ -19,6 +19,7 @@ import { registerAds, migrateToAds, syncAllFromDashboard, syncFromDashboardTenan
 import { registerProjects } from './projects.js';
 import { registerOkrs } from './okrs.js';
 import { registerRoutines } from './routines.js';
+import { registerPanel } from './panel.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -2455,6 +2456,7 @@ if ((process.env.DASHBOARD_TOKEN || '').length >= 24) {
 registerProjects(app, { requireTab });
 registerOkrs(app, { requireTab });
 registerRoutines(app, { requireTab });
+registerPanel(app);
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {

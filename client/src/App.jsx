@@ -4,6 +4,7 @@ import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmt
 import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import Panel from './pages/Panel.jsx';
 import AllTasks from './pages/AllTasks.jsx';
 import Clients, { Acompanhamento } from './pages/Clients.jsx';
 import NotDone from './pages/NotDone.jsx';
@@ -76,6 +77,7 @@ function Shell({ me, onLogout }) {
   const logout = async () => { await api('/auth/logout', { method: 'POST' }); onLogout(); };
   // menu enxuto: a planilha de anúncios é o ambiente principal
   const ALL = [
+    ...(isAdmin ? [['/gestor', 'dashboard', 'Painel do gestor', null, <Panel />]] : []),
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],

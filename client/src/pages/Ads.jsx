@@ -75,7 +75,7 @@ export function scoreOf(ad, w) {
 }
 // prioridade (por enquanto só pela pontuação; depois entra a curva de vendas): nada feito = urgente
 // prioridade: cruza a curva de vendas com a pontuação (sem vendas importadas, usa só a pontuação)
-const prioOf = (curve, score) => {
+export const prioOf = (curve, score) => {
   if (score == null || score >= 80) return 5;
   if (!curve) return score === 0 ? 1 : score < 40 ? 2 : 3;
   if (curve === 'A') return score < 60 ? 1 : 2;

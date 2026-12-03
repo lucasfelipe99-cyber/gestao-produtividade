@@ -12,37 +12,38 @@ const ids = (v) => (Array.isArray(v) ? [...new Set(v.map(int).filter(Boolean))] 
 const WHO = ['estrategico', 'anuncio', 'fixo', 'qualquer'];
 const weekday = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
 
+// itens (rotina × cliente [× canal]) que valem para um dia
+export async function itemsFor(db, u, d, onlyRoutine) {
+  const routines = (await db.query(`SELECT * FROM routines WHERE company_id=$1 AND active ${onlyRoutine ? 'AND id=$2' : ''} ORDER BY position, id`,
+    onlyRoutine ? [u.company_id, onlyRoutine] : [u.company_id])).rows;
+  const clients = (await db.query('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id])).rows;
+  const chans = (await db.query(
+    `SELECT DISTINCT a.business_id, a.channel_id, c.name, c.color, o.user_id AS estr, o.ad_user_id AS anun
+       FROM mkt_accounts a JOIN channels c ON c.id=a.channel_id AND NOT c.archived
+       LEFT JOIN client_channel_owners o ON o.business_id=a.business_id AND o.channel_id=a.channel_id
+      WHERE a.company_id=$1 AND a.active ORDER BY c.name`, [u.company_id])).rows;
+  const wd = weekday(d);
+  const items = [];
+  for (const r of routines) {
+    if (!r.weekdays.includes(wd) || r.start_date > d) continue;
+    for (const b of clients) {
+      if (r.business_ids && !r.business_ids.includes(b.id)) continue;
+      const cs = chans.filter((c) => c.business_id === b.id && (!r.channel_ids || r.channel_ids.includes(c.channel_id)));
+      const respOf = (list) => (r.who === 'fixo' ? [r.user_id].filter(Boolean) : r.who === 'qualquer' ? []
+        : [...new Set(list.map((c) => (r.who === 'anuncio' ? c.anun : c.estr)).filter(Boolean))]);
+      if (r.scope === 'canal') for (const c of cs) items.push({ routine_id: r.id, business_id: b.id, channel_id: c.channel_id, resp: respOf([c]) });
+      else if (!r.channel_ids || cs.length) items.push({ routine_id: r.id, business_id: b.id, channel_id: null, resp: respOf(cs) });
+    }
+  }
+  return { routines, clients, chans, items };
+}
+
+
 export function registerRoutines(app, { requireTab }) {
   const T = requireTab('tarefas');
   const isAdmin = (u) => u.role === 'admin';
   const adminOnly = (u) => { if (!isAdmin(u)) throw new HttpError(403, 'Só administradores criam e alteram as rotinas'); };
   const done = (u) => broadcast(u.company_id, { type: 'routines' });
-
-  // itens (rotina × cliente [× canal]) que valem para um dia
-  async function itemsFor(db, u, d, onlyRoutine) {
-    const routines = (await db.query(`SELECT * FROM routines WHERE company_id=$1 AND active ${onlyRoutine ? 'AND id=$2' : ''} ORDER BY position, id`,
-      onlyRoutine ? [u.company_id, onlyRoutine] : [u.company_id])).rows;
-    const clients = (await db.query('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id])).rows;
-    const chans = (await db.query(
-      `SELECT DISTINCT a.business_id, a.channel_id, c.name, c.color, o.user_id AS estr, o.ad_user_id AS anun
-         FROM mkt_accounts a JOIN channels c ON c.id=a.channel_id AND NOT c.archived
-         LEFT JOIN client_channel_owners o ON o.business_id=a.business_id AND o.channel_id=a.channel_id
-        WHERE a.company_id=$1 AND a.active ORDER BY c.name`, [u.company_id])).rows;
-    const wd = weekday(d);
-    const items = [];
-    for (const r of routines) {
-      if (!r.weekdays.includes(wd) || r.start_date > d) continue;
-      for (const b of clients) {
-        if (r.business_ids && !r.business_ids.includes(b.id)) continue;
-        const cs = chans.filter((c) => c.business_id === b.id && (!r.channel_ids || r.channel_ids.includes(c.channel_id)));
-        const respOf = (list) => (r.who === 'fixo' ? [r.user_id].filter(Boolean) : r.who === 'qualquer' ? []
-          : [...new Set(list.map((c) => (r.who === 'anuncio' ? c.anun : c.estr)).filter(Boolean))]);
-        if (r.scope === 'canal') for (const c of cs) items.push({ routine_id: r.id, business_id: b.id, channel_id: c.channel_id, resp: respOf([c]) });
-        else if (!r.channel_ids || cs.length) items.push({ routine_id: r.id, business_id: b.id, channel_id: null, resp: respOf(cs) });
-      }
-    }
-    return { routines, clients, chans, items };
-  }
 
   // contas dos clientes (para marcar na tarefa)
   app.get('/api/client-accounts', wrap(async (req, res) => {
