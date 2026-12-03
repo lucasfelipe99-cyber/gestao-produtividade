@@ -77,7 +77,7 @@ function Shell({ me, onLogout }) {
   const logout = async () => { await api('/auth/logout', { method: 'POST' }); onLogout(); };
   // menu enxuto: a planilha de anúncios é o ambiente principal
   const ALL = [
-    ...(isAdmin ? [['/gestor', 'dashboard', 'Painel do gestor', null, <Panel />]] : []),
+    ['/resumo', 'dashboard', 'Resumo', null, <Panel />],
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
@@ -89,7 +89,7 @@ function Shell({ me, onLogout }) {
   ];
   // telas antigas: saíram do menu, mas os dados e os endereços continuam (nada foi apagado)
   const HIDDEN = [
-    ['/projetos/:id', 'projetos', <ProjectDetail />], ['/painel', 'dashboard', <Dashboard />], ['/resumo', null, <Summary />], ['/nao-realizadas', 'tarefas', <NotDone />],
+    ['/projetos/:id', 'projetos', <ProjectDetail />], ['/painel', 'dashboard', <Dashboard />], ['/resumo-antigo', null, <Summary />], ['/nao-realizadas', 'tarefas', <NotDone />],
     ['/acompanhamento', 'acompanhamento', <Acompanhamento />], ['/linha-do-tempo', 'linha-do-tempo', <Timeline />], ['/metas', 'metas', <Goals />],
     ['/relatorios', 'relatorios', <Reports />], ['/historico', 'historico', <History />],
     ...(isAdmin ? [['/equipe', null, <Team />]] : []),
@@ -129,6 +129,7 @@ function Shell({ me, onLogout }) {
             <Routes>
               {nav.map(([to, , , , el]) => <Route key={to} path={to} element={el} />)}
               {HIDDEN.map(([to, , el]) => <Route key={to} path={to} element={el} />)}
+              <Route path="/gestor" element={<Navigate to="/resumo" replace />} />
               <Route path="/grupo" element={<Navigate to="/tarefas?tipo=group" replace />} />
               <Route path="/diarias" element={<Navigate to="/tarefas?tipo=daily" replace />} />
               <Route path="/semanais" element={<Navigate to="/tarefas?tipo=weekly" replace />} />

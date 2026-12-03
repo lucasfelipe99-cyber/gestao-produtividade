@@ -1,7 +1,7 @@
 // Painel do gestor: acompanhamento geral da equipe e dos clientes
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useData, fmtDate, fmtDateLong, fmtDateTime } from '../lib.js';
+import { useData, fmtDate, fmtDateLong, fmtDateTime, canTab } from '../lib.js';
 import { Avatar, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import { scoreOf, weightsFor, curveOf, prioOf } from './Ads.jsx';
@@ -19,10 +19,11 @@ function Ratio({ done, total, empty = '—' }) {
 const Num = ({ v, bad }) => (v ? <b style={{ color: bad ? '#e2445c' : undefined }}>{v}</b> : <span className="muted">0</span>);
 
 export default function Panel() {
-  const { me, channels } = useApp();
+  const { me, channels, isAdmin } = useApp();
   const { data } = useData('/manager-panel');
-  const adsD = useData('/ads');
-  const sales = useData('/sales/summary');
+  const seeAds = canTab(me, 'anuncios');
+  const adsD = useData(seeAds ? '/ads' : null);
+  const sales = useData(seeAds ? '/sales/summary' : null);
 
   // métricas de anúncios por cliente (mesma regra da planilha de Anúncios)
   const adStats = useMemo(() => {
@@ -35,8 +36,14 @@ export default function Panel() {
     });
     const cv = curveOf(rows.filter((r) => r.hasSales), (r) => `b${r.business_id}`, sd.settings || { a: 80, b: 95 });
     for (const r of rows) { r.curva = r.hasSales ? cv.get(r.id) : null; r.prio = prioOf(r.curva, r.score); }
+    // colaborador: só os anúncios em que ele é responsável (anúncio ou estratégico do canal)
+    const own = (r) => {
+      const o = d.owners.find((x) => x.business_id === r.business_id && x.channel_id === r.channel_id);
+      return (r.responsible_id || o?.ad_user_id) === me.id || o?.user_id === me.id;
+    };
     const by = {};
     for (const r of rows) {
+      if (!isAdmin && !own(r)) continue;
       const x = (by[r.business_id] = by[r.business_id] || { n: 0, sum: 0, cnt: 0, urg: 0, noid: 0, aPend: 0, fat: 0, skus: new Map() });
       x.n++; if (r.score != null) { x.sum += r.score; x.cnt++; }
       if (r.prio === 1) x.urg++;
@@ -56,7 +63,7 @@ export default function Panel() {
       x.avg = x.cnt ? Math.round(x.sum / x.cnt) : null;
     }
     return { by, hasSales: Object.keys(sd.ref || {}).length > 0, month: sd.month };
-  }, [adsD.data, sales.data]);
+  }, [adsD.data, sales.data, isAdmin, me.id]);
 
   if (!data) return <Loading />;
   const name = (id) => data.users.find((x) => x.id === id)?.name || '—';
@@ -77,22 +84,24 @@ export default function Panel() {
   const totAds = Object.values(ab).reduce((a, x) => ({ urg: a.urg + x.urg, noid: a.noid + x.noid, gaps: a.gaps + x.gaps, fat: a.fat + x.fat, aPend: a.aPend + x.aPend }), { urg: 0, noid: 0, gaps: 0, fat: 0, aPend: 0 });
   const maxDay = Math.max(1, ...data.rotDays.map((d) => d.total));
   const people = data.users.filter((x) => data.rotUser[x.id] || T.open[x.id] || T.late[x.id] || P.open[x.id] || vol.get(x.id) || T.f7[x.id] || x.role !== 'admin');
+  // colaborador: só os clientes em que ele tem algo (rotina, tarefa, projeto ou anúncio)
+  const clients = data.all ? data.clients : data.clients.filter((c) => ab[c.id] || data.rotBiz[c.id] || data.tasks.some((t) => t.business_id === c.id) || data.ptasks.some((t) => t.business_id === c.id));
   const missedBy = {};
   for (const m of data.missed) for (const id of m.resp.length ? m.resp : [0]) (missedBy[id] = missedBy[id] || []).push(m);
 
   return (
     <div className="page panel-g">
       <div className="page-head">
-        <div><h1>Painel do gestor</h1><p className="muted">{fmtDateLong(data.today)} · acompanhamento geral da equipe e dos clientes</p></div>
+        <div><h1>Resumo</h1><p className="muted">{fmtDateLong(data.today)} · {data.all ? 'visão geral da equipe e dos clientes' : 'o seu dia: rotina, tarefas, projetos e anúncios'}</p></div>
       </div>
 
       <div className="ads-kpis">
         <div className="kp" style={{ '--kc': tone(pct(rotToday.done, rotToday.total)) }}><small>Rotina diária hoje</small><b>{rotToday.total ? `${pct(rotToday.done, rotToday.total)}%` : '—'}</b><span>{rotToday.done} de {rotToday.total} itens</span></div>
         <div className="kp" style={{ '--kc': tone(pct(rotWeek[0], rotWeek[1])) }}><small>Rotina — últimos 7 dias</small><b>{rotWeek[1] ? `${pct(rotWeek[0], rotWeek[1])}%` : '—'}</b><span>{data.missed.length} item(ns) não feito(s) ontem</span></div>
         <div className="kp" style={{ '--kc': lateTasksN ? '#e2445c' : '#00c875' }}><small>Tarefas atrasadas</small><b>{lateTasksN}</b><span>{lateProjN} de projetos</span></div>
-        <div className="kp" style={{ '--kc': '#e2445c' }}><small>Anúncios urgentes</small><b>{adStats ? totAds.urg : '…'}</b><span>{adStats ? `${totAds.aPend} curva A com pendência` : ''}</span></div>
-        <div className="kp" style={{ '--kc': '#fdab3d' }}><small>Faltas entre canais</small><b>{adStats ? totAds.gaps : '…'}</b><span>{adStats ? `${totAds.noid} anúncio(s) sem ID` : ''}</span></div>
-        {adStats?.hasSales && <div className="kp" style={{ '--kc': '#579bfc' }}><small>Faturamento {adStats.month ? adStats.month.slice(5) + '/' + adStats.month.slice(0, 4) : 'do mês'}</small><b style={{ fontSize: 20 }}>{brl(totAds.fat)}</b><span>clientes com vendas importadas</span></div>}
+        {seeAds && <div className="kp" style={{ '--kc': '#e2445c' }}><small>Anúncios urgentes</small><b>{adStats ? totAds.urg : '…'}</b><span>{adStats ? `${totAds.aPend} curva A com pendência` : ''}</span></div>}
+        {seeAds && <div className="kp" style={{ '--kc': '#fdab3d' }}><small>Faltas entre canais</small><b>{adStats ? totAds.gaps : '…'}</b><span>{adStats ? `${totAds.noid} anúncio(s) sem ID` : ''}</span></div>}
+        {adStats?.hasSales && data.all && <div className="kp" style={{ '--kc': '#579bfc' }}><small>Faturamento {adStats.month ? adStats.month.slice(5) + '/' + adStats.month.slice(0, 4) : 'do mês'}</small><b style={{ fontSize: 20 }}>{brl(totAds.fat)}</b><span>clientes com vendas importadas</span></div>}
       </div>
 
       <div className="card pad pn-days">
@@ -111,7 +120,7 @@ export default function Panel() {
         </div>
       </div>
 
-      <h3 className="pn-h">Equipe</h3>
+      <h3 className="pn-h">{data.all ? 'Equipe' : 'Você'}</h3>
       <div className="card table-wrap">
         <table className="workload-table pn-table">
           <thead><tr><th>Pessoa</th><th>Rotina hoje</th><th>Rotina 7 dias</th><th>Tarefas hoje</th><th>Atrasadas</th><th>Em aberto</th><th>Concluídas 7 dias</th><th>Projetos (abertas · atrasadas)</th><th>Anúncios hoje · 7 dias</th><th>Última atividade</th></tr></thead>
@@ -140,18 +149,18 @@ export default function Panel() {
         </table>
       </div>
 
-      <h3 className="pn-h">Clientes</h3>
+      <h3 className="pn-h">{data.all ? 'Clientes' : 'Seus clientes'}</h3>
       <div className="card table-wrap">
         <table className="workload-table pn-table">
-          <thead><tr><th>Cliente</th><th>Anúncios</th><th>Pontuação média</th><th>Urgentes</th><th>Curva A com pendência</th><th>Sem ID</th><th>Faltas entre canais</th><th>Rotina hoje</th><th>Tarefas (abertas · atrasadas)</th><th>Projetos (abertas · atrasadas)</th>{adStats?.hasSales && <th>Faturamento</th>}</tr></thead>
+          <thead><tr><th>Cliente</th><th>Anúncios</th><th>Pontuação média</th><th>Urgentes</th><th>Curva A com pendência</th><th>Sem ID</th><th>Faltas entre canais</th><th>Rotina hoje</th><th>Tarefas (abertas · atrasadas)</th><th>Projetos (abertas · atrasadas)</th>{adStats?.hasSales && data.all && <th>Faturamento</th>}</tr></thead>
           <tbody>
-            {data.clients.map((c) => {
+            {clients.map((c) => {
               const a = ab[c.id];
               const rb = data.rotBiz[c.id] || [0, 0];
               return (
                 <tr key={c.id}>
                   <td><span className="row gap-s"><i className="dot" style={{ background: c.color }} /><b>{c.name}</b></span></td>
-                  <td>{a ? a.n : adStats ? 0 : '…'}</td>
+                  <td>{a ? a.n : adStats || !seeAds ? <span className="muted">—</span> : '…'}</td>
                   <td>{a?.avg != null ? <b style={{ color: tone(a.avg) }}>{a.avg}</b> : '—'}</td>
                   <td><Num v={a?.urg} bad /></td>
                   <td><Num v={a?.aPend} bad /></td>
@@ -160,7 +169,7 @@ export default function Panel() {
                   <td><Ratio done={rb[1]} total={rb[0]} /></td>
                   <td><Num v={tBiz('abertas')[c.id]} /> · <Num v={tBiz('atrasadas')[c.id]} bad /></td>
                   <td><Num v={PB.open[c.id]} /> · <Num v={PB.late[c.id]} bad /></td>
-                  {adStats?.hasSales && <td>{a?.fat ? brl(a.fat) : <span className="muted">—</span>}</td>}
+                  {adStats?.hasSales && data.all && <td>{a?.fat ? brl(a.fat) : <span className="muted">—</span>}</td>}
                 </tr>
               );
             })}
@@ -201,7 +210,7 @@ export default function Panel() {
           ))}
         </div>
       </div>
-      {!data.clients.length && <Empty>Nenhum cliente cadastrado.</Empty>}
+      {!clients.length && <Empty>{data.all ? 'Nenhum cliente cadastrado.' : 'Nenhum cliente com rotina, tarefa ou anúncio seu.'}</Empty>}
     </div>
   );
 }
