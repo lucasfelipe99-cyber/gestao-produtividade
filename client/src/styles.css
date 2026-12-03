@@ -1264,3 +1264,4 @@ html.is-mobile .g-stage { padding-left: 16px; }
 .device-badge.desk { background: #f1f2f6; color: #4b5064; border-color: #dfe2ea; }
 @media (max-width: 760px) { .pj-task { column-gap: 6px; } .pj-date { width: 118px; } .pj-move { width: 34px; } }
 html.is-mobile .pj-task { column-gap: 6px; } html.is-mobile .pj-date { width: 118px; }
+.reord-bar { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0; }

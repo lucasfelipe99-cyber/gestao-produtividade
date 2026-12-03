@@ -107,6 +107,8 @@ export default function Ads() {
   const [f, setF] = useState({ channel: '', account: '', resp: '', cls: '', level: '', prio: '', q: '', pending: false, missing: '', curva: '' });
   const [sort, setSort] = useState({ k: 'prio', dir: 1 });
   const [page, setPage] = useState(0);
+  const [reord, setReord] = useState(0); // trava a ordem da lista enquanto a pessoa edita
+  const order = useRef({ key: '', ids: null });
   const [sel, setSel] = useState(() => new Set());
   const [hidden, setHidden] = useState(() => LS('ads.hidden', []));
   const [modal, setModal] = useState(null);
@@ -164,7 +166,15 @@ export default function Ads() {
     resp: (r) => ctx.pname(r.responsible_id), upd: (r) => r.updated_at, notes: (r) => r.notes || '',
     ...Object.fromEntries(CHECKS.map(([k]) => [k, (r) => ({ ok: 0, na: 2 }[r.checks?.[k]?.s] ?? 1)])),
   };
-  const sorted = [...filtered].sort((a, b) => { const x = val[sort.k]?.(a), y = val[sort.k]?.(b); return (x > y ? 1 : x < y ? -1 : a.id - b.id) * sort.dir; });
+  const fresh = [...filtered].sort((a, b) => { const x = val[sort.k]?.(a), y = val[sort.k]?.(b); return (x > y ? 1 : x < y ? -1 : a.id - b.id) * sort.dir; });
+  // A ordem só muda quando a pessoa troca cliente, filtro, ordenação ou clica em "Reordenar".
+  // Editar um anúncio (colar o ID/link, marcar o checklist) não tira ele do lugar.
+  const oKey = JSON.stringify([biz, f, sort, scope, month, reord]);
+  if (order.current.key !== oKey || !order.current.ids) order.current = { key: oKey, ids: fresh.map((r) => r.id) };
+  const byId = new Map(inBiz.map((r) => [r.id, r]));
+  const kept = new Set(order.current.ids);
+  const sorted = [...order.current.ids.map((id) => byId.get(id)).filter(Boolean), ...fresh.filter((r) => !kept.has(r.id))];
+  const stale = sorted.length !== fresh.length || sorted.some((r, i) => r.id !== fresh[i].id);
   const PER = 100;
   const pages = Math.max(1, Math.ceil(sorted.length / PER));
   const shown = sorted.slice(page * PER, page * PER + PER);
@@ -349,6 +359,12 @@ export default function Ads() {
               {shown.map((r) => <Row key={r.id} r={r} cols={VIEW} stick={stick} lastSticky={lastSticky} ctx={ctx} people={people} me={me} sel={sel.has(r.id)} onSel={() => toggleSel(r.id)} patch={patch} accounts={data.accounts} />)}
             </tbody>
           </table>
+        </div>
+      )}
+      {stale && (
+        <div className="reord-bar">
+          <span className="muted small">A lista ficou parada no lugar enquanto você edita — alguns anúncios mudaram de prioridade.</span>
+          <button className="btn sm" onClick={() => setReord(reord + 1)}>Reordenar agora</button>
         </div>
       )}
       {pages > 1 && (
