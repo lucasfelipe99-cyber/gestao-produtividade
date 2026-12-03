@@ -1265,3 +1265,27 @@ html.is-mobile .g-stage { padding-left: 16px; }
 @media (max-width: 760px) { .pj-task { column-gap: 6px; } .pj-date { width: 118px; } .pj-move { width: 34px; } }
 html.is-mobile .pj-task { column-gap: 6px; } html.is-mobile .pj-date { width: 118px; }
 .reord-bar { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0; }
+/* rotina diária */
+.rot-group { background: #fff; border: 1px solid #e6e9ef; border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+.rot-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.rot-head .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.rot-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 520px; }
+.rot-count { font-size: 12px; background: #fff3e0; color: #b26a00; border-radius: 10px; padding: 1px 8px; font-weight: 600; }
+.rot-count.ok { background: #e3f8ed; color: #00854d; }
+.rot-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px; }
+.rot-item { display: flex; align-items: center; gap: 8px; text-align: left; border: 1px solid #e6e9ef; background: #fafbfc; border-radius: 8px; padding: 7px 9px; cursor: pointer; font: inherit; font-size: 13px; color: #323338; min-width: 0; }
+.rot-item:hover { border-color: #0073ea; }
+.rot-item.me:not(.done) { border-left: 3px solid #fdab3d; }
+.rot-item .ck { flex: none; width: 18px; height: 18px; border-radius: 4px; border: 1.5px solid #c3c6d4; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; background: #fff; }
+.rot-item.done { background: #f1fbf5; border-color: #bfe9d2; }
+.rot-item.done .ck { background: #00c875; border-color: #00c875; }
+.rot-l { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; max-width: 60%; }
+.rot-note { color: #676879; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.rot-resp { margin-left: auto; display: inline-flex; gap: 2px; }
+.rot-banner { background: #fff8e6; border: 1px solid #ffe0a3; border-radius: 8px; padding: 8px 12px; font-size: 13px; cursor: pointer; margin: 0 0 10px; }
+.type-chips button b.hot { background: #fdab3d; color: #fff; }
+.rot-hist { max-height: 60vh; overflow: auto; }
+.rot-hist-row { border-bottom: 1px solid #eef0f4; padding: 8px 2px; }
+.rot-hist-note { white-space: pre-wrap; font-size: 13px; margin-top: 3px; }
+.rot-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid #eef0f4; }
+.rot-table th { text-align: left; }

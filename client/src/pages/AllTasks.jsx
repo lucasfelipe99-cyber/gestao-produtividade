@@ -7,10 +7,11 @@ import { TaskTable, Kanban, CalendarView, TaskFilters, qs } from '../components/
 import TaskForm from '../components/TaskForm.jsx';
 import { GroupsView } from './Groups.jsx';
 import { ProjectTasksBlock } from './Projects.jsx';
+import RoutineView from './Routines.jsx';
 
-const TYPES = [['all', 'Todas'], ['daily', 'Diárias'], ['weekly', 'Semanais'], ['oneoff', 'Pontuais'], ['projeto', 'De projetos'], ['group', 'Em grupo']];
+const TYPES = [['all', 'Todas'], ['rotina', 'Rotina diária'], ['daily', 'Diárias'], ['weekly', 'Semanais'], ['oneoff', 'Pontuais'], ['projeto', 'De projetos'], ['group', 'Em grupo']];
 // padrão: separado por empresa (cada cliente em um grupo)
-const DEFAULT_GROUP = { all: 'business', daily: 'business', weekly: 'business', oneoff: 'business', projeto: 'business', group: 'business' };
+const DEFAULT_GROUP = { rotina: 'business', all: 'business', daily: 'business', weekly: 'business', oneoff: 'business', projeto: 'business', group: 'business' };
 const ls = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* */ } return null; };
 
 // Aba única de tarefas: diárias do dia, semanais da semana e pontuais em aberto
@@ -39,6 +40,7 @@ export default function AllTasks() {
   const cal = useData(isCal ? `/tasks?${qs({ ...(type !== 'all' && { kind: type }), from: monthStart(date), to: monthEnd(date), ...filters })}` : null);
   const late = useData(`/tasks?${qs({ to: addDays(me.today, -1), status: 'late' })}`);
   const ptasks = useData(`/project-tasks/open?${qs({ ...(filters.assignee && { user: filters.assignee }), ...(filters.business && { business: filters.business }) })}`);
+  const rotP = useData('/routines/pending');
   const ptOpen = (ptasks.data || []).filter((t) => t.status !== 'done').length;
   const lateList = (late.data || []).filter((t) => t.due_date < me.today);
 
@@ -86,12 +88,13 @@ export default function AllTasks() {
           <button key={k} className={type === k ? 'on' : ''} onClick={() => setType(k)}>
             {l} {k === 'group' ? groupsOpen.data && <b title="em andamento">{groupsOpen.data.length}</b>
               : k === 'projeto' ? ptasks.data && <b title="em aberto">{ptOpen}</b>
+              : k === 'rotina' ? rotP.data && rotP.data.total > 0 && <b title="suas pendentes hoje / total pendente hoje" className={rotP.data.mine ? 'hot' : ''}>{rotP.data.mine}/{rotP.data.total}</b>
               : loaded && <b title="em aberto">{k === 'all' ? openCount(lists.daily) + openCount(lists.weekly) + openCount(lists.oneoff) + ptOpen : openCount(lists[k])}</b>}
           </button>
         ))}
       </div>
 
-      {type === 'projeto' ? <ProjectTasksBlock data={ptasks.data} full /> : isGroup ? <GroupsView creating={creatingGroup} setCreating={setCreatingGroup} /> : (<>
+      {type === 'rotina' ? <RoutineView date={date} /> : type === 'projeto' ? <ProjectTasksBlock data={ptasks.data} full /> : isGroup ? <GroupsView creating={creatingGroup} setCreating={setCreatingGroup} /> : (<>
       <div className="toolbar">
         <Segmented value={view} onChange={changeView} options={[['table', 'Tabela', 'list'], ['kanban', 'Kanban', 'kanban'], ['calendar', 'Calendário', 'calendar']]} />
         {view === 'table' && (
@@ -106,6 +109,9 @@ export default function AllTasks() {
         )} />
       </div>
 
+      {!isCal && type === 'all' && rotP.data?.mine > 0 && (
+        <p className="rot-banner" onClick={() => setType('rotina')}>Você tem <b>{rotP.data.mine}</b> item(ns) da rotina diária pendente(s) hoje — clique para fazer.</p>
+      )}
       {!isCal && lateList.length > 0 && (
         <p className="muted small" style={{ margin: '-4px 0 10px' }}>
           {lateList.length} tarefa(s) não realizada(s) em dias anteriores estão na aba <Link to="/nao-realizadas">Não realizadas</Link>.

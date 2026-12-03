@@ -1,0 +1,223 @@
+// Rotina diária: tarefas que se repetem em todos os clientes; concluir exige um apontamento em texto
+import React, { useState } from 'react';
+import { api, useData, toast, emitLocal, fmtDate, fmtDateTime, addDays } from '../lib.js';
+import { Icon, Avatar, Modal, Field, Loading, Empty, Segmented, Progress } from '../ui.jsx';
+import { useApp } from '../App.jsx';
+import { usePeople } from './Ads.jsx';
+
+const WD = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+const WHO = { estrategico: 'Responsável estratégico do cliente/canal', anuncio: 'Responsável pelo anúncio do cliente/canal', fixo: 'Uma pessoa fixa', qualquer: 'Qualquer pessoa da equipe' };
+const ls = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } };
+
+export default function RoutineView({ date }) {
+  const { me, isAdmin } = useApp();
+  const people = usePeople();
+  const { data } = useData(`/routines?day=${date}`);
+  const [who, setWho] = useState(() => ls('rot.who', isAdmin ? 'all' : 'mine'));
+  const [by, setBy] = useState(() => ls('rot.by', 'routine'));
+  const [biz, setBiz] = useState('');
+  const [open, setOpen] = useState(null);
+  const [manage, setManage] = useState(false);
+  const [hist, setHist] = useState(false);
+  if (!data) return <Loading />;
+
+  const pname = (id) => people.find((p) => p.id === id)?.name || '';
+  const rt = new Map(data.routines.map((r) => [r.id, r]));
+  const cl = new Map(data.clients.map((c) => [c.id, c]));
+  const chName = (id) => data.channels.find((c) => c.channel_id === id)?.name || '';
+  const mine = (it) => it.resp.includes(me.id) || (it.check && it.check.user_id === me.id) || rt.get(it.routine_id).who === 'qualquer';
+  const items = data.items.filter((it) => (who === 'all' || mine(it)) && (!biz || it.business_id === Number(biz)));
+  const doneN = items.filter((it) => it.check).length;
+  const future = date > data.today;
+
+  const groups = by === 'routine'
+    ? data.routines.map((r) => ({ key: 'r' + r.id, title: r.title, sub: r.description, list: items.filter((it) => it.routine_id === r.id), label: (it) => cl.get(it.business_id)?.name + (it.channel_id ? ` · ${chName(it.channel_id)}` : '') }))
+    : data.clients.map((c) => ({ key: 'c' + c.id, title: c.name, color: c.color, list: items.filter((it) => it.business_id === c.id), label: (it) => rt.get(it.routine_id)?.title + (it.channel_id ? ` · ${chName(it.channel_id)}` : '') }));
+
+  return (
+    <div>
+      <div className="toolbar">
+        <Segmented value={who} onChange={(v) => { setWho(v); save('rot.who', v); }} options={[['mine', 'Minhas', 'users'], ['all', 'Todas', 'list']]} />
+        <select className="sm" value={by} onChange={(e) => { setBy(e.target.value); save('rot.by', e.target.value); }}>
+          <option value="routine">Agrupar por rotina</option><option value="client">Agrupar por cliente</option>
+        </select>
+        <select className="sm" value={biz} onChange={(e) => setBiz(e.target.value)}>
+          <option value="">Todos os clientes</option>{data.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <span className="grow" />
+        <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Histórico de apontamentos</button>
+        {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
+      </div>
+
+      {!data.routines.length ? (
+        <Empty>Nenhuma rotina diária criada ainda.{isAdmin ? ' Clique em "Gerenciar rotinas" para criar a primeira (ex.: "Responder perguntas", "Conferir ADS").' : ' Um administrador cria as rotinas.'}</Empty>
+      ) : (<>
+        <div className="summary-strip">
+          <div><small>Feitas {date === data.today ? 'hoje' : `em ${fmtDate(date)}`}</small><b>{doneN}/{items.length}</b></div>
+          <div className="grow"><Progress value={items.length ? (doneN / items.length) * 100 : 0} /></div>
+        </div>
+        {future && <p className="muted small">Dia futuro: dá para ver o que vai ter, mas só dá para concluir no próprio dia.</p>}
+        {!items.length && <Empty>{who === 'mine' ? 'Nenhuma rotina sua neste dia. Troque para "Todas" para ver as da equipe.' : 'Nenhuma rotina neste dia.'}</Empty>}
+        {groups.filter((g) => g.list.length).map((g) => {
+          const d = g.list.filter((it) => it.check).length;
+          return (
+            <div key={g.key} className="rot-group">
+              <div className="rot-head">
+                {g.color && <i className="dot" style={{ background: g.color }} />}
+                <b>{g.title}</b>
+                <span className={'rot-count' + (d === g.list.length ? ' ok' : '')}>{d}/{g.list.length}</span>
+                {g.sub && <span className="muted small grow rot-sub">{g.sub}</span>}
+              </div>
+              <div className="rot-items">
+                {g.list.map((it) => {
+                  const k = it.check;
+                  return (
+                    <button key={`${it.routine_id}:${it.business_id}:${it.channel_id || 0}`} className={'rot-item' + (k ? ' done' : '') + (mine(it) ? ' me' : '')} onClick={() => setOpen(it)}
+                      title={k ? `${k.user_name} · ${fmtDateTime(k.created_at)}\n${k.note}` : `Pendente${it.resp.length ? ' · ' + it.resp.map(pname).join(', ') : ''}`}>
+                      <span className="ck">{k ? '✓' : ''}</span>
+                      <span className="rot-l">{g.label(it)}</span>
+                      {k ? <span className="rot-note">{k.note}</span>
+                        : it.resp.length ? <span className="rot-resp">{it.resp.slice(0, 2).map((id) => <Avatar key={id} id={id} name={pname(id)} size={20} />)}</span> : null}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </>)}
+
+      {open && <CheckModal it={open} r={rt.get(open.routine_id)} label={`${cl.get(open.business_id)?.name}${open.channel_id ? ' · ' + chName(open.channel_id) : ''}`} date={date} future={future} pname={pname} onClose={() => setOpen(null)} />}
+      {manage && <ManageRoutines data={data} people={people} onClose={() => setManage(false)} />}
+      {hist && <History data={data} people={people} onClose={() => setHist(false)} />}
+    </div>
+  );
+}
+
+function CheckModal({ it, r, label, date, future, pname, onClose }) {
+  const { me, isAdmin } = useApp();
+  const k = it.check;
+  const canEdit = !k || isAdmin || k.user_id === me.id;
+  const [note, setNote] = useState(k?.note || '');
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    if (note.trim().length < 3) return toast('Escreva o apontamento do que foi visto', 'error');
+    setBusy(true);
+    try { await api('/routine-checks', { method: 'POST', body: { routine_id: it.routine_id, business_id: it.business_id, channel_id: it.channel_id, day: date, note } }); emitLocal(); toast(k ? 'Apontamento atualizado' : 'Concluída'); onClose(); }
+    catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  const undo = async () => {
+    if (!window.confirm('Desfazer a conclusão? O apontamento será removido.')) return;
+    try { await api(`/routine-checks/${k.id}`, { method: 'DELETE' }); emitLocal(); onClose(); } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title={`${r.title} — ${label}`} onClose={onClose} footer={<>
+      {k && canEdit && <button className="btn danger" onClick={undo}>Desfazer</button>}
+      <span className="grow" />
+      <button className="btn" onClick={onClose}>Fechar</button>
+      {canEdit && !future && <button className="btn primary" disabled={busy} onClick={submit}>{k ? 'Salvar apontamento' : 'Concluir'}</button>}
+    </>}>
+      {r.description && <p className="muted" style={{ whiteSpace: 'pre-wrap', marginTop: 0 }}>{r.description}</p>}
+      <p className="small muted">{fmtDate(date)}{it.resp.length ? ` · responsável: ${it.resp.map(pname).join(', ')}` : ''}</p>
+      {k && <p className="small">Concluída por <b>{k.user_name}</b> em {fmtDateTime(k.created_at)}{k.updated_at !== k.created_at ? ` · editada ${fmtDateTime(k.updated_at)}` : ''}</p>}
+      <Field label="Apontamento — o que foi visto neste ponto (obrigatório)">
+        <textarea rows={6} autoFocus value={note} disabled={!canEdit || future} onChange={(e) => setNote(e.target.value)}
+          placeholder="Ex.: 3 perguntas respondidas, 1 reclamação sobre prazo encaminhada ao cliente; ADS com ACOS 12%, pausei 2 campanhas sem venda…" />
+      </Field>
+    </Modal>
+  );
+}
+
+function ManageRoutines({ data, people, onClose }) {
+  const [edit, setEdit] = useState(null);
+  const pname = (id) => people.find((p) => p.id === id)?.name || '—';
+  const toggle = async (r) => { try { await api(`/routines/${r.id}`, { method: 'PATCH', body: { active: !r.active } }); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
+  if (edit) return <RoutineForm r={edit === 'new' ? null : edit} data={data} people={people} onClose={() => setEdit(null)} />;
+  return (
+    <Modal title="Rotinas diárias" wide onClose={onClose} footer={<><span className="grow" /><button className="btn primary" onClick={() => setEdit('new')}><Icon name="plus" size={14} /> Nova rotina</button></>}>
+      <p className="muted small" style={{ marginTop: 0 }}>Cada rotina aparece todos os dias marcados, em cada cliente (ou em cada canal de cada cliente). Para concluir, a pessoa precisa escrever o que foi visto.</p>
+      {!data.all_routines.length ? <Empty>Nenhuma rotina ainda.</Empty> : (
+        <table className="workload-table rot-table">
+          <thead><tr><th>Rotina</th><th>Onde</th><th>Quem faz</th><th>Dias</th><th /></tr></thead>
+          <tbody>{data.all_routines.map((r) => (
+            <tr key={r.id}>
+              <td style={{ opacity: r.active ? 1 : 0.55 }}><b>{r.title}</b>{!r.active && <span className="muted small"> (pausada)</span>}{r.description && <div className="muted small">{r.description.slice(0, 90)}</div>}</td>
+              <td className="small">{r.scope === 'canal' ? 'Cada canal' : 'Cada cliente'}{r.business_ids ? ` · ${r.business_ids.length} cliente(s)` : ' · todos os clientes'}{r.channel_ids ? ` · ${r.channel_ids.length} canal(is)` : ''}</td>
+              <td className="small">{r.who === 'fixo' ? pname(r.user_id) : WHO[r.who]}</td>
+              <td className="small">{r.weekdays.map((d) => WD[d]).join(', ')}</td>
+              <td className="nowrap"><button className="btn sm" onClick={() => setEdit(r)}>Editar</button> <button className="btn sm" onClick={() => toggle(r)}>{r.active ? 'Pausar' : 'Reativar'}</button></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+    </Modal>
+  );
+}
+
+function RoutineForm({ r, data, people, onClose }) {
+  const { channels } = useApp();
+  const [f, setF] = useState(() => ({ title: r?.title || '', description: r?.description || '', scope: r?.scope || 'cliente', who: r?.who || 'estrategico', user_id: r?.user_id || '',
+    weekdays: r?.weekdays || [1, 2, 3, 4, 5], business_ids: r?.business_ids || [], channel_ids: r?.channel_ids || [] }));
+  const set = (k, v) => setF({ ...f, [k]: v });
+  const tog = (k, v) => set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
+  const usedCh = [...new Set(data.channels.map((c) => c.channel_id))];
+  const chs = channels.filter((c) => usedCh.includes(c.id));
+  const submit = async () => {
+    try {
+      const body = { ...f, user_id: f.who === 'fixo' ? f.user_id : null };
+      await api(r ? `/routines/${r.id}` : '/routines', { method: r ? 'PATCH' : 'POST', body });
+      emitLocal(); toast(r ? 'Rotina atualizada' : 'Rotina criada'); onClose();
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title={r ? 'Editar rotina' : 'Nova rotina diária'} wide onClose={onClose} footer={<><span className="grow" /><button className="btn" onClick={onClose}>Voltar</button><button className="btn primary" onClick={submit}>Salvar</button></>}>
+      <Field label="Nome da rotina"><input value={f.title} autoFocus onChange={(e) => set('title', e.target.value)} placeholder="Ex.: Responder perguntas e mensagens" /></Field>
+      <Field label="O que deve ser visto (instrução)"><textarea rows={3} value={f.description} onChange={(e) => set('description', e.target.value)} placeholder="Ex.: Conferir perguntas sem resposta, reclamações e mediações abertas." /></Field>
+      <div className="row gap wrap">
+        <Field label="Repetir em">
+          <select value={f.scope} onChange={(e) => set('scope', e.target.value)}><option value="cliente">Cada cliente (1 por cliente)</option><option value="canal">Cada canal de cada cliente</option></select>
+        </Field>
+        <Field label="Quem faz">
+          <select value={f.who} onChange={(e) => set('who', e.target.value)}>{Object.entries(WHO).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </Field>
+        {f.who === 'fixo' && <Field label="Pessoa"><select value={f.user_id} onChange={(e) => set('user_id', e.target.value)}><option value="">Escolha…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></Field>}
+      </div>
+      <Field label="Dias da semana">
+        <div className="row gap wrap">{WD.map((l, i) => <label key={i} className="check small"><input type="checkbox" checked={f.weekdays.includes(i)} onChange={() => tog('weekdays', i)} /> {l}</label>)}</div>
+      </Field>
+      <Field label={`Clientes (${f.business_ids.length ? f.business_ids.length + ' escolhido(s)' : 'nenhum marcado = todos, inclusive os que entrarem depois'})`}>
+        <div className="row gap wrap">{data.clients.map((c) => <label key={c.id} className="check small"><input type="checkbox" checked={f.business_ids.includes(c.id)} onChange={() => tog('business_ids', c.id)} /> {c.name}</label>)}</div>
+      </Field>
+      <Field label={`Canais (${f.channel_ids.length ? f.channel_ids.length + ' escolhido(s)' : 'nenhum marcado = todos'})`}>
+        <div className="row gap wrap">{chs.map((c) => <label key={c.id} className="check small"><input type="checkbox" checked={f.channel_ids.includes(c.id)} onChange={() => tog('channel_ids', c.id)} /> {c.name}</label>)}</div>
+      </Field>
+      <p className="muted small">"Quem faz" usa os responsáveis cadastrados em Configurações → canais de cada cliente. Cada pessoa vê as suas em "Minhas".</p>
+    </Modal>
+  );
+}
+
+function History({ data, people, onClose }) {
+  const [f, setF] = useState({ from: addDays(data.today, -6), to: data.today, routine: '', business: '', user: '' });
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const h = useData(`/routine-history?${qs}`);
+  const set = (k, v) => setF({ ...f, [k]: v });
+  return (
+    <Modal title="Histórico de apontamentos" wide onClose={onClose}>
+      <div className="row gap wrap" style={{ marginBottom: 10 }}>
+        <input type="date" value={f.from} onChange={(e) => set('from', e.target.value)} /> até <input type="date" value={f.to} onChange={(e) => set('to', e.target.value)} />
+        <select value={f.routine} onChange={(e) => set('routine', e.target.value)}><option value="">Todas as rotinas</option>{data.routines.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select>
+        <select value={f.business} onChange={(e) => set('business', e.target.value)}><option value="">Todos os clientes</option>{data.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select value={f.user} onChange={(e) => set('user', e.target.value)}><option value="">Todas as pessoas</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+      </div>
+      {!h.data ? <Loading /> : !h.data.length ? <Empty>Nenhum apontamento nesse período.</Empty> : (
+        <div className="rot-hist">{h.data.map((k) => (
+          <div key={k.id} className="rot-hist-row">
+            <div className="small"><b>{fmtDate(k.day)}</b> · {k.business_name}{k.channel_name ? ` · ${k.channel_name}` : ''} · <b>{k.title}</b> · <span className="muted">{k.user_name} às {fmtDateTime(k.created_at).slice(-5)}</span></div>
+            <div className="rot-hist-note">{k.note}</div>
+          </div>
+        ))}</div>
+      )}
+    </Modal>
+  );
+}

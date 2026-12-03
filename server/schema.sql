@@ -743,3 +743,37 @@ DO $$ BEGIN
     INSERT INTO app_meta (key) VALUES ('v37_aba_okrs');
   END IF;
 END $$;
+
+-- v38: rotina diária — tarefas que se repetem todo dia em todos os clientes (ou em cada canal de cada cliente).
+-- Cada conclusão exige um apontamento em texto do que foi visto. Só cria tabelas novas; nada é alterado ou apagado.
+CREATE TABLE IF NOT EXISTS routines (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  scope TEXT NOT NULL DEFAULT 'cliente' CHECK (scope IN ('cliente','canal')),
+  who TEXT NOT NULL DEFAULT 'estrategico' CHECK (who IN ('estrategico','anuncio','fixo','qualquer')),
+  user_id INT REFERENCES users(id) ON DELETE SET NULL,
+  weekdays INT[] NOT NULL DEFAULT '{1,2,3,4,5}',
+  business_ids INT[],          -- NULL = todos os clientes
+  channel_ids INT[],           -- NULL = todos os canais (quando é por canal)
+  start_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  position INT NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS routine_checks (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  routine_id INT NOT NULL REFERENCES routines(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  channel_id INT REFERENCES channels(id) ON DELETE CASCADE,
+  day DATE NOT NULL,
+  user_id INT REFERENCES users(id) ON DELETE SET NULL,
+  note TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS routine_checks_uniq ON routine_checks (routine_id, business_id, COALESCE(channel_id, 0), day);
+CREATE INDEX IF NOT EXISTS routine_checks_day ON routine_checks (company_id, day);
