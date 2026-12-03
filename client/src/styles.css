@@ -1289,3 +1289,16 @@ html.is-mobile .pj-task { column-gap: 6px; } html.is-mobile .pj-date { width: 11
 .rot-hist-note { white-space: pre-wrap; font-size: 13px; margin-top: 3px; }
 .rot-table td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid #eef0f4; }
 .rot-table th { text-align: left; }
+/* tarefa simplificada */
+.grid-form.tf { grid-template-columns: 1fr; }
+.tf-row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tf-people { display: flex; flex-wrap: wrap; gap: 6px; }
+.tf-person { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d0d4e4; background: #fff; border-radius: 16px; padding: 3px 10px 3px 4px; font: inherit; font-size: 13px; cursor: pointer; color: #323338; }
+.tf-person.on { background: #e5f0ff; border-color: #0073ea; color: #0060c7; font-weight: 600; }
+.tf-person small { font-size: 10px; background: #0073ea; color: #fff; border-radius: 8px; padding: 0 5px; }
+.tf-more { justify-self: start; }
+@media (max-width: 700px) { .tf-row3 { grid-template-columns: 1fr; } }
+html.is-mobile .tf-row3 { grid-template-columns: 1fr; }
+.sec-title { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; flex-wrap: wrap; }
+.sec-title h3 { margin: 0; font-size: 16px; }
+.rot-embed { margin-bottom: 6px; }

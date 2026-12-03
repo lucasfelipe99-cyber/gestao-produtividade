@@ -70,7 +70,7 @@ export function TaskButtons({ task, compact }) {
 }
 
 const KIND_TAG = { daily: ['Diária', 'k-daily'], weekly: ['Semanal', 'k-weekly'], oneoff: ['Pontual', 'k-oneoff'] };
-function Badges({ task, showKind = true }) {
+function Badges({ task, showKind = false }) {
   const { me } = useApp();
   const k = KIND_TAG[task.kind];
   const sentByMe = task.requested && task.created_by === me.id && task.assignee_id !== me.id;
@@ -83,6 +83,7 @@ function Badges({ task, showKind = true }) {
       {task.carried && <span className="tag warn" title="Pendência de semana anterior">Pendência anterior</span>}
       {task.rollover_count > 0 && <span className="tag warn" title={`Planejada para ${fmtDate(task.planned_date)}`}>Transferida {task.rollover_count}x</span>}
       {task.overdue && task.status !== 'late' && !task.carried && !task.rollover_count && <span className="tag danger">Vencida</span>}
+      {task.members?.length > 0 && <span className="tag" title={`Pessoas marcadas: ${[task.assignee_name, ...task.members.map((m) => m.name)].join(', ')}`}>👥 {task.members.map((m) => m.name.split(' ')[0]).join(', ')}</span>}
       {task.recurrence_id && <span className="tag" title="Tarefa recorrente"><Icon name="repeat" size={12} /></span>}
       {task.parent_task_id && <span className="tag group" title={`Entrega para a tarefa “${task.parent_title || ''}”`}>⇢ Entrega p/ {task.parent_assignee_name?.split(' ')[0] || 'tarefa'}</span>}
       {task.partners?.map((p) => (
@@ -102,7 +103,7 @@ export function BizChannel({ task: t, inline, withCategory }) {
   return (
     <span className={'biz' + (inline ? ' inline' : '')}>
       {t.business_name && <span className="biz-name" style={{ '--c': t.business_color }}>{t.business_name}</span>}
-      {t.channel_name && <span className="chan" style={{ background: t.channel_color }}>{t.channel_name}</span>}
+      {t.channel_name && <span className="chan" style={{ background: t.channel_color }}>{t.channel_name}{t.account_name ? ` · ${t.account_name}` : ''}</span>}
       {withCategory && t.category_name && <span className="cat small muted"><i style={{ background: t.category_color }} />{t.category_name}</span>}
     </span>
   );

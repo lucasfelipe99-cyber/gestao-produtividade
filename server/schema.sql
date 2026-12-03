@@ -777,3 +777,8 @@ CREATE TABLE IF NOT EXISTS routine_checks (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS routine_checks_uniq ON routine_checks (routine_id, business_id, COALESCE(channel_id, 0), day);
 CREATE INDEX IF NOT EXISTS routine_checks_day ON routine_checks (company_id, day);
+
+-- v39: tarefa simplificada — várias pessoas marcadas e a conta do cliente (só colunas novas; nada é alterado ou apagado)
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS member_ids INT[] NOT NULL DEFAULT '{}';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS account_id INT REFERENCES mkt_accounts(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS tasks_members ON tasks USING GIN (member_ids);

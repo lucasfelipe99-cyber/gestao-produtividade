@@ -74,7 +74,7 @@ const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next()
 function visibilitySql(user, alias = 't', startIdx) {
   if (isAdmin(user)) return { sql: 'TRUE', params: [] };
   return {
-    sql: `(${alias}.assignee_id=$${startIdx} OR (${alias}.requested AND ${alias}.created_by=$${startIdx}))`,
+    sql: `(${alias}.assignee_id=$${startIdx} OR $${startIdx} = ANY(${alias}.member_ids) OR (${alias}.requested AND ${alias}.created_by=$${startIdx}))`,
     params: [user.id],
   };
 }
@@ -83,7 +83,7 @@ async function loadTask(db, req, id, { forUpdate = false, related = false } = {}
   const t = (await db.query(`SELECT * FROM tasks WHERE id=$1 AND company_id=$2 ${forUpdate ? 'FOR UPDATE' : ''}`, [id, req.user.company_id])).rows[0];
   if (!t) throw new HttpError(404, 'Tarefa não encontrada');
   const u = req.user;
-  if (!isAdmin(u) && t.assignee_id !== u.id && !(related && await isRelated(db, t, u.id))) {
+  if (!isAdmin(u) && t.assignee_id !== u.id && !(t.member_ids || []).includes(u.id) && !(related && await isRelated(db, t, u.id))) {
     throw new HttpError(403, 'Sem acesso a esta tarefa');
   }
   return t;
@@ -103,6 +103,7 @@ const TASK_SELECT = `
     a.subtask_id AS active_subtask_id, ast.title AS active_subtask_title,
     COALESCE(sc.total, 0) AS subtasks_total, COALESCE(sc.done, 0) AS subtasks_done,
     (t.status NOT IN ('done','cancelled') AND ((t.kind='daily' AND t.planned_date < $TODAY) OR (t.kind<>'daily' AND t.due_date < $TODAY))) AS overdue,
+    ma.name AS account_name, (SELECT json_agg(json_build_object('id', mu.id, 'name', mu.name) ORDER BY mu.name) FROM users mu WHERE mu.id = ANY(t.member_ids)) AS members,
     pt.title AS parent_title, pt.assignee_id AS parent_assignee_id, pu.name AS parent_assignee_name, pt.status AS parent_status,
     dep.items AS partners
   FROM tasks t
@@ -118,6 +119,7 @@ const TASK_SELECT = `
   LEFT JOIN teams tm ON tm.id=t.team_id
   LEFT JOIN businesses b ON b.id=t.business_id
   LEFT JOIN channels ch ON ch.id=t.channel_id
+  LEFT JOIN mkt_accounts ma ON ma.id=t.account_id
   LEFT JOIN okr_krs okk ON okk.id=t.kr_id
   LEFT JOIN okr_objectives oko ON oko.id=okk.objective_id
   LEFT JOIN LATERAL (SELECT user_id, started_at, subtask_id FROM time_entries e WHERE e.task_id=t.id AND e.ended_at IS NULL LIMIT 1) a ON TRUE
@@ -152,7 +154,8 @@ function cleanTask(body, { partial = false } = {}) {
     out.scheduled_time = v;
   }
   if (has('estimated_minutes')) out.estimated_minutes = Math.max(0, Math.min(100000, parseInt(body.estimated_minutes, 10) || 0));
-  for (const k of ['assignee_id', 'team_id', 'category_id', 'business_id', 'channel_id', 'kr_id']) if (has(k)) out[k] = body[k] ? parseInt(body[k], 10) : null;
+  if (has('member_ids')) out.member_ids = [...new Set((Array.isArray(body.member_ids) ? body.member_ids : []).map((x) => parseInt(x, 10)).filter((x) => x > 0))].slice(0, 30);
+  for (const k of ['assignee_id', 'team_id', 'category_id', 'business_id', 'channel_id', 'kr_id', 'account_id']) if (has(k)) out[k] = body[k] ? parseInt(body[k], 10) : null;
   if (has('shared')) out.shared = !!body.shared;
   return out;
 }
@@ -165,6 +168,8 @@ async function assertRefs(db, companyId, data) {
       if (!r.rowCount) throw new HttpError(400, `Referência inválida: ${k}`);
     }
   }
+  if (data.account_id && !(await db.query('SELECT 1 FROM mkt_accounts WHERE id=$1 AND company_id=$2', [data.account_id, companyId])).rowCount) throw new HttpError(400, 'Conta inválida');
+  if (data.member_ids?.length) data.member_ids = (await db.query('SELECT id FROM users WHERE company_id=$1 AND id = ANY($2::int[])', [companyId, data.member_ids])).rows.map((r) => r.id).filter((id) => id !== data.assignee_id);
   if (data.kr_id && !(await db.query('SELECT 1 FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE k.id=$1 AND o.company_id=$2', [data.kr_id, companyId])).rowCount) throw new HttpError(400, 'Resultado-chave inválido');
 }
 
@@ -380,8 +385,8 @@ app.get('/api/tasks', wrap(async (req, res) => {
     if (from && isDate(from)) { params.push(from); w.push(`t.due_date >= $${params.length}`); }
     if (to && isDate(to)) { params.push(to); w.push(`t.due_date <= $${params.length}`); }
   }
-  if (assignee) { if (assignee === 'none') w.push('t.assignee_id IS NULL'); else { params.push(parseInt(assignee, 10)); w.push(`t.assignee_id=$${params.length}`); } }
-  if (mine === '1') { params.push(u.id); w.push(`t.assignee_id=$${params.length}`); }
+  if (assignee) { if (assignee === 'none') w.push('t.assignee_id IS NULL'); else { params.push(parseInt(assignee, 10)); w.push(`(t.assignee_id=$${params.length} OR $${params.length} = ANY(t.member_ids))`); } }
+  if (mine === '1') { params.push(u.id); w.push(`(t.assignee_id=$${params.length} OR $${params.length} = ANY(t.member_ids))`); }
   if (status) {
     if (status === 'overdue') w.push(`(t.status NOT IN ('done','cancelled') AND ((t.kind='daily' AND t.planned_date < $2) OR (t.kind<>'daily' AND t.due_date < $2)))`);
     else { params.push(status); w.push(`t.status=$${params.length}`); }
@@ -435,10 +440,9 @@ app.post('/api/tasks', wrap(async (req, res) => {
     if (!to) throw new HttpError(400, 'Colaborador inválido');
     Object.assign(data, { kind: 'oneoff', assignee_id: to.id, team_id: to.team_id || null, requested: true, start_date: today });
     req.body.recurrence = null;
-  } else if (!isAdmin(req.user)) { // colaborador: tarefa sempre dele, sem recorrência
+  } else if (!isAdmin(req.user)) { // colaborador: tarefa sempre dele (pode marcar outras pessoas)
     data.assignee_id = req.user.id;
     data.team_id = req.user.team_id || null;
-    req.body.recurrence = null;
   }
   if (data.kind === 'oneoff') req.body.recurrence = null; // pontual não se repete
   const recurrence = req.body.recurrence;
@@ -464,6 +468,11 @@ app.post('/api/tasks', wrap(async (req, res) => {
     await logEvent(db, { companyId: req.user.company_id, taskId: t.id, taskTitle: t.title, userId: req.user.id, action: 'created',
       details: { recurrence: recurrence || null, generated, ...(data.requested && { requested_to: data.assignee_id, due_date: data.due_date }) } });
     t.generated = generated;
+    // avisa as pessoas marcadas (sino)
+    for (const m of data.member_ids || []) if (m !== req.user.id) {
+      await db.query('INSERT INTO user_notifications (company_id, user_id, kind, title, body, link, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        [req.user.company_id, m, 'task_member', `${req.user.name} marcou você numa tarefa`, t.title, '/tarefas', req.user.id]);
+    }
     return t;
   });
   changed(req);
@@ -533,7 +542,7 @@ app.patch('/api/tasks/:id', wrap(async (req, res) => {
     }
     // aplica nome/descrição/responsável/etc. às próximas ocorrências ainda não iniciadas
     if (applySeries && t.recurrence_id) {
-      const SERIES = ['title', 'description', 'assignee_id', 'team_id', 'category_id', 'business_id', 'channel_id', 'priority', 'scheduled_time', 'estimated_minutes'];
+      const SERIES = ['title', 'description', 'assignee_id', 'member_ids', 'account_id', 'team_id', 'category_id', 'business_id', 'channel_id', 'priority', 'scheduled_time', 'estimated_minutes'];
       const upd = Object.fromEntries(SERIES.filter((k) => k in data).map((k) => [k, data[k]]));
       if (Object.keys(upd).length) {
         await db.query(`UPDATE recurrences SET template = template || $1::jsonb WHERE id=$2`, [JSON.stringify(upd), t.recurrence_id]);

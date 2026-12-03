@@ -1,133 +1,126 @@
 import React, { useState } from 'react';
-import { api, toast, emitLocal, PRIORITY, useData, addDays, fmtDate } from '../lib.js';
-import { Modal, Field } from '../ui.jsx';
+import { api, toast, emitLocal, PRIORITY, useData } from '../lib.js';
+import { Modal, Field, Avatar } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 
+// Tarefa única e simples: nome, cliente/canal/conta, pessoas marcadas, prazo, prioridade e (opcional) repetição
 export default function TaskForm({ initial = {}, onClose, onSaved }) {
   const { activeUsers, categories, teams, me, businesses, channels, isAdmin } = useApp();
   const editing = !!initial.id;
+  const directory = useData(!isAdmin ? '/users/directory' : null);
+  const accounts = useData('/client-accounts');
+  const people = isAdmin ? activeUsers : directory.data || [];
+  const startPeople = editing ? [initial.assignee_id, ...(initial.member_ids || [])].filter(Boolean) : [me.id];
   const [f, setF] = useState({
-    title: '', description: '', kind: 'daily', assignee_id: '', team_id: '', category_id: '', business_id: '', channel_id: '', priority: 'medium',
-    due_date: me.today, scheduled_time: '', estimated_minutes: '', shared: false, recurrence: '', notes: '', kr_id: '',
-    ...initial,
+    title: '', description: '', business_id: '', channel_id: '', account_id: '', priority: 'medium',
+    due_date: me.today, scheduled_time: '', recurrence: '', notes: '', kr_id: '', category_id: '', team_id: '',
+    ...Object.fromEntries(Object.entries(initial).filter(([, v]) => v != null)),
     scheduled_time: initial.scheduled_time ? initial.scheduled_time.slice(0, 5) : '',
   });
+  const [who, setWho] = useState(startPeople);
+  const [more, setMore] = useState(!!(initial.kr_id || initial.category_id || initial.scheduled_time || initial.notes));
   const [busy, setBusy] = useState(false);
-  // "Enviar para colaborador": tarefa para outra pessoa, começa hoje e tem data final (depois de hoje)
-  const [mode, setMode] = useState(initial.mode === 'request' ? 'request' : 'normal');
-  const [requestTo, setRequestTo] = useState('');
-  const directory = useData(!editing && !isAdmin ? '/users/directory' : null);
-  const people = (isAdmin ? activeUsers : directory.data || []).filter((u) => u.id !== me.id);
-  const tomorrow = addDays(me.today, 1);
-  const isReq = mode === 'request';
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
-  const [estH, setEstH] = useState(f.estimated_minutes ? Math.floor(f.estimated_minutes / 60) : '');
-  const [estM, setEstM] = useState(f.estimated_minutes ? f.estimated_minutes % 60 : '');
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const acc = accounts.data || [];
+  const bizAcc = acc.filter((a) => String(a.business_id) === String(f.business_id));
+  const chOpts = f.business_id && bizAcc.length ? channels.filter((c) => bizAcc.some((a) => a.channel_id === c.id)) : channels;
+  const accOpts = bizAcc.filter((a) => !f.channel_id || String(a.channel_id) === String(f.channel_id));
+  const pickBiz = (v) => setF({ ...f, business_id: v, channel_id: '', account_id: '' });
+  const pickCh = (v) => { const l = acc.filter((a) => String(a.business_id) === String(f.business_id) && String(a.channel_id) === String(v)); setF({ ...f, channel_id: v, account_id: l.length === 1 ? String(l[0].id) : '' }); };
+  const pickAcc = (v) => { const a = acc.find((x) => String(x.id) === String(v)); setF({ ...f, account_id: v, channel_id: a ? String(a.channel_id) : f.channel_id }); };
+  const togglePerson = (id) => setWho(who.includes(id) ? who.filter((x) => x !== id) : [...who, id]);
 
   const save = async () => {
     if (!f.title.trim()) return toast('Informe o nome da tarefa', 'error');
-    if (isReq && !requestTo) return toast('Escolha para qual colaborador enviar', 'error');
-    if (isReq && (!f.due_date || f.due_date <= me.today)) return toast('A data final precisa ser depois de hoje', 'error');
+    if (!who.length) return toast('Marque pelo menos uma pessoa', 'error');
     setBusy(true);
+    // o primeiro marcado é o responsável principal; colaborador sempre fica como responsável das tarefas que cria
+    const main = isAdmin ? who[0] : editing ? initial.assignee_id : me.id;
     const body = {
-      title: f.title, description: f.description, kind: f.kind, assignee_id: f.assignee_id || null, team_id: f.team_id || null,
-      category_id: f.category_id || null, business_id: f.business_id || null, channel_id: f.channel_id || null, priority: f.priority, due_date: f.due_date, scheduled_time: f.scheduled_time || null,
-      estimated_minutes: (Number(estH) || 0) * 60 + (Number(estM) || 0), shared: f.shared, kr_id: f.kr_id || null,
+      title: f.title, description: f.description, business_id: f.business_id || null, channel_id: f.channel_id || null, account_id: f.account_id || null,
+      member_ids: who.filter((x) => x !== main), priority: f.priority, due_date: f.due_date, scheduled_time: f.scheduled_time || null,
+      kr_id: f.kr_id || null, category_id: f.category_id || null,
     };
-    if (!editing) { body.recurrence = f.kind === 'oneoff' || isReq ? null : f.recurrence || null; body.notes = f.notes; }
-    if (isReq) { body.request_to = requestTo; body.kind = 'oneoff'; body.assignee_id = null; }
+    if (isAdmin) { body.assignee_id = main; body.team_id = f.team_id || null; }
+    if (!editing) { body.kind = f.recurrence ? 'daily' : 'oneoff'; body.recurrence = f.recurrence || null; body.notes = f.notes; }
     if (editing && initial.recurrence_id) body.apply_to_series = !!f.apply_to_series;
     try {
       const t = editing ? await api(`/tasks/${initial.id}`, { method: 'PATCH', body }) : await api('/tasks', { method: 'POST', body });
-      toast(editing ? 'Tarefa atualizada' : isReq ? `Tarefa enviada para ${t.assignee_name}` : t.generated ? `Tarefa criada · ${t.generated + 1} ocorrências programadas nos próximos 3 meses` : 'Tarefa criada', 'success');
-      emitLocal();
-      onSaved?.(t);
-      onClose();
+      toast(editing ? 'Tarefa atualizada' : t.generated ? `Tarefa criada · repetições programadas nos próximos 3 meses` : 'Tarefa criada', 'success');
+      emitLocal(); onSaved?.(t); onClose();
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   };
 
   return (
-    <Modal title={editing ? 'Editar tarefa' : isReq ? 'Enviar tarefa para colaborador' : 'Nova tarefa'} onClose={onClose} wide
-      footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={busy} onClick={save}>{editing ? 'Salvar alterações' : isReq ? 'Enviar tarefa' : 'Criar tarefa'}</button></>}>
-      <div className="grid-form">
-        {!(editing && initial.requested) && (
-        <div className={'kind-pick' + (editing ? ' three' : '')}>
-          {[['daily', 'Diária', 'Para um dia; pode se repetir'], ['weekly', 'Semanal', 'Para a semana; pode se repetir'], ['oneoff', 'Pontual', 'Avulsa, com prazo de entrega']].map(([k, l, d]) => (
-            <button type="button" key={k} className={!isReq && f.kind === k ? 'on' : ''} onClick={() => { setMode('normal'); setF({ ...f, kind: k, recurrence: k === 'oneoff' ? '' : f.recurrence }); }}><b>{l}</b><small>{d}</small></button>
-          ))}
-          {!editing && (
-            <button type="button" className={'req' + (isReq ? ' on' : '')} onClick={() => { setMode('request'); setF({ ...f, kind: 'oneoff', recurrence: '', due_date: f.due_date > me.today ? f.due_date : tomorrow }); }}>
-              <b>Enviar para colaborador</b><small>Começa hoje, com data final</small>
-            </button>
-          )}
-        </div>
-        )}
-        {isReq && (
-          <div className="req-box">
-            <Field label="Enviar para *">
-              <select value={requestTo} onChange={(e) => setRequestTo(e.target.value)}>
-                <option value="">— Escolha o colaborador —</option>
-                {people.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-              </select>
-            </Field>
-            <Field label="Início"><input value={`${fmtDate(me.today)} (hoje)`} disabled /></Field>
-            <Field label="Data final *" hint="Precisa ser depois de hoje"><input type="date" min={tomorrow} value={f.due_date} onChange={set('due_date')} /></Field>
-          </div>
-        )}
-        <Field label="Nome da tarefa *"><input autoFocus value={f.title} onChange={set('title')} placeholder="Ex.: Atualizar preços no Mercado Livre" /></Field>
-        <Field label="Descrição detalhada" ><textarea rows={3} value={f.description} onChange={set('description')} /></Field>
-        <Field label="Empresa">
-          <select value={f.business_id || ''} onChange={set('business_id')}>
-            <option value="">—</option>
-            {businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Canal de marketplace">
-          <select value={f.channel_id || ''} onChange={set('channel_id')}>
-            <option value="">—</option>
-            {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
-        {isAdmin && !isReq && (<>
-        <Field label="Responsável">
-          <select value={f.assignee_id || ''} onChange={set('assignee_id')}>
-            <option value="">— Sem responsável (só administradores veem) —</option>
-            {activeUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
-        </Field>
-        <Field label="Equipe">
-          <select value={f.team_id || ''} onChange={set('team_id')}>
-            <option value="">—</option>
-            {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </Field>
-        </>)}
-        {!isReq && <Field label={initial.requested ? 'Data final' : f.kind === 'daily' ? 'Data de execução' : f.kind === 'oneoff' ? 'Prazo de entrega' : 'Prazo de conclusão (semana desta data)'}><input type="date" min={initial.requested ? addDays(initial.start_date?.slice(0, 10) || me.today, 1) : undefined} value={f.due_date} onChange={set('due_date')} /></Field>}
-        <Field label="Horário previsto"><input type="time" value={f.scheduled_time} onChange={set('scheduled_time')} /></Field>
-        <Field label="Prioridade">
-          <select value={f.priority} onChange={set('priority')}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
-        </Field>
-        <Field label="Objetivo (OKR)" hint="Liga a tarefa a um resultado-chave — ela passa a contar no progresso do OKR">
-          <OkrSelect value={f.kr_id || ''} onChange={(v) => setF({ ...f, kr_id: v })} business={f.business_id} />
-        </Field>
-        <Field label="Categoria da atividade">
-          <select value={f.category_id || ''} onChange={set('category_id')}>
-            <option value="">—</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
-        {!editing && isAdmin && f.kind !== 'oneoff' && (
-          <Field label="Recorrência" hint="As ocorrências dos próximos 3 meses já ficam criadas no calendário (e o sistema vai estendendo automaticamente)">
-            <select value={f.recurrence} onChange={set('recurrence')}>
-              <option value="">Não se repete</option><option value="daily">Diariamente (dias úteis)</option>
-              <option value="weekly">Semanalmente</option><option value="monthly">Mensalmente</option>
+    <Modal title={editing ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose} wide
+      footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={busy} onClick={save}>{editing ? 'Salvar alterações' : 'Criar tarefa'}</button></>}>
+      <div className="grid-form tf">
+        <Field label="O que precisa ser feito? *"><input autoFocus value={f.title} onChange={set('title')} placeholder="Ex.: Atualizar preços no Mercado Livre" /></Field>
+        <Field label="Detalhes (opcional)"><textarea rows={2} value={f.description} onChange={set('description')} /></Field>
+
+        <div className="tf-row3">
+          <Field label="Cliente">
+            <select value={f.business_id || ''} onChange={(e) => pickBiz(e.target.value)}>
+              <option value="">— nenhum —</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </Field>
-        )}
+          <Field label="Canal">
+            <select value={f.channel_id || ''} onChange={(e) => pickCh(e.target.value)}>
+              <option value="">— todos / nenhum —</option>{chOpts.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Conta do cliente">
+            <select value={f.account_id || ''} onChange={(e) => pickAcc(e.target.value)} disabled={!f.business_id || !accOpts.length}>
+              <option value="">{!f.business_id ? 'escolha o cliente' : accOpts.length ? '— qualquer conta —' : 'sem contas cadastradas'}</option>
+              {accOpts.map((a) => <option key={a.id} value={a.id}>{f.channel_id ? a.name : `${a.channel_name} · ${a.name}`}</option>)}
+            </select>
+          </Field>
+        </div>
+
+        <Field label={`Pessoas (${who.length}) — clique para marcar quem participa`}>
+          <div className="tf-people">
+            {[...people].sort((a, b) => (a.id === me.id ? -1 : b.id === me.id ? 1 : a.name.localeCompare(b.name))).map((p) => (
+              <button type="button" key={p.id} className={'tf-person' + (who.includes(p.id) ? ' on' : '')} onClick={() => togglePerson(p.id)}
+                disabled={!isAdmin && editing && p.id === initial.assignee_id}>
+                <Avatar id={p.id} name={p.name} size={20} />{p.id === me.id ? 'Eu' : p.name.split(' ').slice(0, 2).join(' ')}{who[0] === p.id && isAdmin && who.length > 1 ? <small>principal</small> : null}
+              </button>
+            ))}
+          </div>
+        </Field>
+
+        <div className="tf-row3">
+          <Field label="Prazo"><input type="date" value={f.due_date} onChange={set('due_date')} /></Field>
+          <Field label="Prioridade">
+            <select value={f.priority} onChange={set('priority')}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+          </Field>
+          {!editing ? (
+            <Field label="Repetir">
+              <select value={f.recurrence} onChange={set('recurrence')}>
+                <option value="">Não repete</option><option value="daily">Todo dia útil</option><option value="weekly">Toda semana</option><option value="monthly">Todo mês</option>
+              </select>
+            </Field>
+          ) : <span />}
+        </div>
         {editing && initial.recurrence_id && (
-          <label className="check"><input type="checkbox" checked={!!f.apply_to_series} onChange={set('apply_to_series')} /> Aplicar também às próximas ocorrências desta recorrência (que ainda não foram iniciadas)</label>
+          <label className="check"><input type="checkbox" checked={!!f.apply_to_series} onChange={(e) => setF({ ...f, apply_to_series: e.target.checked })} /> Aplicar também às próximas repetições desta tarefa</label>
         )}
-        {!editing && <Field label="Observações"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>}
+
+        <button type="button" className="link small tf-more" onClick={() => setMore(!more)}>{more ? '▾ Menos opções' : '▸ Mais opções (horário, OKR, categoria, observações)'}</button>
+        {more && (<>
+          <div className="tf-row3">
+            <Field label="Horário"><input type="time" value={f.scheduled_time} onChange={set('scheduled_time')} /></Field>
+            <Field label="Categoria">
+              <select value={f.category_id || ''} onChange={set('category_id')}><option value="">—</option>{categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+            </Field>
+            {isAdmin ? (
+              <Field label="Equipe">
+                <select value={f.team_id || ''} onChange={set('team_id')}><option value="">—</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+              </Field>
+            ) : <span />}
+          </div>
+          <Field label="Objetivo (OKR)"><OkrSelect value={f.kr_id || ''} onChange={(v) => setF({ ...f, kr_id: v })} business={f.business_id} /></Field>
+          {!editing && <Field label="Observações"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>}
+        </>)}
       </div>
     </Modal>
   );

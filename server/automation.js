@@ -23,6 +23,11 @@ export async function insertTaskFromTemplate(db, companyId, t, dueDate, recurren
      !!t.shared, t.priority || 'medium', dueDate, weekStart(dueDate), t.scheduled_time || null,
      Number(t.estimated_minutes) || 0, t.notes || '', recurrenceId, userId || null, t.business_id || null, t.channel_id || null]
   );
+  // campos novos (pessoas marcadas, conta do cliente, OKR)
+  if (t.member_ids?.length || t.account_id || t.kr_id) {
+    const r = await db.query('UPDATE tasks SET member_ids=$2, account_id=$3, kr_id=$4 WHERE id=$1 RETURNING *', [rows[0].id, t.member_ids || [], t.account_id || null, t.kr_id || null]);
+    return r.rows[0];
+  }
   return rows[0];
 }
 

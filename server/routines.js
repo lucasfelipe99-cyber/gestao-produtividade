@@ -44,6 +44,14 @@ export function registerRoutines(app, { requireTab }) {
     return { routines, clients, chans, items };
   }
 
+  // contas dos clientes (para marcar na tarefa)
+  app.get('/api/client-accounts', wrap(async (req, res) => {
+    res.json((await pool.query(
+      `SELECT a.id, a.name, a.business_id, a.channel_id, c.name AS channel_name FROM mkt_accounts a
+         JOIN channels c ON c.id=a.channel_id AND NOT c.archived JOIN businesses b ON b.id=a.business_id AND NOT b.archived
+        WHERE a.company_id=$1 AND a.active ORDER BY c.name, a.position, a.name`, [req.user.company_id])).rows);
+  }));
+
   app.get('/api/routines', T, wrap(async (req, res) => {
     const u = req.user;
     const today = todayIn(u.timezone);
@@ -54,6 +62,11 @@ export function registerRoutines(app, { requireTab }) {
     const key = (x) => `${x.routine_id}:${x.business_id}:${x.channel_id || 0}`;
     const byKey = new Map(checks.map((k) => [key(k), k]));
     for (const it of items) it.check = byKey.get(key(it)) || null;
+    if (!isAdmin(u)) {
+      const anyone = new Set(routines.filter((r) => r.who === 'qualquer').map((r) => r.id));
+      const own = items.filter((it) => it.resp.includes(u.id) || anyone.has(it.routine_id) || it.check?.user_id === u.id);
+      items.splice(0, items.length, ...own);
+    }
     const all = isAdmin(u) ? (await pool.query('SELECT * FROM routines WHERE company_id=$1 ORDER BY active DESC, position, id', [u.company_id])).rows : routines;
     res.json({ day: d, today, routines, all_routines: all, clients, channels: chans, items });
   }));

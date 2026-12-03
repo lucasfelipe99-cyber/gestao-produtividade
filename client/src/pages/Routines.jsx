@@ -10,7 +10,7 @@ const WHO = { estrategico: 'Responsável estratégico do cliente/canal', anuncio
 const ls = (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } };
 
-export default function RoutineView({ date }) {
+export default function RoutineView({ date, person, embedded }) {
   const { me, isAdmin } = useApp();
   const people = usePeople();
   const { data } = useData(`/routines?day=${date}`);
@@ -18,6 +18,7 @@ export default function RoutineView({ date }) {
   const [by, setBy] = useState(() => ls('rot.by', 'routine'));
   const [biz, setBiz] = useState('');
   const [open, setOpen] = useState(null);
+  const [collapsed, setCollapsed] = useState(() => ls('rot.collapsed', '') === '1');
   const [manage, setManage] = useState(false);
   const [hist, setHist] = useState(false);
   if (!data) return <Loading />;
@@ -26,8 +27,9 @@ export default function RoutineView({ date }) {
   const rt = new Map(data.routines.map((r) => [r.id, r]));
   const cl = new Map(data.clients.map((c) => [c.id, c]));
   const chName = (id) => data.channels.find((c) => c.channel_id === id)?.name || '';
-  const mine = (it) => it.resp.includes(me.id) || (it.check && it.check.user_id === me.id) || rt.get(it.routine_id).who === 'qualquer';
-  const items = data.items.filter((it) => (who === 'all' || mine(it)) && (!biz || it.business_id === Number(biz)));
+  const pid = embedded ? (person === 'all' ? null : Number(person) || me.id) : who === 'all' ? null : me.id;
+  const mine = (it, id = me.id) => it.resp.includes(id) || (it.check && it.check.user_id === id) || rt.get(it.routine_id).who === 'qualquer';
+  const items = data.items.filter((it) => (!pid || mine(it, pid)) && (!biz || it.business_id === Number(biz)));
   const doneN = items.filter((it) => it.check).length;
   const future = date > data.today;
 
@@ -35,31 +37,7 @@ export default function RoutineView({ date }) {
     ? data.routines.map((r) => ({ key: 'r' + r.id, title: r.title, sub: r.description, list: items.filter((it) => it.routine_id === r.id), label: (it) => cl.get(it.business_id)?.name + (it.channel_id ? ` · ${chName(it.channel_id)}` : '') }))
     : data.clients.map((c) => ({ key: 'c' + c.id, title: c.name, color: c.color, list: items.filter((it) => it.business_id === c.id), label: (it) => rt.get(it.routine_id)?.title + (it.channel_id ? ` · ${chName(it.channel_id)}` : '') }));
 
-  return (
-    <div>
-      <div className="toolbar">
-        <Segmented value={who} onChange={(v) => { setWho(v); save('rot.who', v); }} options={[['mine', 'Minhas', 'users'], ['all', 'Todas', 'list']]} />
-        <select className="sm" value={by} onChange={(e) => { setBy(e.target.value); save('rot.by', e.target.value); }}>
-          <option value="routine">Agrupar por rotina</option><option value="client">Agrupar por cliente</option>
-        </select>
-        <select className="sm" value={biz} onChange={(e) => setBiz(e.target.value)}>
-          <option value="">Todos os clientes</option>{data.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
-        <span className="grow" />
-        <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Histórico de apontamentos</button>
-        {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
-      </div>
-
-      {!data.routines.length ? (
-        <Empty>Nenhuma rotina diária criada ainda.{isAdmin ? ' Clique em "Gerenciar rotinas" para criar a primeira (ex.: "Responder perguntas", "Conferir ADS").' : ' Um administrador cria as rotinas.'}</Empty>
-      ) : (<>
-        <div className="summary-strip">
-          <div><small>Feitas {date === data.today ? 'hoje' : `em ${fmtDate(date)}`}</small><b>{doneN}/{items.length}</b></div>
-          <div className="grow"><Progress value={items.length ? (doneN / items.length) * 100 : 0} /></div>
-        </div>
-        {future && <p className="muted small">Dia futuro: dá para ver o que vai ter, mas só dá para concluir no próprio dia.</p>}
-        {!items.length && <Empty>{who === 'mine' ? 'Nenhuma rotina sua neste dia. Troque para "Todas" para ver as da equipe.' : 'Nenhuma rotina neste dia.'}</Empty>}
-        {groups.filter((g) => g.list.length).map((g) => {
+  const renderGroup = (g) => {
           const d = g.list.filter((it) => it.check).length;
           return (
             <div key={g.key} className="rot-group">
@@ -85,7 +63,55 @@ export default function RoutineView({ date }) {
               </div>
             </div>
           );
-        })}
+        };
+
+  if (embedded && !items.length && !(isAdmin && !data.routines.length)) return manage ? <ManageRoutines data={data} people={people} onClose={() => setManage(false)} /> : null;
+  if (embedded) {
+    const pend = items.length - doneN;
+    return (
+      <div className="rot-embed">
+        <div className="sec-title">
+          <h3 style={{ cursor: 'pointer' }} onClick={() => { setCollapsed(!collapsed); save('rot.collapsed', collapsed ? '0' : '1'); }}>{collapsed ? '▸' : '▾'} Rotina diária</h3>
+          {items.length > 0 && <span className={'rot-count' + (pend ? '' : ' ok')}>{pend ? `${pend} pendente(s)` : 'tudo feito'} · {doneN}/{items.length}</span>}
+          <span className="grow" />
+          <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Apontamentos</button>
+          {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
+        </div>
+        {!data.routines.length && <p className="muted small">Nenhuma rotina diária criada ainda — clique em "Gerenciar rotinas" para criar.</p>}
+        {!collapsed && future && items.length > 0 && <p className="muted small">Dia futuro: só dá para concluir no próprio dia.</p>}
+        {!collapsed && groups.filter((g) => g.list.length).map(renderGroup)}
+        {open && <CheckModal it={open} r={rt.get(open.routine_id)} label={`${cl.get(open.business_id)?.name}${open.channel_id ? ' · ' + chName(open.channel_id) : ''}`} date={date} future={future} pname={pname} onClose={() => setOpen(null)} />}
+        {manage && <ManageRoutines data={data} people={people} onClose={() => setManage(false)} />}
+        {hist && <History data={data} people={people} onClose={() => setHist(false)} />}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="toolbar">
+        <Segmented value={who} onChange={(v) => { setWho(v); save('rot.who', v); }} options={[['mine', 'Minhas', 'users'], ['all', 'Todas', 'list']]} />
+        <select className="sm" value={by} onChange={(e) => { setBy(e.target.value); save('rot.by', e.target.value); }}>
+          <option value="routine">Agrupar por rotina</option><option value="client">Agrupar por cliente</option>
+        </select>
+        <select className="sm" value={biz} onChange={(e) => setBiz(e.target.value)}>
+          <option value="">Todos os clientes</option>{data.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <span className="grow" />
+        <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Histórico de apontamentos</button>
+        {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
+      </div>
+
+      {!data.routines.length ? (
+        <Empty>Nenhuma rotina diária criada ainda.{isAdmin ? ' Clique em "Gerenciar rotinas" para criar a primeira (ex.: "Responder perguntas", "Conferir ADS").' : ' Um administrador cria as rotinas.'}</Empty>
+      ) : (<>
+        <div className="summary-strip">
+          <div><small>Feitas {date === data.today ? 'hoje' : `em ${fmtDate(date)}`}</small><b>{doneN}/{items.length}</b></div>
+          <div className="grow"><Progress value={items.length ? (doneN / items.length) * 100 : 0} /></div>
+        </div>
+        {future && <p className="muted small">Dia futuro: dá para ver o que vai ter, mas só dá para concluir no próprio dia.</p>}
+        {!items.length && <Empty>{who === 'mine' ? 'Nenhuma rotina sua neste dia. Troque para "Todas" para ver as da equipe.' : 'Nenhuma rotina neste dia.'}</Empty>}
+        {groups.filter((g) => g.list.length).map(renderGroup)}
       </>)}
 
       {open && <CheckModal it={open} r={rt.get(open.routine_id)} label={`${cl.get(open.business_id)?.name}${open.channel_id ? ' · ' + chName(open.channel_id) : ''}`} date={date} future={future} pname={pname} onClose={() => setOpen(null)} />}
