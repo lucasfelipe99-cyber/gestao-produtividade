@@ -42,7 +42,13 @@ export async function itemsFor(db, u, d, onlyRoutine) {
 export function registerRoutines(app, { requireTab }) {
   const T = requireTab('tarefas');
   const isAdmin = (u) => u.role === 'admin';
-  const adminOnly = (u) => { if (!isAdmin(u)) throw new HttpError(403, 'Só administradores criam e alteram as rotinas'); };
+  // qualquer pessoa cria rotina; alterar: quem criou ou um administrador
+  const canEdit = async (u, id) => {
+    if (isAdmin(u)) return;
+    const r = (await pool.query('SELECT created_by FROM routines WHERE id=$1 AND company_id=$2', [id, u.company_id])).rows[0];
+    if (!r) throw new HttpError(404, 'Rotina não encontrada');
+    if (r.created_by !== u.id) throw new HttpError(403, 'Só quem criou a rotina (ou um administrador) pode alterá-la');
+  };
   const done = (u) => broadcast(u.company_id, { type: 'routines' });
 
   // contas dos clientes (para marcar na tarefa)
@@ -68,7 +74,7 @@ export function registerRoutines(app, { requireTab }) {
       const own = items.filter((it) => it.resp.includes(u.id) || anyone.has(it.routine_id) || it.check?.user_id === u.id);
       items.splice(0, items.length, ...own);
     }
-    const all = isAdmin(u) ? (await pool.query('SELECT * FROM routines WHERE company_id=$1 ORDER BY active DESC, position, id', [u.company_id])).rows : routines;
+    const all = (await pool.query(`SELECT * FROM routines WHERE company_id=$1 ${isAdmin(u) ? '' : 'AND created_by=$2'} ORDER BY active DESC, position, id`, isAdmin(u) ? [u.company_id] : [u.company_id, u.id])).rows;
     res.json({ day: d, today, routines, all_routines: all, clients, channels: chans, items });
   }));
 
@@ -102,7 +108,7 @@ export function registerRoutines(app, { requireTab }) {
   };
 
   app.post('/api/routines', T, wrap(async (req, res) => {
-    const u = req.user; adminOnly(u);
+    const u = req.user;
     const f = await fields(pool, u, req.body || {}, false);
     const cols = Object.keys(f);
     const r = (await pool.query(`INSERT INTO routines (company_id, created_by, start_date, ${cols.join(',')}) VALUES ($1,$2,$3,${cols.map((_, i) => `$${i + 4}`).join(',')}) RETURNING *`,
@@ -111,7 +117,7 @@ export function registerRoutines(app, { requireTab }) {
   }));
 
   app.patch('/api/routines/:id', T, wrap(async (req, res) => {
-    const u = req.user; adminOnly(u);
+    const u = req.user; await canEdit(u, int(req.params.id));
     const f = await fields(pool, u, req.body || {}, true);
     const cols = Object.keys(f);
     if (!cols.length) return res.json({});

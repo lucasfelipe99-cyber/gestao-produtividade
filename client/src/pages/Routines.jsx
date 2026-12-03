@@ -65,7 +65,6 @@ export default function RoutineView({ date, person, embedded }) {
           );
         };
 
-  if (embedded && !items.length && !(isAdmin && !data.routines.length)) return manage ? <ManageRoutines data={data} people={people} onClose={() => setManage(false)} /> : null;
   if (embedded) {
     const pend = items.length - doneN;
     return (
@@ -75,9 +74,9 @@ export default function RoutineView({ date, person, embedded }) {
           {items.length > 0 && <span className={'rot-count' + (pend ? '' : ' ok')}>{pend ? `${pend} pendente(s)` : 'tudo feito'} · {doneN}/{items.length}</span>}
           <span className="grow" />
           <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Apontamentos</button>
-          {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
+          <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> {isAdmin ? 'Gerenciar rotinas' : 'Minhas rotinas'}</button>
         </div>
-        {!data.routines.length && <p className="muted small">Nenhuma rotina diária criada ainda — clique em "Gerenciar rotinas" para criar.</p>}
+        {!items.length && <p className="muted small">{data.routines.length ? 'Nenhuma rotina sua neste dia.' : 'Nenhuma rotina diária criada ainda.'} Para criar: "Nova tarefa" → "Rotina diária", ou o botão ao lado.</p>}
         {!collapsed && future && items.length > 0 && <p className="muted small">Dia futuro: só dá para concluir no próprio dia.</p>}
         {!collapsed && groups.filter((g) => g.list.length).map(renderGroup)}
         {open && <CheckModal it={open} r={rt.get(open.routine_id)} label={`${cl.get(open.business_id)?.name}${open.channel_id ? ' · ' + chName(open.channel_id) : ''}`} date={date} future={future} pname={pname} onClose={() => setOpen(null)} />}
@@ -99,7 +98,7 @@ export default function RoutineView({ date, person, embedded }) {
         </select>
         <span className="grow" />
         <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Histórico de apontamentos</button>
-        {isAdmin && <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> Gerenciar rotinas</button>}
+        <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> {isAdmin ? 'Gerenciar rotinas' : 'Minhas rotinas'}</button>
       </div>
 
       {!data.routines.length ? (
@@ -156,12 +155,13 @@ function CheckModal({ it, r, label, date, future, pname, onClose }) {
 }
 
 function ManageRoutines({ data, people, onClose }) {
+  const { isAdmin } = useApp();
   const [edit, setEdit] = useState(null);
   const pname = (id) => people.find((p) => p.id === id)?.name || '—';
   const toggle = async (r) => { try { await api(`/routines/${r.id}`, { method: 'PATCH', body: { active: !r.active } }); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
   if (edit) return <RoutineForm r={edit === 'new' ? null : edit} data={data} people={people} onClose={() => setEdit(null)} />;
   return (
-    <Modal title="Rotinas diárias" wide onClose={onClose} footer={<><span className="grow" /><button className="btn primary" onClick={() => setEdit('new')}><Icon name="plus" size={14} /> Nova rotina</button></>}>
+    <Modal title={isAdmin ? 'Rotinas diárias' : 'Minhas rotinas (criadas por você)'} wide onClose={onClose} footer={<><span className="grow" /><button className="btn primary" onClick={() => setEdit('new')}><Icon name="plus" size={14} /> Nova rotina</button></>}>
       <p className="muted small" style={{ marginTop: 0 }}>Cada rotina aparece todos os dias marcados, em cada cliente (ou em cada canal de cada cliente). Para concluir, a pessoa precisa escrever o que foi visto.</p>
       {!data.all_routines.length ? <Empty>Nenhuma rotina ainda.</Empty> : (
         <table className="workload-table rot-table">
@@ -182,8 +182,8 @@ function ManageRoutines({ data, people, onClose }) {
 }
 
 function RoutineForm({ r, data, people, onClose }) {
-  const { channels } = useApp();
-  const [f, setF] = useState(() => ({ title: r?.title || '', description: r?.description || '', scope: r?.scope || 'cliente', who: r?.who || 'estrategico', user_id: r?.user_id || '',
+  const { channels, me, isAdmin } = useApp();
+  const [f, setF] = useState(() => ({ title: r?.title || '', description: r?.description || '', scope: r?.scope || 'cliente', who: r?.who || (isAdmin ? 'estrategico' : 'fixo'), user_id: r?.user_id || (isAdmin ? '' : me.id),
     weekdays: r?.weekdays || [1, 2, 3, 4, 5], business_ids: r?.business_ids || [], channel_ids: r?.channel_ids || [] }));
   const set = (k, v) => setF({ ...f, [k]: v });
   const tog = (k, v) => set(k, f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v]);
@@ -246,4 +246,13 @@ function History({ data, people, onClose }) {
       )}
     </Modal>
   );
+}
+
+// abre o formulário de nova rotina a partir de qualquer tela (ex.: "Nova tarefa" → "Rotina diária")
+export function NewRoutineModal({ onClose }) {
+  const { me } = useApp();
+  const people = usePeople();
+  const { data } = useData(`/routines?day=${me.today}`);
+  if (!data) return null;
+  return <RoutineForm r={null} data={data} people={people} onClose={onClose} />;
 }

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { api, toast, emitLocal, PRIORITY, useData } from '../lib.js';
 import { Modal, Field, Avatar } from '../ui.jsx';
 import { useApp } from '../App.jsx';
+import { NewRoutineModal } from '../pages/Routines.jsx';
 
 // Tarefa única e simples: nome, cliente/canal/conta, pessoas marcadas, prazo, prioridade e (opcional) repetição
 export default function TaskForm({ initial = {}, onClose, onSaved }) {
@@ -20,6 +21,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
   const [who, setWho] = useState(startPeople);
   const [more, setMore] = useState(!!(initial.kr_id || initial.category_id || initial.scheduled_time || initial.notes));
   const [busy, setBusy] = useState(false);
+  const [asRoutine, setAsRoutine] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const acc = accounts.data || [];
   const bizAcc = acc.filter((a) => String(a.business_id) === String(f.business_id));
@@ -51,10 +53,17 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
     } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); }
   };
 
+  if (asRoutine) return <NewRoutineModal onClose={onClose} />;
   return (
     <Modal title={editing ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose} wide
       footer={<><button className="btn" onClick={onClose}>Cancelar</button><button className="btn primary" disabled={busy} onClick={save}>{editing ? 'Salvar alterações' : 'Criar tarefa'}</button></>}>
       <div className="grid-form tf">
+        {!editing && (
+          <div className="tf-kind">
+            <button type="button" className="on"><b>Tarefa</b><small>Uma coisa a fazer, com prazo (pode repetir)</small></button>
+            <button type="button" onClick={() => setAsRoutine(true)}><b>Rotina diária</b><small>Repete todo dia em cada cliente (ou canal) e pede apontamento ao concluir</small></button>
+          </div>
+        )}
         <Field label="O que precisa ser feito? *"><input autoFocus value={f.title} onChange={set('title')} placeholder="Ex.: Atualizar preços no Mercado Livre" /></Field>
         <Field label="Detalhes (opcional)"><textarea rows={2} value={f.description} onChange={set('description')} /></Field>
 

@@ -1327,3 +1327,7 @@ a.cov-ok { text-decoration: none; }
 .pn-proj { color: inherit; text-decoration: none; }
 .pn-proj:hover { background: #f7f9fc; }
 .panel-g .table-wrap { overflow-x: auto; }
+.tf-kind { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tf-kind button { text-align: left; border: 1px solid #d0d4e4; background: #fff; border-radius: 8px; padding: 8px 12px; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 2px; color: #323338; }
+.tf-kind button small { color: #676879; font-size: 12px; }
+.tf-kind button.on { border-color: #0073ea; background: #e5f0ff; }
