@@ -2464,6 +2464,23 @@ if (fs.existsSync(dist)) {
 await migrate();
 // migração para a central de anúncios (uma vez, com cópia de segurança e conferência; se algo não bater, nada é gravado)
 try { await migrateToAds(); } catch (e) { console.error('[v30] Migração NÃO aplicada (nada foi alterado):', e.message); }
+// diagnóstico (só leitura): anúncios por cliente — total, arquivados, escondidos por canal/cliente removido, vindos das vendas
+try {
+  const diag = await many(`SELECT b.name AS cliente, b.archived AS cliente_removido, c.name AS canal, c.archived AS canal_removido, ma.name AS conta, ma.active AS conta_ativa,
+      count(*)::int AS anuncios, count(*) FILTER (WHERE a.archived)::int AS arquivados,
+      count(*) FILTER (WHERE a.legacy->>'from'='vendas')::int AS criados_pelas_vendas,
+      count(*) FILTER (WHERE a.legacy->>'item_id' IS NOT NULL)::int AS da_migracao,
+      count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM sales_daily s WHERE s.ad_id=a.id))::int AS sem_venda,
+      max(a.updated_at) AS ultima_alteracao
+    FROM ads a JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id JOIN mkt_accounts ma ON ma.id=a.account_id
+    GROUP BY 1,2,3,4,5,6 ORDER BY 1,3,5`);
+  for (const d of diag) console.log('[diag-anuncios]', JSON.stringify(d));
+  const imps = await many(`SELECT i.id, i.kind, b.name AS cliente, i.filename, i.counts, i.created_at FROM ad_imports i LEFT JOIN businesses b ON b.id=i.business_id ORDER BY i.id DESC LIMIT 15`);
+  for (const d of imps) console.log('[diag-importacoes]', JSON.stringify(d));
+  const arch = await many(`SELECT a.updated_at::date AS dia, b.name AS cliente, count(*)::int AS n, (SELECT name FROM users WHERE id=a.updated_by) AS por
+    FROM ads a JOIN businesses b ON b.id=a.business_id WHERE a.archived GROUP BY 1,2,4 ORDER BY 1 DESC LIMIT 20`);
+  for (const d of arch) console.log('[diag-arquivados]', JSON.stringify(d));
+} catch (e) { console.error('[diag]', e.message); }
 // conferência de dados no início (só leitura): atual x cópia de segurança v29
 try {
   const cnt = (t) => `SELECT count(*)::int AS itens, COALESCE(sum(jsonb_array_length(listings)),0)::int AS anuncios,
