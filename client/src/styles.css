@@ -1302,3 +1302,6 @@ html.is-mobile .tf-row3 { grid-template-columns: 1fr; }
 .sec-title { display: flex; align-items: center; gap: 10px; margin: 18px 0 10px; flex-wrap: wrap; }
 .sec-title h3 { margin: 0; font-size: 16px; }
 .rot-embed { margin-bottom: 6px; }
+.cov-noid { border: 1px solid #fdab3d; color: #b26a00; background: #fff8e6; border-radius: 5px; font-size: 11px; font-weight: 600; padding: 1px 6px; }
+a.cov-ok { text-decoration: none; }
+.ads-kpis .kp.on { outline: 2px solid var(--primary, #0073ea); }

@@ -579,11 +579,15 @@ export function registerAds(app, { requireTab }) {
         const chId = int(it.channel_id); const sku = txt(it.sku, 120);
         if (!chId || !sku) continue;
         await assertChannel(db, u, chId);
-        if ((await db.query('SELECT 1 FROM ads WHERE business_id=$1 AND channel_id=$2 AND lower(sku)=lower($3) AND NOT archived', [businessId, chId, sku])).rowCount) continue;
-        const a = await mainAccount(db, u, businessId, chId);
+        const accId = int(it.account_id);
+        const a = accId ? (await db.query('SELECT * FROM mkt_accounts WHERE id=$1 AND business_id=$2 AND channel_id=$3 AND company_id=$4', [accId, businessId, chId, u.company_id])).rows[0] : null;
+        if (accId && !a) continue;
+        // não duplica: já existe anúncio desse SKU no canal (ou na conta, quando a conta é informada)
+        if ((await db.query(`SELECT 1 FROM ads WHERE business_id=$1 AND channel_id=$2 AND lower(sku)=lower($3) AND NOT archived ${a ? 'AND account_id=$4' : ''}`, a ? [businessId, chId, sku, a.id] : [businessId, chId, sku])).rowCount) continue;
+        const acc = a || await mainAccount(db, u, businessId, chId);
         const desc = (await db.query('SELECT description FROM sku_info WHERE business_id=$1 AND lower(sku)=lower($2)', [businessId, sku])).rows[0]?.description || null;
         await db.query(`INSERT INTO ads (company_id, business_id, channel_id, account_id, sku, title, created_by, updated_by, responsible_id)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$7,(SELECT ad_user_id FROM client_channel_owners WHERE business_id=$2 AND channel_id=$3))`, [u.company_id, businessId, chId, a.id, sku, desc, u.id]);
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$7,(SELECT ad_user_id FROM client_channel_owners WHERE business_id=$2 AND channel_id=$3))`, [u.company_id, businessId, chId, acc.id, sku, desc, u.id]);
         created++;
       }
       return created;
