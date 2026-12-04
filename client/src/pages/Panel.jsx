@@ -25,11 +25,11 @@ const fmtP = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleSt
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 const mLabel = (m) => `${MONTHS[Number(m.slice(5)) - 1]}/${m.slice(0, 4)}`;
 function agg(list) {
-  const t = { qty: 0, gross: 0, cancel: 0, margem: 0, ads_rev: 0, ads_cost: 0 };
+  const t = { qty: 0, gross: 0, cancel: 0, margem: 0, ads_rev: 0, ads_cost: 0, visits: 0, qty_v: 0 };
   for (const r of list) for (const k in t) t[k] += r[k] || 0;
   const liq = t.gross + t.cancel;
   return {
-    qty: t.qty, bruto: t.gross, cancel: Math.abs(t.cancel), cancelP: t.gross ? Math.abs(t.cancel) / t.gross : null,
+    qty: t.qty, visits: t.visits, conv: t.visits ? t.qty_v / t.visits : null, bruto: t.gross, cancel: Math.abs(t.cancel), cancelP: t.gross ? Math.abs(t.cancel) / t.gross : null,
     margem: t.margem, margemP: liq ? t.margem / liq : null, adsRev: t.ads_rev, adsCost: Math.abs(t.ads_cost),
     acos: t.ads_rev ? Math.abs(t.ads_cost) / t.ads_rev : null, tacos: liq ? Math.abs(t.ads_cost) / liq : null, has: list.length > 0,
   };
@@ -46,6 +46,8 @@ function Delta({ cur, prev, k, pp, lowerBetter, neutral }) {
 function KpiCells({ c, p }) {
   return (<>
     <td>{fmtN(c.qty)}<Delta cur={c} prev={p} k="qty" /></td>
+    <td>{c.visits ? fmtN(c.visits) : <span className="muted">—</span>}<Delta cur={c} prev={p} k="visits" /></td>
+    <td>{c.conv != null ? <b>{fmtP(c.conv)}</b> : <span className="muted">—</span>}<Delta cur={c} prev={p} k="conv" pp /></td>
     <td>{brl(c.bruto)}<Delta cur={c} prev={p} k="bruto" /></td>
     <td>{brl(c.margem)} <span className="muted">{fmtP(c.margemP)}</span><Delta cur={c} prev={p} k="margemP" pp /></td>
     <td>{brl(c.cancel)} <span className="muted">{fmtP(c.cancelP)}</span><Delta cur={c} prev={p} k="cancelP" pp lowerBetter /></td>
@@ -76,7 +78,7 @@ function SalesKpis({ clients, channels, openAll }) {
         <span className="muted small">{data.ref ? `vendas até ${fmtDate(data.ref)}` : ''} · comparação com {partial ? `1 a ${data.upto} do mês anterior` : 'o mês anterior'} · clique no cliente para ver por canal</span>
       </div>
       <table className="workload-table pn-table pn-kpi">
-        <thead><tr><th>Cliente</th><th>Vendas (qtd)</th><th>Faturamento bruto</th><th>Gross margin</th><th>Cancelamento</th><th>Faturamento ADS</th><th>Investimento ADS</th><th>ACOS</th><th>TACOS</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Vendas (qtd)</th><th>Visitas</th><th>Conversão</th><th>Faturamento bruto</th><th>Gross margin</th><th>Cancelamento</th><th>Faturamento ADS</th><th>Investimento ADS</th><th>ACOS</th><th>TACOS</th></tr></thead>
         <tbody>
           {list.map(({ c, cur: k, prev: p }) => {
             const chs = [...new Set(by(cur, c.id).concat(by(prev, c.id)).map((r) => r.channel_id))];
@@ -102,7 +104,7 @@ function SalesKpis({ clients, channels, openAll }) {
         </tbody>
       </table>
       {!list.length && <Empty>Sem vendas neste mês.</Empty>}
-      <p className="muted small" style={{ padding: '0 12px 10px' }}>Gross margin = faturamento − cancelamentos − impostos − comissões − frete − ADS − custos (% sobre o faturamento líquido). ACOS = investimento ADS ÷ faturamento ADS. TACOS = investimento ADS ÷ faturamento total.</p>
+      <p className="muted small" style={{ padding: '0 12px 10px' }}>Gross margin = faturamento − cancelamentos − impostos − comissões − frete − ADS − custos (% sobre o faturamento líquido). Conversão = vendas ÷ visitas (só onde o marketplace informa visitas). ACOS = investimento ADS ÷ faturamento ADS. TACOS = investimento ADS ÷ faturamento total.</p>
     </div>
   );
 }

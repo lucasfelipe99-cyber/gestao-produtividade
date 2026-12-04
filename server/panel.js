@@ -21,7 +21,8 @@ export function registerPanel(app) {
       SELECT business_id, channel_id, CASE WHEN day >= $2::date THEN 'cur' ELSE 'prev' END AS per, max(day)::text AS ref,
         sum(qty)::float AS qty, sum(gross)::float AS gross, sum(cancel)::float AS cancel,
         sum(gross+cancel+tax+commission+freight+ads_cost+rebate+affiliate_fee+cogs)::float AS margem,
-        sum(ads_rev)::float AS ads_rev, sum(ads_cost)::float AS ads_cost
+        sum(ads_rev)::float AS ads_rev, sum(ads_cost)::float AS ads_cost, sum(visits)::float AS visits,
+        sum(qty) FILTER (WHERE visits > 0)::float AS qty_v
       FROM sales_daily
       WHERE company_id=$1 AND day >= ($2::date - interval '1 month') AND day < ($2::date + interval '1 month')
         AND (day >= $2::date OR extract(day FROM day) <= $3)
