@@ -9,7 +9,8 @@ export function registerPanel(app) {
   // indicadores de vendas por cliente (e por canal) no mês, com o mês anterior para comparar
   app.get('/api/client-kpis', wrap(async (req, res) => {
     const u = req.user;
-    if (u.role !== 'admin') return res.status(403).json({ error: 'Só administradores veem os indicadores de vendas' });
+    // administrador vê todos os clientes; colaborador vê os clientes em que é responsável (anúncio ou estratégico) em algum canal
+    const own = u.role === 'admin' ? null : (await pool.query('SELECT DISTINCT business_id FROM client_channel_owners WHERE company_id=$1 AND (user_id=$2 OR ad_user_id=$2)', [u.company_id, u.id])).rows.map((r) => r.business_id);
     const months = (await pool.query(`SELECT DISTINCT to_char(day,'YYYY-MM') AS m FROM sales_daily WHERE company_id=$1 ORDER BY 1 DESC`, [u.company_id])).rows.map((r) => r.m);
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : months[0] || null;
     if (!month) return res.json({ month: null, months, rows: [] });
@@ -25,7 +26,7 @@ export function registerPanel(app) {
       WHERE company_id=$1 AND day >= ($2::date - interval '1 month') AND day < ($2::date + interval '1 month')
         AND (day >= $2::date OR extract(day FROM day) <= $3)
       GROUP BY 1,2,3`, [u.company_id, `${month}-01`, upto])).rows;
-    res.json({ month, months, ref: refDay, upto, rows });
+    res.json({ month, months, ref: refDay, upto, rows: own ? rows.filter((r) => own.includes(r.business_id)) : rows, all: !own });
   }));
 
   app.get('/api/manager-panel', wrap(async (req, res) => {

@@ -60,6 +60,7 @@ function SalesKpis({ clients, channels }) {
   const [open, setOpen] = useState({});
   const { data } = useData(`/client-kpis${month ? `?month=${month}` : ''}`);
   if (!data) return <Loading />;
+  if (data.all === false && !data.rows.length) return <div className="card pad muted small">Nenhum cliente seu com vendas neste mês. Os indicadores aparecem para os clientes em que você é responsável (anúncio ou estratégico) em Configurações.</div>;
   if (!data.month) return <div className="card pad muted small">Ainda não há vendas importadas. Importe o relatório consolidado (Anúncios → Importar vendas) ou ligue o cliente ao Marketplace Dashboard.</div>;
   const cur = data.rows.filter((r) => r.per === 'cur'), prev = data.rows.filter((r) => r.per === 'prev');
   const by = (l, b, ch) => l.filter((r) => r.business_id === b && (ch == null || r.channel_id === ch));
@@ -193,7 +194,7 @@ export default function Panel() {
         {adStats?.hasSales && data.all && <div className="kp" style={{ '--kc': '#579bfc' }}><small>Faturamento {adStats.month ? adStats.month.slice(5) + '/' + adStats.month.slice(0, 4) : 'do mês'}</small><b style={{ fontSize: 20 }}>{brl(totAds.fat)}</b><span>clientes com vendas importadas</span></div>}
       </div>
 
-      {data.all && (<><h3 className="pn-h">Indicadores de vendas por cliente</h3><SalesKpis clients={data.clients} channels={channels} /></>)}
+      {(<><h3 className="pn-h">{data.all ? 'Indicadores de vendas por cliente' : 'Indicadores de vendas dos seus clientes'}</h3><SalesKpis clients={data.clients} channels={channels} /></>)}
 
       <div className="card pad pn-days" style={{ marginTop: 12 }}>
         <b className="small">Rotina diária — últimos 7 dias</b>
