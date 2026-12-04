@@ -14,7 +14,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
   const startPeople = editing ? [initial.assignee_id, ...(initial.member_ids || [])].filter(Boolean) : [me.id];
   const [f, setF] = useState({
     title: '', description: '', business_id: '', channel_id: '', account_id: '', priority: 'medium',
-    due_date: me.today, scheduled_time: '', recurrence: '', notes: '', kr_id: '', category_id: '', team_id: '',
+    due_date: me.today, start_date: me.today, scheduled_time: '', recurrence: '', notes: '', kr_id: '', category_id: '', team_id: '',
     ...Object.fromEntries(Object.entries(initial).filter(([, v]) => v != null)),
     scheduled_time: initial.scheduled_time ? initial.scheduled_time.slice(0, 5) : '',
   });
@@ -40,7 +40,8 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
     const main = isAdmin ? who[0] : editing ? initial.assignee_id : me.id;
     const body = {
       title: f.title, description: f.description, business_id: f.business_id || null, channel_id: f.channel_id || null, account_id: f.account_id || null,
-      member_ids: who.filter((x) => x !== main), priority: f.priority, due_date: f.due_date, scheduled_time: f.scheduled_time || null,
+      member_ids: who.filter((x) => x !== main), priority: f.priority, due_date: f.due_date,
+      ...(!f.recurrence && initial.kind !== 'daily' ? { start_date: f.start_date || null } : {}), scheduled_time: f.scheduled_time || null,
       kr_id: f.kr_id || null, category_id: f.category_id || null,
     };
     if (isAdmin) { body.assignee_id = main; body.team_id = f.team_id || null; }
@@ -97,10 +98,13 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
           </div>
         </Field>
 
-        <div className="tf-row3">
-          <Field label="Prazo"><input type="date" value={f.due_date} onChange={set('due_date')} /></Field>
+        <div className="tf-row4">
+          {f.recurrence || initial.kind === 'daily'
+            ? <Field label="Data"><input type="date" value={f.due_date} onChange={set('due_date')} /><small className="muted">diária: começa e termina no mesmo dia</small></Field>
+            : <Field label="Início"><input type="date" value={f.start_date || ''} max={f.due_date || undefined} onChange={set('start_date')} /></Field>}
+          {!(f.recurrence || initial.kind === 'daily') && <Field label="Finalização (prazo)"><input type="date" value={f.due_date} min={f.start_date || undefined} onChange={set('due_date')} /></Field>}
           <Field label="Prioridade">
-            <select value={f.priority} onChange={set('priority')}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
+            <select value={f.priority} onChange={set('priority')} style={{ minWidth: 0 }}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
           </Field>
           {!editing ? (
             <Field label="Repetir">

@@ -284,7 +284,10 @@ function TaskRow({ t, people, call, stages }) {
       </div>
       {t.status !== 'done' && <button className={'pj-doing' + (t.status === 'doing' ? ' on' : '')} onClick={() => call(`/project-tasks/${t.id}`, 'PATCH', { status: t.status === 'doing' ? 'todo' : 'doing' })}>{t.status === 'doing' ? 'Fazendo' : 'A fazer'}</button>}
       <Assignees ids={t.assignee_ids || []} people={people} onChange={(ids) => call(`/project-tasks/${t.id}`, 'PATCH', { assignee_ids: ids })} />
-      <input type="date" className={'pj-date' + (isLate ? ' late' : '')} value={t.due_date || ''} title={isLate ? 'Atrasada' : 'Prazo'} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
+      <input type="date" className="pj-date pj-start" value={t.start_date || ''} max={t.due_date || undefined} title="Início" onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { start_date: e.target.value })} />
+      <span className="muted small">→</span>
+      <input type="date" className={'pj-date' + (isLate ? ' late' : '')} value={t.due_date || ''} min={t.start_date || undefined} title={isLate ? 'Atrasada' : 'Finalização (prazo)'} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
+      {t.original_due_date && t.due_date && t.due_date > t.original_due_date && <span className="tag warn" title={`Prazo original ${fmtFull(t.original_due_date)} · adiada ${t.postpone_count || 1} vez(es)`}>adiada</span>}
       <select className="cell-sel pj-move" value="" title="Mover para outra etapa" onChange={(e) => e.target.value && call(`/project-tasks/${t.id}`, 'PATCH', { stage_id: e.target.value })}>
         <option value="">⇄</option>{stages.filter((s) => s.id !== t.stage_id).map((s) => <option key={s.id} value={s.id}>Mover para: {s.name}</option>)}</select>
       {t.status !== 'done' && (t.assignee_ids || []).length > 0 && <NudgeBtn t={t} />}
@@ -532,110 +535,211 @@ const DAY = 864e5;
 const dnum = (d) => Math.floor(new Date(`${String(d).slice(0, 10)}T12:00:00`).getTime() / DAY);
 const dstr = (n) => new Date(n * DAY + 12 * 3600e3).toISOString().slice(0, 10);
 const MES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+// Cronograma (painel de gestão): quem está devendo o quê.
+// Cada ação tem a barra do prazo atual (roxa) e a do prazo original (cinza): dá para ver quem vive adiando.
+const ST_LABEL = { todo: 'A iniciar', doing: 'Em andamento', late: 'Atrasadas', done: 'Concluídas' };
+const ST_COLOR = { todo: '#c3c6d4', doing: '#579bfc', late: '#e2445c', done: '#00c875' };
+function Donut({ counts, onPick, active }) {
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  let acc = 0;
+  const R = 52, C = 2 * Math.PI * R;
+  return (
+    <div className="gx-donut">
+      <svg viewBox="0 0 140 140" width="140" height="140">
+        <circle cx="70" cy="70" r={R} fill="none" stroke="#eef0f4" strokeWidth="22" />
+        {total > 0 && Object.keys(ST_LABEL).map((k) => {
+          const v = counts[k] || 0; if (!v) return null;
+          const len = (v / total) * C; const off = acc; acc += len;
+          return <circle key={k} cx="70" cy="70" r={R} fill="none" stroke={ST_COLOR[k]} strokeWidth={active === k ? 28 : 22} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-off}
+            transform="rotate(-90 70 70)" style={{ cursor: 'pointer' }} onClick={() => onPick(k)}><title>{ST_LABEL[k]}: {v}</title></circle>;
+        })}
+        <text x="70" y="66" textAnchor="middle" fontSize="24" fontWeight="700" fill="#323338">{total}</text>
+        <text x="70" y="86" textAnchor="middle" fontSize="11" fill="#676879">ações</text>
+      </svg>
+      <div className="gx-legend">
+        {Object.keys(ST_LABEL).map((k) => (
+          <button key={k} className={active === k ? 'on' : ''} onClick={() => onPick(k)}>
+            <i style={{ background: ST_COLOR[k] }} />{ST_LABEL[k]}<b>{counts[k] || 0}</b>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Gantt() {
-  const { businesses } = useApp();
+  const { businesses, me, isAdmin } = useApp();
   const people = usePeople();
   const [all, setAll] = useState(false);
   const { data } = useData(`/projects-gantt${all ? '?all=1' : ''}`);
   const [biz, setBiz] = useState('');
+  const [who, setWho] = useState('');
+  const [pick, setPick] = useState('');
   const [zoom, setZoom] = useState(() => { try { return localStorage.getItem('gantt.zoom') || 'semana'; } catch { return 'semana'; } });
   const [closed, setClosed] = useState({});
   const nav = useNavigate();
   const scroller = React.useRef(null);
-  React.useEffect(() => { const el = scroller.current?.querySelector('.g-today'); if (el && scroller.current) scroller.current.scrollLeft = Math.max(0, el.offsetLeft - 160); }, [data, zoom, biz]);
+  React.useEffect(() => { const el = scroller.current?.querySelector('.g-today'); if (el && scroller.current) scroller.current.scrollLeft = Math.max(0, el.offsetLeft - 200); }, [data, zoom, biz]);
   if (!data) return <Loading />;
-  const list = data.filter((p) => !biz || p.business_id === Number(biz));
-  if (!list.length) return <Empty>Nenhum projeto {data.length ? 'deste cliente' : 'ativo'} para mostrar no cronograma.</Empty>;
   const T = dnum(today());
-  // período de cada projeto e de cada etapa
-  const rows = list.map((p) => {
-    const tdates = p.tasks.filter((t) => t.due_date).map((t) => dnum(t.due_date));
-    const start = p.start_date ? dnum(p.start_date) : dnum(p.created_at);
-    const end = Math.max(start + 1, p.due_date ? dnum(p.due_date) : 0, ...tdates, ...p.stages.filter((s) => s.due_date).map((s) => dnum(s.due_date)));
-    let cur = start;
-    const stages = p.stages.map((s) => {
-      const td = p.tasks.filter((t) => t.stage_id === s.id && t.due_date).map((t) => dnum(t.due_date));
-      const sEnd = s.due_date ? dnum(s.due_date) : td.length ? Math.max(...td) : null;
-      const sStart = Math.min(cur, td.length ? Math.min(...td) : cur);
-      const st = { ...s, start: sStart, end: sEnd ?? sStart, undated: sEnd == null, tasks: p.tasks.filter((t) => t.stage_id === s.id), };
-      if (sEnd != null) cur = Math.max(cur, sEnd);
-      return st;
-    });
-    const done = p.tasks.filter((t) => t.status === 'done').length;
-    return { ...p, start, end, stages, done, total: p.tasks.length, late: p.due_date && dnum(p.due_date) < T && !['concluido', 'cancelado'].includes(p.status) };
-  });
-  const min = Math.min(T - 3, ...rows.map((r) => r.start)) - 2;
-  const max = Math.max(T + 14, ...rows.map((r) => r.end)) + 5;
+  const name = (id) => (people.find((p) => p.id === id)?.name || '?').split(' ')[0];
+  const projects = (data.projects || []).filter((p) => !biz || p.business_id === Number(biz));
+  // todas as ações (tarefas de projeto + tarefas avulsas com cliente), no mesmo formato
+  const norm = (t, src, extra) => {
+    const due = t.due_date ? dnum(t.due_date) : null;
+    const orig = t.original_due_date ? dnum(t.original_due_date) : due;
+    const created = dnum(String(t.created_at).slice(0, 10));
+    const start = t.start_date ? dnum(t.start_date) : due != null ? Math.min(created, due) : created;
+    const done = src === 'p' ? t.status === 'done' : t.status === 'done';
+    const doing = src === 'p' ? t.status === 'doing' : ['in_progress', 'paused'].includes(t.status);
+    const st = done ? 'done' : due != null && due < T ? 'late' : doing || start <= T ? 'doing' : 'todo';
+    return { ...t, ...extra, src, due, orig, start, st, delay: due != null && orig != null ? due - orig : 0, ids: (t.assignee_ids || []).filter(Boolean) };
+  };
+  const items = [];
+  for (const p of projects) for (const t of p.tasks) items.push(norm(t, 'p', { project: p, business_id: p.business_id, business_name: p.business_name, business_color: p.business_color }));
+  for (const t of data.loose || []) if (!biz || t.business_id === Number(biz)) items.push(norm(t, 't', {}));
+  const shown = items.filter((t) => !who || t.ids.includes(Number(who)));
+  const counts = { todo: 0, doing: 0, late: 0, done: 0 };
+  for (const t of shown) counts[t.st]++;
+  const lateList = shown.filter((t) => t.st === 'late').sort((a, b) => a.due - b.due);
+  // semana atual (segunda a domingo)
+  const dow = (new Date(T * DAY + 12 * 3600e3).getUTCDay() + 6) % 7;
+  const w0 = T - dow, w1 = w0 + 6;
+  const week = shown.filter((t) => t.due != null && t.due >= w0 && t.due <= w1 && t.st !== 'done' || (t.st === 'done' && t.due >= w0 && t.due <= w1)).sort((a, b) => a.due - b.due);
+  const DOW = ['seg', 'ter', 'qua', 'qui', 'sex', 'sáb', 'dom'];
+
+  // grupos: cliente → objetivo (OKR ligado) ou projeto → ações
+  const groups = [];
+  const gkey = new Map();
+  const addTo = (key, mk, t) => { if (!gkey.has(key)) { const g = mk(); gkey.set(key, g); groups.push(g); } gkey.get(key).items.push(t); };
+  for (const t of shown.filter((x) => x.due != null || x.src === 'p')) {
+    const p = t.project;
+    if (p) addTo(`p${p.id}`, () => ({ key: `p${p.id}`, bid: p.business_id, bname: p.business_name, color: p.business_color, title: p.objective_title || p.name,
+      sub: p.objective_title ? `Projeto: ${p.name}${p.kr_title ? ` · KR: ${p.kr_title}` : ''}` : 'Projeto', link: `/projetos/${p.id}`, items: [] }), t);
+    else addTo(t.objective_title ? `o${t.objective_id}` : `t${t.business_id}`, () => ({ key: t.objective_title ? `o${t.objective_id}` : `t${t.business_id}`, bid: t.business_id, bname: t.business_name, color: t.business_color,
+      title: t.objective_title || 'Tarefas avulsas', sub: t.objective_title ? 'Objetivo (OKR)' : 'Tarefas com prazo deste cliente', items: [] }), t);
+  }
+  groups.sort((a, b) => a.bname.localeCompare(b.bname) || a.title.localeCompare(b.title));
+  for (const g of groups) g.items.sort((a, b) => (a.due ?? 1e9) - (b.due ?? 1e9) || a.start - b.start);
+  if (!groups.length && !items.length) return <Empty>Nenhuma ação com prazo {biz ? 'deste cliente' : ''} para mostrar no cronograma.</Empty>;
+
+  const allD = shown.flatMap((t) => [t.start, t.due, t.orig].filter((x) => x != null));
+  const min = Math.min(T - 3, ...allD) - 2;
+  const max = Math.max(T + 14, ...allD) + 4;
   const px = { dia: 30, semana: 12, mes: 4 }[zoom];
   const W = (max - min + 1) * px;
   const x = (n) => (n - min) * px;
-  // cabeçalho: meses e marcações
   const months = []; const ticks = [];
   for (let n = min; n <= max; n++) {
     const d = new Date(n * DAY + 12 * 3600e3);
     if (d.getUTCDate() === 1 || n === min) months.push({ n, label: `${MES[d.getUTCMonth()]}/${String(d.getUTCFullYear()).slice(2)}` });
     if (zoom === 'dia' || (zoom === 'semana' && d.getUTCDay() === 1) || (zoom === 'mes' && [1, 15].includes(d.getUTCDate()))) ticks.push({ n, label: String(d.getUTCDate()), wk: d.getUTCDay() === 0 || d.getUTCDay() === 6 });
   }
-  const byBiz = new Map();
-  for (const r of rows) { const l = byBiz.get(r.business_id) || []; l.push(r); byBiz.set(r.business_id, l); }
+  if (months.length > 1 && (months[1].n - months[0].n) * px < 60) months.shift(); // evita rótulos de mês sobrepostos
   const setZ = (z) => { setZoom(z); try { localStorage.setItem('gantt.zoom', z); } catch { /* */ } };
-  const name = (id) => (people.find((p) => p.id === id)?.name || '?').split(' ')[0];
-  const pct = (d, t) => (t ? Math.round((d / t) * 100) : 0);
+  const situ = (t) => (t.st === 'done' ? 'concluída' : t.st === 'late' ? `atrasada ${T - t.due} dia(s)` : t.delay > 0 ? `adiada ${t.delay} dia(s)` : t.st === 'doing' ? 'em andamento' : t.due != null ? 'no prazo' : 'sem prazo');
+  const whoTxt = (t) => (t.ids.length ? t.ids.map(name).join(', ') : 'sem responsável');
+  const bizGroups = [];
+  for (const g of groups) { const last = bizGroups[bizGroups.length - 1]; if (last && last.bid === g.bid) last.list.push(g); else bizGroups.push({ bid: g.bid, bname: g.bname, color: g.color, list: [g] }); }
+  const openItem = (t) => (t.src === 'p' ? nav(`/projetos/${t.project.id}`) : null);
+
   return (
-    <div>
+    <div className="gx">
       <div className="row gap wrap" style={{ marginBottom: 10 }}>
         <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
-        <div className="mini-seg">{[['dia', 'Dias'], ['semana', 'Semanas'], ['mes', 'Meses']].map(([k, l]) => <button key={k} className={zoom === k ? 'on' : ''} onClick={() => setZ(k)}>{l}</button>)}</div>
+        <select value={who} onChange={(e) => setWho(e.target.value)}><option value="">Todas as pessoas</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <div className="mini-seg">{[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']].map(([k, l]) => <button key={k} className={zoom === k ? 'on' : ''} onClick={() => setZ(k)}>{l}</button>)}</div>
         <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> incluir concluídos</label>
-        <span className="muted small">Barra = período do projeto/etapa (parte escura = % concluído) · ◆ = prazo de tarefa · linha vermelha = hoje</span>
       </div>
-      <div className="gantt">
+
+      <div className="gx-top">
+        <div className="card pad">
+          <b className="small">Status das ações</b>
+          <Donut counts={counts} active={pick} onPick={(k) => setPick(pick === k ? '' : k)} />
+          {pick && (
+            <div className="gx-list">
+              <b className="small">{ST_LABEL[pick]} ({shown.filter((t) => t.st === pick).length})</b>
+              {(pick === 'late' ? lateList : shown.filter((t) => t.st === pick)).slice(0, 40).map((t) => (
+                <div key={t.src + t.id} className="gx-li" onClick={() => openItem(t)}>
+                  <span className="grow"><b>{t.title}</b><small className="muted"> · {t.business_name}{t.project ? ` · ${t.project.name}` : ''}</small></span>
+                  <small>{whoTxt(t)}</small>
+                  {pick === 'late' && <span className="tag danger">há {T - t.due} dia(s)</span>}
+                  {t.delay > 0 && <span className="tag warn">adiada {t.delay}d{t.postpone_count > 1 ? ` · ${t.postpone_count}x` : ''}</span>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="card pad">
+          <b className="small">Tarefas da semana</b> <span className="muted small">{fmtFull(dstr(w0)).slice(0, 5)} a {fmtFull(dstr(w1)).slice(0, 5)}</span>
+          {!week.length ? <p className="muted small">Nenhuma ação com prazo nesta semana.</p> : (
+            <div className="gx-week">
+              {[...new Set(week.map((t) => t.due))].map((d) => (
+                <div key={d}>
+                  <div className={'gx-day' + (d === T ? ' today' : d < T ? ' past' : '')}>{DOW[(d - w0)]} {fmtFull(dstr(d)).slice(0, 5)}{d === T ? ' · hoje' : ''}</div>
+                  {week.filter((t) => t.due === d).map((t) => (
+                    <div key={t.src + t.id} className={'gx-li' + (t.st === 'done' ? ' done' : t.st === 'late' ? ' late' : '')} onClick={() => openItem(t)}>
+                      <i className="gx-dot" style={{ background: ST_COLOR[t.st] }} />
+                      <span className="grow">{t.title}<small className="muted"> · {t.business_name}</small></span>
+                      <small>{whoTxt(t)}</small>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="row gap wrap small muted" style={{ margin: '12px 0 6px' }}>
+        <span><i className="gx-sw cur" /> Prazo atual</span><span><i className="gx-sw orig" /> Prazo original</span><span><i className="gx-sw late" /> Atrasada</span><span><i className="gx-sw done" /> Concluída</span><span>· linha vermelha = hoje · objetivo → ações → responsável → prazo</span>
+      </div>
+      <div className="gantt gx-gantt">
         <div className="g-left">
           <div className="g-hrow" />
-          {[...byBiz.values()].map((ps) => (
-            <React.Fragment key={ps[0].business_id}>
-              <div className="g-row g-client" style={{ '--c': ps[0].business_color }}><i />{ps[0].business_name}<small>{ps.length} projeto(s)</small></div>
-              {ps.map((r) => (
-                <React.Fragment key={r.id}>
-                  <div className={'g-row g-proj' + (r.late ? ' late' : '')}>
-                    <button className="icon-mini" onClick={() => setClosed({ ...closed, [r.id]: !closed[r.id] })}>{closed[r.id] ? '▸' : '▾'}</button>
-                    <Link to={`/projetos/${r.id}`} className="ellip">{r.name}</Link><small>{pct(r.done, r.total)}%</small>
+          {bizGroups.map((bg) => (
+            <React.Fragment key={bg.bid}>
+              <div className="g-row g-client" style={{ '--c': bg.color }}><i />{bg.bname}</div>
+              {bg.list.map((g) => (
+                <React.Fragment key={g.key}>
+                  <div className="g-row gx-obj">
+                    <button className="icon-mini" onClick={() => setClosed({ ...closed, [g.key]: !closed[g.key] })}>{closed[g.key] ? '▸' : '▾'}</button>
+                    <span className="ellip">{g.link ? <Link to={g.link}><b>{g.title}</b></Link> : <b>{g.title}</b>}<small className="muted"> {g.sub}</small></span>
+                    <small>{g.items.filter((t) => t.st === 'done').length}/{g.items.length}</small>
                   </div>
-                  {!closed[r.id] && r.stages.map((s) => <div key={s.id} className="g-row g-stage"><span className="ellip">{s.name}</span><small>{s.tasks.filter((t) => t.status === 'done').length}/{s.tasks.length}</small></div>)}
+                  {!closed[g.key] && g.items.map((t) => (
+                    <div key={t.src + t.id} className="g-row gx-act" onClick={() => openItem(t)}>
+                      <span className="ellip"><b>{t.title}</b></span>
+                      <small className={t.st === 'late' ? 'late' : t.delay > 0 ? 'warn' : 'muted'}>{whoTxt(t)} · {situ(t)}</small>
+                    </div>
+                  ))}
                 </React.Fragment>
               ))}
             </React.Fragment>
           ))}
         </div>
         <div className="g-right" ref={scroller}>
-          <div style={{ width: W, position: 'relative' }}>
+          <div style={{ width: W, minWidth: '100%', position: 'relative' }}>
             <div className="g-hrow g-head">
               {months.map((m) => <span key={m.n} className="g-month" style={{ left: x(m.n) }}>{m.label}</span>)}
-              {ticks.map((t) => <span key={t.n} className={'g-tick' + (t.wk ? ' wk' : '')} style={{ left: x(t.n), width: zoom === 'dia' ? px : undefined }}>{t.label}</span>)}
+              {ticks.map((tk) => <span key={tk.n} className={'g-tick' + (tk.wk ? ' wk' : '')} style={{ left: x(tk.n), width: zoom === 'dia' ? px : undefined }}>{tk.label}</span>)}
             </div>
             <div className="g-body">
-              {ticks.map((t) => <span key={t.n} className={'g-grid' + (t.wk && zoom === 'dia' ? ' wk' : '')} style={{ left: x(t.n), width: zoom === 'dia' ? px : 1 }} />)}
+              {ticks.map((tk) => <span key={tk.n} className={'g-grid' + (tk.wk && zoom === 'dia' ? ' wk' : '')} style={{ left: x(tk.n), width: zoom === 'dia' ? px : 1 }} />)}
               <span className="g-today" style={{ left: x(T) + px / 2 }} title={`Hoje · ${fmtFull(today())}`} />
-              {[...byBiz.values()].map((ps) => (
-                <React.Fragment key={ps[0].business_id}>
+              {bizGroups.map((bg) => (
+                <React.Fragment key={bg.bid}>
                   <div className="g-row g-client-band" />
-                  {ps.map((r) => (
-                    <React.Fragment key={r.id}>
-                      <div className="g-row">
-                        <div className={'g-bar proj' + (r.late ? ' late' : '') + (r.status === 'concluido' ? ' done' : '')} style={{ left: x(r.start), width: Math.max(px, (r.end - r.start + 1) * px), '--c': r.business_color || '#579bfc' }}
-                          onClick={() => nav(`/projetos/${r.id}`)} title={`${r.name}\n${fmtFull(dstr(r.start))} → ${fmtFull(dstr(r.end))}${r.due_date ? '' : ' (sem prazo final: até a última tarefa)'}\n${r.done}/${r.total} tarefas · ${PSTATUS[r.status][0]}`}>
-                          <i style={{ width: `${pct(r.done, r.total)}%` }} /><span>{r.name}</span>
-                        </div>
-                      </div>
-                      {!closed[r.id] && r.stages.map((s) => (
-                        <div key={s.id} className="g-row">
-                          {!s.undated && <div className={'g-bar stage' + (s.tasks.length && s.tasks.every((t) => t.status === 'done') ? ' done' : s.end < T && s.tasks.some((t) => t.status !== 'done') ? ' late' : '')}
-                            style={{ left: x(s.start), width: Math.max(px, (s.end - s.start + 1) * px) }} title={`${s.name}: ${fmtFull(dstr(s.start))} → ${fmtFull(dstr(s.end))}`}>
-                            <i style={{ width: `${pct(s.tasks.filter((t) => t.status === 'done').length, s.tasks.length)}%` }} /></div>}
-                          {s.tasks.filter((t) => t.due_date).map((t) => (
-                            <span key={t.id} className={'g-dia' + (t.status === 'done' ? ' done' : dnum(t.due_date) < T ? ' late' : dnum(t.due_date) === T ? ' today' : '')} style={{ left: x(dnum(t.due_date)) + px / 2 }}
-                              title={`${t.title}\nPrazo ${fmtFull(t.due_date)} · ${t.status === 'done' ? 'feita' : t.status === 'doing' ? 'fazendo' : 'a fazer'}${(t.assignee_ids || []).length ? ' · ' + t.assignee_ids.map(name).join(', ') : ''}`} />
-                          ))}
+                  {bg.list.map((g) => (
+                    <React.Fragment key={g.key}>
+                      <div className="g-row gx-obj-band" />
+                      {!closed[g.key] && g.items.map((t) => (
+                        <div key={t.src + t.id} className="g-row gx-act-band">
+                          {t.due != null ? (<>
+                            <div className={'gx-bar cur ' + t.st} style={{ left: x(t.start), width: Math.max(px, (t.due - t.start + 1) * px) }}
+                              title={`${t.title}\n${whoTxt(t)}\nInício ${fmtFull(dstr(t.start))} · prazo atual ${fmtFull(dstr(t.due))}${t.delay ? ` · prazo original ${fmtFull(dstr(t.orig))} (adiada ${t.delay} dia(s)${t.postpone_count > 1 ? `, ${t.postpone_count} vezes` : ''})` : ''}`} />
+                            <div className="gx-bar orig" style={{ left: x(t.start), width: Math.max(px, (t.orig - t.start + 1) * px) }} />
+                          </>) : <span className="muted small" style={{ position: 'absolute', left: x(T) + 6, top: 10 }}>sem prazo</span>}
                         </div>
                       ))}
                     </React.Fragment>
@@ -646,7 +750,6 @@ function Gantt() {
           </div>
         </div>
       </div>
-      <p className="muted small" style={{ marginTop: 6 }}>Etapas sem prazo e sem tarefas com data não aparecem no gráfico — defina o prazo da etapa ou das tarefas dentro do projeto.</p>
     </div>
   );
 }

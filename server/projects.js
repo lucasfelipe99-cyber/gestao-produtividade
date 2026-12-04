@@ -101,15 +101,25 @@ export function registerProjects(app, { requireTab }) {
   app.get('/api/projects-gantt', T, wrap(async (req, res) => {
     const u = req.user;
     const all = req.query.all === '1';
-    const projects = await many(`SELECT p.id, p.name, p.business_id, p.status, p.start_date, p.due_date, p.created_at, p.owner_id, b.name AS business_name, b.color AS business_color
-      FROM projects p JOIN businesses b ON b.id=p.business_id AND NOT b.archived
+    const projects = await many(`SELECT p.id, p.name, p.business_id, p.status, p.start_date, p.due_date, p.created_at, p.owner_id, b.name AS business_name, b.color AS business_color,
+        k.title AS kr_title, o.title AS objective_title, o.id AS objective_id
+      FROM projects p JOIN businesses b ON b.id=p.business_id AND NOT b.archived LEFT JOIN okr_krs k ON k.id=p.kr_id LEFT JOIN okr_objectives o ON o.id=k.objective_id
       WHERE p.company_id=$1 AND NOT p.archived ${all ? '' : "AND p.status NOT IN ('concluido','cancelado')"} ORDER BY b.name, p.start_date NULLS LAST, p.id`, [u.company_id]);
     const ids = projects.map((p) => p.id);
     const [stages, tasks] = ids.length ? await Promise.all([
       many('SELECT id, project_id, name, position, due_date FROM project_stages WHERE project_id = ANY($1::int[]) ORDER BY position, id', [ids]),
-      many('SELECT id, project_id, stage_id, title, due_date, status, assignee_ids, done_at FROM project_tasks WHERE project_id = ANY($1::int[]) ORDER BY due_date NULLS LAST, id', [ids]),
+      many("SELECT id, project_id, stage_id, title, to_char(due_date,'YYYY-MM-DD') AS due_date, to_char(start_date,'YYYY-MM-DD') AS start_date, to_char(original_due_date,'YYYY-MM-DD') AS original_due_date, postpone_count, status, assignee_ids, done_at, created_at FROM project_tasks WHERE project_id = ANY($1::int[]) ORDER BY due_date NULLS LAST, id", [ids]),
     ]) : [[], []];
-    res.json(projects.map((p) => ({ ...p, stages: stages.filter((s) => s.project_id === p.id), tasks: tasks.filter((t) => t.project_id === p.id) })));
+    // tarefas normais com cliente (não as diárias de rotina): entram no cronograma como "tarefas avulsas"
+    const vis = isAdmin(u) ? '' : 'AND (t.assignee_id=$2 OR $2 = ANY(t.member_ids))';
+    const loose = await many(`SELECT t.id, t.title, t.business_id, b.name AS business_name, b.color AS business_color, t.status, t.kind,
+        to_char(t.start_date,'YYYY-MM-DD') AS start_date, to_char(t.due_date,'YYYY-MM-DD') AS due_date, to_char(t.original_due_date,'YYYY-MM-DD') AS original_due_date,
+        t.postpone_count, t.assignee_id, (array_prepend(t.assignee_id, t.member_ids)) AS assignee_ids, t.completed_at AS done_at, t.created_at, ok.title AS kr_title, oo.title AS objective_title, oo.id AS objective_id
+      FROM tasks t JOIN businesses b ON b.id=t.business_id AND NOT b.archived LEFT JOIN okr_krs ok ON ok.id=t.kr_id LEFT JOIN okr_objectives oo ON oo.id=ok.objective_id
+      WHERE t.company_id=$1 AND t.status<>'cancelled' AND t.kind<>'daily' ${vis}
+        AND (${all ? 'TRUE' : "t.status<>'done' OR t.completed_at > now() - interval '14 days'"}) AND t.due_date > now()::date - 120
+      ORDER BY t.due_date LIMIT 1500`, isAdmin(u) ? [u.company_id] : [u.company_id, u.id]);
+    res.json({ projects: projects.map((p) => ({ ...p, stages: stages.filter((s) => s.project_id === p.id), tasks: tasks.filter((t) => t.project_id === p.id) })), loose });
   }));
 
   // minhas tarefas de projeto (todas as abertas atribuídas a mim)
@@ -234,8 +244,8 @@ export function registerProjects(app, { requireTab }) {
       if (st && !(await db.query('SELECT 1 FROM project_stages WHERE id=$1 AND project_id=$2', [st, p.id])).rowCount) throw new HttpError(400, 'Etapa inválida');
       const pos = (await db.query('SELECT COALESCE(max(position),-1)+1 AS p FROM project_tasks WHERE project_id=$1', [p.id])).rows[0].p;
       await touch(db, p.id);
-      const row = (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, assignee_ids, due_date, position, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-        [p.id, st, title, txt(b.notes, 4000), ids[0] || null, ids, day(b.due_date), pos, u.id])).rows[0];
+      const row = (await db.query(`INSERT INTO project_tasks (project_id, stage_id, title, notes, assignee_id, assignee_ids, due_date, position, created_by, start_date) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+        [p.id, st, title, txt(b.notes, 4000), ids[0] || null, ids, day(b.due_date), pos, u.id, day(b.start_date)])).rows[0];
       await notify(db, u, ids, 'assigned', `Nova tarefa para você: ${title}`, `${p.name}${row.due_date ? ` · prazo ${fmtD(row.due_date)}` : ''} · por ${u.name}`, `/projetos/${p.id}`);
       return row;
     });
@@ -259,6 +269,7 @@ export function registerProjects(app, { requireTab }) {
       }
       else if ('assignee_id' in b) { const ids = await cleanIds(db, u, b.assignee_id ? [b.assignee_id] : []); put('assignee_ids', ids); put('assignee_id', ids[0] || null); }
       if ('due_date' in b) put('due_date', day(b.due_date));
+      if ('start_date' in b) put('start_date', day(b.start_date));
       if ('stage_id' in b) put('stage_id', int(b.stage_id));
       if ('status' in b) {
         if (!['todo', 'doing', 'done'].includes(b.status)) throw new HttpError(400, 'Status inválido');

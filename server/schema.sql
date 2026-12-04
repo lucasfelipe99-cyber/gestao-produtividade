@@ -814,3 +814,40 @@ CREATE TABLE IF NOT EXISTS user_businesses (
   PRIMARY KEY (user_id, business_id)
 );
 CREATE INDEX IF NOT EXISTS user_businesses_biz ON user_businesses (business_id);
+
+-- v42: início e prazo original das tarefas (para o cronograma mostrar quem vive adiando). Só colunas novas.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS original_due_date DATE;
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS postpone_count INT NOT NULL DEFAULT 0;
+ALTER TABLE project_tasks ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE project_tasks ADD COLUMN IF NOT EXISTS original_due_date DATE;
+ALTER TABLE project_tasks ADD COLUMN IF NOT EXISTS postpone_count INT NOT NULL DEFAULT 0;
+-- guarda o primeiro prazo e conta cada adiamento; acerta a data de início (diária começa e termina no mesmo dia)
+CREATE OR REPLACE FUNCTION track_task_dates() RETURNS trigger AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.original_due_date := COALESCE(NEW.original_due_date, NEW.due_date);
+  ELSIF NEW.due_date IS DISTINCT FROM OLD.due_date THEN
+    IF OLD.original_due_date IS NULL THEN NEW.original_due_date := COALESCE(OLD.due_date, NEW.due_date); END IF;
+    IF OLD.due_date IS NOT NULL AND NEW.due_date > OLD.due_date THEN NEW.postpone_count := COALESCE(OLD.postpone_count, 0) + 1; END IF;
+  END IF;
+  IF TG_TABLE_NAME = 'tasks' THEN
+    IF NEW.kind = 'daily' THEN NEW.start_date := NEW.due_date;
+    ELSIF NEW.start_date IS NULL THEN NEW.start_date := LEAST(COALESCE(NEW.week_start, (COALESCE(NEW.created_at, now()))::date), NEW.due_date);
+    END IF;
+  ELSIF NEW.start_date IS NULL AND NEW.due_date IS NOT NULL THEN
+    NEW.start_date := LEAST((COALESCE(NEW.created_at, now()))::date, NEW.due_date);
+  END IF;
+  IF NEW.start_date IS NOT NULL AND NEW.due_date IS NOT NULL AND NEW.start_date > NEW.due_date THEN NEW.start_date := NEW.due_date; END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS tasks_track_dates ON tasks;
+CREATE TRIGGER tasks_track_dates BEFORE INSERT OR UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION track_task_dates();
+DROP TRIGGER IF EXISTS project_tasks_track_dates ON project_tasks;
+CREATE TRIGGER project_tasks_track_dates BEFORE INSERT OR UPDATE ON project_tasks FOR EACH ROW EXECUTE FUNCTION track_task_dates();
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM app_meta WHERE key = 'v42_datas_tarefas') THEN
+    UPDATE tasks SET original_due_date = due_date WHERE original_due_date IS NULL;
+    UPDATE project_tasks SET original_due_date = due_date WHERE original_due_date IS NULL AND due_date IS NOT NULL;
+    INSERT INTO app_meta (key) VALUES ('v42_datas_tarefas');
+  END IF;
+END $$;
