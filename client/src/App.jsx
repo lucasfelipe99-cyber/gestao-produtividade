@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmtClock, fmtDate, STATUS, emitLocal, canTab } from './lib.js';
+import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmtClock, fmtDate, STATUS, emitLocal, canTab, getActiveClient, setActiveClient } from './lib.js';
 import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
@@ -120,6 +120,7 @@ function Shell({ me, onLogout }) {
         <main>
           <header className="topbar">
             <button className="icon-btn burger" onClick={() => setMenu(true)} aria-label="Menu"><Icon name="menu" /></button>
+            {!readOnly && <ClientPicker />}
             {!readOnly && <ActiveTimer />}
             {readOnly && <span className="ro-badge">👁 Acesso de visualização — {me.business_name}</span>}
             <div className="grow" />
@@ -144,6 +145,28 @@ function Shell({ me, onLogout }) {
       </div>
       {openTask && <TaskDrawer id={openTask} onClose={() => setOpenTask(null)} />}
     </Ctx.Provider>
+  );
+}
+
+// seletor de cliente no topo (igual ao Marketplace Dashboard): escolhido um cliente, todas as telas mostram só os dados dele
+function ClientPicker() {
+  const all = useData('/businesses?selector=1');
+  const [cur, setCur] = useState(getActiveClient());
+  const list = all.data || [];
+  useEffect(() => { if (all.data && cur && !list.some((b) => String(b.id) === cur)) { setActiveClient(''); setCur(''); } }, [all.data]); // eslint-disable-line
+  if (list.length < 2 && !cur) return null;
+  const b = list.find((x) => String(x.id) === cur);
+  const pick = (v) => { setCur(v); setActiveClient(v); };
+  return (
+    <label className={'client-picker' + (cur ? ' on' : '')} style={b ? { '--c': b.color } : undefined}>
+      <span>Cliente</span>
+      {b && <i />}
+      <select value={cur} onChange={(e) => pick(e.target.value)}>
+        <option value="">Todos os clientes</option>
+        {list.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+      {cur && <button type="button" title="Ver todos os clientes" onClick={(e) => { e.preventDefault(); pick(''); }}>✕</button>}
+    </label>
   );
 }
 

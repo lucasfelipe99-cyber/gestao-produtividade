@@ -66,6 +66,11 @@ async function auth(req, _res, next) {
     if (!u || !u.active) throw new HttpError(401, 'Sessão inválida');
     if (u.role === 'client' && (!u.business_id || u.business_archived)) throw new HttpError(401, 'Acesso do cliente desativado');
     u.scope = await loadScope(u);
+    // seletor de cliente do topo: restringe a visão a um cliente (dentro do que a pessoa pode ver)
+    const pick = parseInt(req.get('X-Client'), 10);
+    if (u.role !== 'client' && pick > 0 && !(req.path.startsWith('/businesses') && req.query.selector)) {
+      if (!u.scope || u.scope.includes(pick)) { u.allScope = u.scope; u.scope = [pick]; u.picked = pick; }
+    }
     req.user = u;
     next();
   } catch (e) { next(e.status ? e : new HttpError(401, 'Sessão inválida')); }

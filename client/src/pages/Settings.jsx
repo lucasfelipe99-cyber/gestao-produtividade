@@ -8,14 +8,14 @@ import Team from './Team.jsx';
 export default function Settings() {
   const { data } = useData('/ads');
   const people = usePeople();
-  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('aba') || 'canais');
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('aba') || 'clientes');
   return (
     <div>
-      <div className="page-head"><div><h1>Configurações</h1><p className="muted">Canais e contas de cada cliente, responsáveis, pontuação e cadastros da equipe</p></div></div>
+      <div className="page-head"><div><h1>Configurações</h1><p className="muted">Clientes e quem acessa cada um, usuários da equipe, canais, pontuação e cadastros</p></div></div>
       <div className="mini-seg" style={{ marginBottom: 14 }}>
-        {[['canais', 'Canais dos clientes'], ['pontuacao', 'Pesos da pontuação'], ['cadastros', 'Equipe e cadastros']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+        {[['clientes', 'Clientes e acessos'], ['usuarios', 'Usuários da equipe'], ['canais', 'Canais dos clientes'], ['pontuacao', 'Pesos da pontuação'], ['cadastros', 'Cadastros gerais']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {tab === 'cadastros' ? <Team /> : !data ? <Loading /> : (
+      {['clientes', 'usuarios', 'cadastros'].includes(tab) ? <Team section={tab} /> : !data ? <Loading /> : (
         <div className="card pad">{tab === 'canais' ? <AccountsPanel data={data} people={people} /> : <WeightsPanel data={data} />}</div>
       )}
     </div>

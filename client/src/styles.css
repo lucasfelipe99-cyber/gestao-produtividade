@@ -1414,3 +1414,11 @@ html.is-mobile .tf-row4 { grid-template-columns: 1fr 1fr; }
 .pj-start { color: #676879; }
 .gx-gantt .g-row.gx-act { align-items: flex-start; text-align: left; }
 .gx-act > * { align-self: flex-start; }
+/* seletor de cliente do topo */
+.client-picker { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #d0d4e4; background: #fff; border-radius: 8px; padding: 3px 6px 3px 10px; margin-right: 10px; font-size: 13px; }
+.client-picker > span { color: #676879; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .03em; }
+.client-picker select { border: 0; background: transparent; font: inherit; font-weight: 600; padding: 3px 2px; min-width: 150px; }
+.client-picker i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); }
+.client-picker.on { border-color: var(--c, #0073ea); box-shadow: 0 0 0 2px color-mix(in srgb, var(--c, #0073ea) 20%, transparent); }
+.client-picker button { border: 0; background: #eef0f4; border-radius: 50%; width: 20px; height: 20px; cursor: pointer; font-size: 11px; color: #676879; }
+html.is-mobile .client-picker select { min-width: 100px; }

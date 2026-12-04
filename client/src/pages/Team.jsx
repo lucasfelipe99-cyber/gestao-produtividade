@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
-import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS, CLIENT_TABS } from '../lib.js';
+import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS, CLIENT_TABS, useData } from '../lib.js';
 import { Card, Avatar, Modal, Field, Icon } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import RoutineBuilder from '../components/RoutineBuilder.jsx';
 
-export default function Team() {
+// section: 'clientes' (clientes e acessos), 'usuarios' (equipe), 'cadastros' (listas gerais) ou tudo (página /equipe)
+export default function Team({ section }) {
   const { users, teams, categories, me, businesses, channels } = useApp();
+  const show = (k) => !section || section === k;
   const addCommon = async () => {
     const have = new Set(channels.map((c) => c.name.toLowerCase()));
     const todo = COMMON_CHANNELS.filter(([n]) => !have.has(n.toLowerCase()));
@@ -16,17 +18,20 @@ export default function Team() {
   const [routine, setRoutine] = useState(false);
   const [clearing, setClearing] = useState(false);
   return (
-    <div className="page">
+    <div className={section ? '' : 'page'}>
+      {!section && (
       <div className="page-head">
         <div><h1>Equipe e cadastros</h1><p className="muted">Usuários, permissões, equipes e categorias de atividade</p></div>
-        <div className="row gap wrap">
+      </div>)}
+      {show('cadastros') && (
+        <div className="row gap wrap" style={{ marginBottom: 12, justifyContent: 'flex-end' }}>
           <button className="btn danger" onClick={() => setClearing(true)}><Icon name="trash" /> Limpar atividades</button>
           <button className="btn" onClick={() => setRoutine(true)}><Icon name="repeat" /> Montar rotina em lote</button>
-          <button className="btn primary" onClick={() => setEditUser({})}><Icon name="plus" /> Novo usuário</button>
         </div>
-      </div>
-      <ClientAccess users={users.filter((u) => u.role === 'client')} businesses={businesses} onEdit={setEditUser} />
-      <Card title={`Equipe (${users.filter((u) => u.role !== 'client').length})`}>
+      )}
+      {show('clientes') && <ClientsAdmin users={users} businesses={businesses} onEdit={setEditUser} />}
+      {show('usuarios') && (
+      <Card title={`Usuários da equipe (${users.filter((u) => u.role !== 'client').length})`} actions={<button className="btn sm primary" onClick={() => setEditUser({})}><Icon name="plus" size={14} /> Novo usuário</button>}>
         <div className="table-scroll">
           <table className="simple">
             <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>Clientes</th><th>Abas liberadas</th><th>Situação</th><th /></tr></thead>
@@ -48,10 +53,9 @@ export default function Team() {
             </tbody>
           </table>
         </div>
-      </Card>
+      </Card>)}
+      {show('cadastros') && (<>
       <div className="grid-2 cards">
-        <SimpleList title="Empresas atendidas" path="businesses" items={businesses} withColor noun="empresa"
-          hint="Empresas/lojas para as quais a equipe trabalha. Cada tarefa pode ser vinculada a uma empresa." />
         <SimpleList title="Canais de marketplace" path="channels" items={channels} withColor noun="canal"
           extra={<button className="btn sm" onClick={addCommon}>Adicionar canais comuns</button>} />
       </div>
@@ -59,6 +63,7 @@ export default function Team() {
         <SimpleList title="Equipes" path="teams" items={teams} noun="equipe" />
         <SimpleList title="Categorias de atividade" path="categories" items={categories} withColor noun="categoria" />
       </div>
+      </>)}
       {editUser && <UserForm user={editUser} teams={teams} businesses={businesses} onClose={() => setEditUser(null)} />}
       {routine && <RoutineBuilder onClose={() => setRoutine(false)} />}
       {clearing && <ClearTasks users={users} onClose={() => setClearing(false)} />}
@@ -240,5 +245,95 @@ function ClientAccess({ users, businesses, onEdit }) {
         </table>
       </div>
     </Card>
+  );
+}
+
+// Clientes e acessos (como no Marketplace Dashboard): cada cliente com seus canais, quem da equipe vê e os logins do cliente
+function ClientsAdmin({ users, businesses, onEdit }) {
+  const ads = useData('/ads');
+  const [team, setTeam] = useState(null);
+  const [name, setName] = useState('');
+  const members = users.filter((u) => u.role === 'member' && u.active);
+  const admins = users.filter((u) => u.role === 'admin' && u.active);
+  const add = async () => {
+    if (!name.trim()) return;
+    try { await api('/businesses', { method: 'POST', body: { name: name.trim(), color: PALETTE[businesses.length % PALETTE.length] } }); setName(''); emitLocal(); toast('Cliente cadastrado', 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  const archive = async (b) => {
+    if (!confirm(`Tirar o cliente ${b.name}? Ele some das telas e os logins dele param de funcionar, mas nada é apagado (dá para restaurar em Canais dos clientes).`)) return;
+    try { await api(`/businesses/${b.id}`, { method: 'DELETE' }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const d = ads.data;
+  return (
+    <Card title={`Clientes (${businesses.length})`}>
+      <p className="muted small" style={{ marginTop: -6 }}>Cada cliente só enxerga os próprios dados. Aqui você define <b>quem da equipe vê cada cliente</b> e cria o <b>login do cliente</b> (somente visualização).</p>
+      <div className="row gap-s mb">
+        <input className="grow" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Nome do novo cliente" />
+        <button className="btn primary" onClick={add}><Icon name="plus" /> Novo cliente</button>
+      </div>
+      <div className="table-scroll">
+        <table className="simple cl-admin">
+          <thead><tr><th>Cliente</th><th>Canais</th><th>Anúncios</th><th>Equipe com acesso</th><th>Login do cliente</th><th /></tr></thead>
+          <tbody>
+            {businesses.map((b) => {
+              const chs = d ? [...new Set(d.accounts.filter((a) => a.business_id === b.id && a.active).map((a) => a.channel_id))].length : '…';
+              const nAds = d ? d.ads.filter((a) => a.business_id === b.id).length : '…';
+              const allM = members.filter((u) => u.all_clients !== false);
+              const some = members.filter((u) => u.all_clients === false && (u.business_ids || []).includes(b.id));
+              const logins = users.filter((u) => u.role === 'client' && u.business_id === b.id);
+              return (
+                <tr key={b.id}>
+                  <td><span className="row gap-s"><i style={{ background: b.color, width: 10, height: 10, borderRadius: 3, display: 'inline-block' }} /><b>{b.name}</b></span></td>
+                  <td>{chs}</td>
+                  <td>{nAds}</td>
+                  <td className="small">
+                    <span title={[...admins, ...allM].map((u) => u.name).join(', ')}>{admins.length + allM.length} com acesso a todos</span>
+                    {some.length > 0 && <div><b>+ {some.map((u) => u.name.split(' ')[0]).join(', ')}</b></div>}
+                    <div><button className="link small" onClick={() => setTeam(b)}>gerenciar equipe</button></div>
+                  </td>
+                  <td className="small">
+                    {logins.map((u) => <div key={u.id} className={u.active ? '' : 'muted'}><button className="link small" onClick={() => onEdit(u)}>{u.email}</button>{u.active ? '' : ' (inativo)'}</div>)}
+                    <button className="link small" onClick={() => onEdit({ role: 'client', business_id: b.id })}>+ criar login</button>
+                  </td>
+                  <td><button className="icon-btn sm" title="Tirar cliente (arquivar)" onClick={() => archive(b)}><Icon name="trash" size={14} /></button></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {team && <ClientTeam b={team} members={members} onClose={() => setTeam(null)} />}
+    </Card>
+  );
+}
+
+// quem da equipe vê este cliente
+function ClientTeam({ b, members, onClose }) {
+  const toggle = async (u, on) => {
+    const ids = new Set(u.business_ids || []);
+    on ? ids.add(b.id) : ids.delete(b.id);
+    try { await api(`/users/${u.id}`, { method: 'PATCH', body: { business_ids: [...ids] } }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const restrict = async (u) => {
+    try { await api(`/users/${u.id}`, { method: 'PATCH', body: { all_clients: false, business_ids: [b.id] } }); emitLocal(); toast(`${u.name} agora vê só os clientes selecionados`); } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title={`Equipe com acesso — ${b.name}`} onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
+      <p className="muted small" style={{ marginTop: 0 }}>Administradores veem todos os clientes. Colaboradores com "todos os clientes" também; os demais só veem os clientes marcados.</p>
+      <table className="simple">
+        <tbody>
+          {members.map((u) => (
+            <tr key={u.id}>
+              <td><span className="row gap-s"><Avatar name={u.name} id={u.id} size={22} />{u.name}</span></td>
+              <td className="small">{u.all_clients !== false
+                ? <span className="muted">vê todos os clientes · <button className="link small" onClick={() => restrict(u)}>restringir a clientes selecionados</button></span>
+                : <label className="check"><input type="checkbox" checked={(u.business_ids || []).includes(b.id)} onChange={(e) => toggle(u, e.target.checked)} /> pode ver {b.name}</label>}</td>
+            </tr>
+          ))}
+          {!members.length && <tr><td className="muted">Nenhum colaborador ativo.</td></tr>}
+        </tbody>
+      </table>
+    </Modal>
   );
 }

@@ -1,11 +1,22 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 
 // ---------- API ----------
+// cliente ativo no seletor do topo (como no Marketplace Dashboard): o servidor mostra só os dados dele
+let ACTIVE_CLIENT = (() => { try { return localStorage.getItem('cliente.ativo') || ''; } catch { return ''; } })();
+export const getActiveClient = () => ACTIVE_CLIENT;
+export function setActiveClient(id) {
+  ACTIVE_CLIENT = id ? String(id) : '';
+  try { localStorage.setItem('cliente.ativo', ACTIVE_CLIENT); } catch { /* */ }
+  listeners.forEach((fn) => fn());
+}
 export async function api(path, { method = 'GET', body } = {}) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (ACTIVE_CLIENT) headers['X-Client'] = ACTIVE_CLIENT;
   const res = await fetch('/api' + path, {
     method,
     credentials: 'same-origin',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    headers,
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
