@@ -16,7 +16,7 @@ const weekday = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
 export async function itemsFor(db, u, d, onlyRoutine) {
   const routines = (await db.query(`SELECT * FROM routines WHERE company_id=$1 AND active ${onlyRoutine ? 'AND id=$2' : ''} ORDER BY position, id`,
     onlyRoutine ? [u.company_id, onlyRoutine] : [u.company_id])).rows;
-  const clients = (await db.query('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id])).rows;
+  const clients = (await db.query('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id])).rows.filter((c) => !u.scope || u.scope.includes(c.id));
   const chans = (await db.query(
     `SELECT DISTINCT a.business_id, a.channel_id, c.name, c.color, o.user_id AS estr, o.ad_user_id AS anun
        FROM mkt_accounts a JOIN channels c ON c.id=a.channel_id AND NOT c.archived

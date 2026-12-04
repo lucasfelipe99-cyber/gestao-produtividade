@@ -20,6 +20,7 @@ import { registerProjects } from './projects.js';
 import { registerOkrs } from './okrs.js';
 import { registerRoutines } from './routines.js';
 import { registerPanel } from './panel.js';
+import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -59,9 +60,12 @@ async function auth(req, _res, next) {
     if (!token) throw new HttpError(401, 'Não autenticado');
     const { uid } = jwt.verify(token, JWT_SECRET);
     const u = await one(
-      `SELECT u.id, u.company_id, u.team_id, u.name, u.email, u.role, u.active, u.allowed_tabs, c.name AS company_name, c.timezone
-       FROM users u JOIN companies c ON c.id=u.company_id WHERE u.id=$1`, [uid]);
+      `SELECT u.id, u.company_id, u.team_id, u.name, u.email, u.role, u.active, u.allowed_tabs, u.business_id, u.all_clients, c.name AS company_name, c.timezone,
+         b.name AS business_name, b.archived AS business_archived
+       FROM users u JOIN companies c ON c.id=u.company_id LEFT JOIN businesses b ON b.id=u.business_id WHERE u.id=$1`, [uid]);
     if (!u || !u.active) throw new HttpError(401, 'Sessão inválida');
+    if (u.role === 'client' && (!u.business_id || u.business_archived)) throw new HttpError(401, 'Acesso do cliente desativado');
+    u.scope = await loadScope(u);
     req.user = u;
     next();
   } catch (e) { next(e.status ? e : new HttpError(401, 'Sessão inválida')); }
@@ -69,7 +73,7 @@ async function auth(req, _res, next) {
 const adminOnly = (req, _res, next) => (isAdmin(req.user) ? next() : next(new HttpError(403, 'Apenas administradores')));
 // Abas do sistema que o administrador pode liberar/bloquear por colaborador
 export const TABS = ['anuncios', 'projetos', 'okrs', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
-const canTab = (u, tab) => isAdmin(u) || !u.allowed_tabs || u.allowed_tabs.includes(tab);
+const canTab = (u, tab) => isAdmin(u) || (u.role === 'client' ? (u.allowed_tabs || CLIENT_TABS).includes(tab) : !u.allowed_tabs || u.allowed_tabs.includes(tab));
 const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next() : next(new HttpError(403, 'Você não tem acesso a esta área')));
 
 // Visibilidade de tarefas para colaboradores: próprias, compartilhadas ou da equipe sem responsável
@@ -176,6 +180,20 @@ async function assertRefs(db, companyId, data) {
 }
 
 // null = todas as abas; lista vazia não é permitida (precisa ao menos uma aba de tarefas)
+function cleanClientTabs(v) {
+  if (v == null) return null;
+  const list = [...new Set((Array.isArray(v) ? v : []).filter((t) => CLIENT_TABS.includes(t)))];
+  if (!list.length) throw new HttpError(400, 'Libere ao menos uma aba para o cliente');
+  return list;
+}
+async function setUserBusinesses(companyId, userId, ids) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter((x) => x > 0))];
+  const ok = list.length ? (await many('SELECT id FROM businesses WHERE company_id=$1 AND id = ANY($2::int[])', [companyId, list])).map((r) => r.id) : [];
+  await tx(async (db) => {
+    await db.query('DELETE FROM user_businesses WHERE user_id=$1', [userId]);
+    for (const b of ok) await db.query('INSERT INTO user_businesses (user_id, business_id) VALUES ($1,$2)', [userId, b]);
+  });
+}
 function cleanTabs(v) {
   if (v == null) return null;
   if (!Array.isArray(v)) throw new HttpError(400, 'Lista de abas inválida');
@@ -232,6 +250,8 @@ app.post('/api/integration/dashboard-updated', wrap(async (req, res) => {
 }));
 
 app.use('/api', auth, ensureAutomation);
+// isolamento entre clientes: login de cliente (só leitura), registro de outro cliente e filtro final das respostas
+app.use('/api', clientGuard, recordGuard, responseFilter);
 
 app.get('/api/me', wrap(async (req, res) => {
   res.json({ ...req.user, today: todayIn(req.user.timezone) });
@@ -259,26 +279,31 @@ app.get('/api/stream', (req, res) => {
 // ---------- cadastros: usuários, equipes, categorias ----------
 app.get('/api/users', wrap(async (req, res) => {
   res.json(await many(
-    `SELECT u.id, u.name, u.email, u.role, u.active, u.team_id, u.allowed_tabs, t.name AS team_name, u.created_at
+    `SELECT u.id, u.name, u.email, u.role, u.active, u.team_id, u.allowed_tabs, t.name AS team_name, u.created_at, u.business_id, u.all_clients,
+       (SELECT COALESCE(array_agg(ub.business_id ORDER BY ub.business_id), '{}') FROM user_businesses ub WHERE ub.user_id=u.id) AS business_ids
      FROM users u LEFT JOIN teams t ON t.id=u.team_id WHERE u.company_id=$1 ${isAdmin(req.user) ? '' : 'AND u.id=$2'}
      ORDER BY u.active DESC, u.name`, isAdmin(req.user) ? [req.user.company_id] : [req.user.company_id, req.user.id]));
 }));
 
 // Lista mínima (só nomes) dos colegas ativos, para escolher parceiro em tarefa em grupo
 app.get('/api/users/directory', wrap(async (req, res) => {
-  res.json(await many('SELECT id, name FROM users WHERE company_id=$1 AND active ORDER BY name', [req.user.company_id]));
+  res.json(await many("SELECT id, name FROM users WHERE company_id=$1 AND active AND role<>'client' ORDER BY name", [req.user.company_id]));
 }));
 
 app.post('/api/users', adminOnly, wrap(async (req, res) => {
-  const { name, email, password, role = 'member', team_id, allowed_tabs } = req.body || {};
+  const { name, email, password, role = 'member', team_id, allowed_tabs, business_id, all_clients, business_ids } = req.body || {};
   if (!name?.trim() || !email?.trim()) throw new HttpError(400, 'Informe nome e e-mail');
   if (!password || password.length < 6) throw new HttpError(400, 'A senha precisa ter ao menos 6 caracteres');
-  if (!['admin', 'member'].includes(role)) throw new HttpError(400, 'Perfil inválido');
+  if (!['admin', 'member', 'client'].includes(role)) throw new HttpError(400, 'Perfil inválido');
   if (await one('SELECT 1 FROM users WHERE lower(email)=lower($1)', [email.trim()])) throw new HttpError(409, 'E-mail já cadastrado');
   await assertRefs(pool, req.user.company_id, { team_id });
+  if (role === 'client') await assertRefs(pool, req.user.company_id, { business_id });
+  if (role === 'client' && !business_id) throw new HttpError(400, 'Escolha o cliente deste acesso');
   const u = await one(
-    `INSERT INTO users (company_id, name, email, password_hash, role, team_id, allowed_tabs) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-    [req.user.company_id, name.trim(), email.trim().toLowerCase(), await bcrypt.hash(password, 10), role, team_id || null, cleanTabs(allowed_tabs)]);
+    `INSERT INTO users (company_id, name, email, password_hash, role, team_id, allowed_tabs, business_id, all_clients) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+    [req.user.company_id, name.trim(), email.trim().toLowerCase(), await bcrypt.hash(password, 10), role, role === 'client' ? null : team_id || null,
+      role === 'client' ? cleanClientTabs(allowed_tabs) : cleanTabs(allowed_tabs), role === 'client' ? Number(business_id) : null, role === 'member' ? all_clients !== false : true]);
+  if (role === 'member' && all_clients === false) await setUserBusinesses(req.user.company_id, u.id, business_ids);
   changed(req);
   res.json(u);
 }));
@@ -297,7 +322,8 @@ app.patch('/api/users/:id', adminOnly, wrap(async (req, res) => {
     add('email', b.email.trim().toLowerCase());
   }
   if (b.role !== undefined) {
-    if (!['admin', 'member'].includes(b.role)) throw new HttpError(400, 'Perfil inválido');
+    if (!['admin', 'member', 'client'].includes(b.role)) throw new HttpError(400, 'Perfil inválido');
+    if ((b.role === 'client') !== (target.role === 'client')) throw new HttpError(400, 'Acesso de cliente não vira colaborador (e vice-versa): crie um novo acesso');
     if (id === req.user.id && b.role !== 'admin') throw new HttpError(400, 'Você não pode remover seu próprio acesso de administrador');
     add('role', b.role);
   }
@@ -307,7 +333,10 @@ app.patch('/api/users/:id', adminOnly, wrap(async (req, res) => {
     add('active', !!b.active);
   }
   if (b.password) { if (b.password.length < 6) throw new HttpError(400, 'Senha muito curta'); add('password_hash', await bcrypt.hash(b.password, 10)); }
-  if (b.allowed_tabs !== undefined) add('allowed_tabs', cleanTabs(b.allowed_tabs));
+  if (b.allowed_tabs !== undefined) add('allowed_tabs', target.role === 'client' ? cleanClientTabs(b.allowed_tabs) : cleanTabs(b.allowed_tabs));
+  if (b.business_id !== undefined && target.role === 'client') { await assertRefs(pool, req.user.company_id, { business_id: b.business_id }); if (!b.business_id) throw new HttpError(400, 'Escolha o cliente'); add('business_id', Number(b.business_id)); }
+  if (b.all_clients !== undefined && target.role === 'member') add('all_clients', !!b.all_clients);
+  if (b.business_ids !== undefined && target.role === 'member') await setUserBusinesses(req.user.company_id, id, b.business_ids);
   if (sets.length) { params.push(id); await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${params.length}`, params); }
   changed(req);
   res.json({ ok: true });
@@ -317,7 +346,9 @@ const COLORED = ['categories', 'businesses', 'channels'];
 for (const [route, table] of [['teams', 'teams'], ['categories', 'categories'], ['businesses', 'businesses'], ['channels', 'channels']]) {
   app.get(`/api/${route}`, wrap(async (req, res) => {
     const arch = table === 'businesses' || table === 'channels';
-    res.json(await many(`SELECT * FROM ${table} WHERE company_id=$1${arch ? (req.query.archived ? ' AND archived' : ' AND NOT archived') : ''} ORDER BY name`, [req.user.company_id]));
+    let rows = await many(`SELECT * FROM ${table} WHERE company_id=$1${arch ? (req.query.archived ? ' AND archived' : ' AND NOT archived') : ''} ORDER BY name`, [req.user.company_id]);
+    if (table === 'businesses' && req.user.scope) rows = rows.filter((b) => inScope(req.user, b.id));
+    res.json(rows);
   }));
   app.post(`/api/${route}`, adminOnly, wrap(async (req, res) => {
     const name = String(req.body?.name || '').trim();

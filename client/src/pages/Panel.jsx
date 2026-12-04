@@ -55,9 +55,9 @@ function KpiCells({ c, p }) {
     <td><b>{fmtP(c.tacos)}</b><Delta cur={c} prev={p} k="tacos" pp lowerBetter /></td>
   </>);
 }
-function SalesKpis({ clients, channels }) {
+function SalesKpis({ clients, channels, openAll }) {
   const [month, setMonth] = useState('');
-  const [open, setOpen] = useState({});
+  const [open, setOpen] = useState(() => (openAll ? Object.fromEntries(clients.map((c) => [c.id, true])) : {}));
   const { data } = useData(`/client-kpis${month ? `?month=${month}` : ''}`);
   if (!data) return <Loading />;
   if (data.all === false && !data.rows.length) return <div className="card pad muted small">Nenhum cliente seu com vendas neste mês. Os indicadores aparecem para os clientes em que você é responsável (anúncio ou estratégico) em Configurações.</div>;
@@ -107,7 +107,55 @@ function SalesKpis({ clients, channels }) {
   );
 }
 
-export default function Panel() {
+export default function PanelRoute() {
+  const { me } = useApp();
+  return me.role === 'client' ? <ClientResumo /> : <Panel />;
+}
+
+// Resumo do login de cliente: só os dados dele (indicadores de vendas, anúncios e projetos)
+function ClientResumo() {
+  const { me, channels, businesses } = useApp();
+  const seeAds = canTab(me, 'anuncios'), seeProj = canTab(me, 'projetos');
+  const adsD = useData(seeAds ? '/ads' : null);
+  const sales = useData(seeAds ? '/sales/summary' : null);
+  const projects = useData(seeProj ? '/projects' : null);
+  const ad = useMemo(() => {
+    const d = adsD.data; if (!d?.ads) return null;
+    const rows = d.ads.map((a) => ({ ...a, ...scoreOf(a, weightsFor(d, a.channel_id, a.classification)) }));
+    const sc = rows.filter((r) => r.score != null);
+    return { n: rows.length, live: rows.filter((r) => r.ad_code).length, noid: rows.filter((r) => !r.ad_code).length,
+      avg: sc.length ? Math.round(sc.reduce((x, r) => x + r.score, 0) / sc.length) : null, done: rows.filter((r) => r.score === 100).length };
+  }, [adsD.data]);
+  const act = (projects.data || []).filter((p) => !['concluido', 'cancelado'].includes(p.status));
+  return (
+    <div className="page panel-g">
+      <div className="page-head"><div><h1>Resumo — {me.business_name}</h1><p className="muted">Acompanhamento do trabalho e dos resultados da sua empresa</p></div></div>
+      {ad && (
+        <div className="ads-kpis">
+          <div className="kp" style={{ '--kc': '#579bfc' }}><small>Anúncios</small><b>{ad.n}</b><span>{ad.live} no ar · {ad.noid} em criação</span></div>
+          <div className="kp" style={{ '--kc': tone(ad.avg) }}><small>Qualidade média dos anúncios</small><b>{ad.avg ?? '—'}</b><span>{ad.done} com checklist completo</span></div>
+          {seeProj && <div className="kp" style={{ '--kc': '#a25ddc' }}><small>Projetos em andamento</small><b>{act.length}</b><span>{(projects.data || []).length - act.length} concluído(s)</span></div>}
+        </div>
+      )}
+      {canTab(me, 'resumo') && (<><h3 className="pn-h">Indicadores de vendas</h3><SalesKpis clients={businesses} channels={channels} openAll /></>)}
+      {seeProj && act.length > 0 && (<>
+        <h3 className="pn-h">Projetos</h3>
+        <div className="card pad">
+          {act.map((p) => (
+            <Link key={p.id} to={`/projetos/${p.id}`} className="pn-li row gap-s pn-proj">
+              <span className="grow small"><b>{p.name}</b>{p.due_date ? <span className="muted"> · até {fmtDate(p.due_date)}</span> : ''}</span>
+              {p.tasks_late > 0 && <span className="tag danger">{p.tasks_late} atrasada(s)</span>}
+              <Ratio done={p.tasks_done} total={p.tasks_total} empty="sem tarefas" />
+            </Link>
+          ))}
+        </div>
+      </>)}
+      {sales.data && null}
+    </div>
+  );
+}
+
+function Panel() {
   const { me, channels, isAdmin } = useApp();
   const { data } = useData('/manager-panel');
   const seeAds = canTab(me, 'anuncios');
@@ -132,7 +180,7 @@ export default function Panel() {
     };
     const by = {};
     for (const r of rows) {
-      if (!isAdmin && !own(r)) continue;
+      if (me.role === 'member' && !own(r)) continue;
       const x = (by[r.business_id] = by[r.business_id] || { n: 0, sum: 0, cnt: 0, urg: 0, noid: 0, aPend: 0, fat: 0, skus: new Map() });
       x.n++; if (r.score != null) { x.sum += r.score; x.cnt++; }
       if (r.prio === 1) x.urg++;

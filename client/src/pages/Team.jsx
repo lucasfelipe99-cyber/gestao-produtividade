@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS } from '../lib.js';
+import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS, CLIENT_TABS } from '../lib.js';
 import { Card, Avatar, Modal, Field, Icon } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import RoutineBuilder from '../components/RoutineBuilder.jsx';
@@ -25,17 +25,20 @@ export default function Team() {
           <button className="btn primary" onClick={() => setEditUser({})}><Icon name="plus" /> Novo usuário</button>
         </div>
       </div>
-      <Card title={`Usuários (${users.length})`}>
+      <ClientAccess users={users.filter((u) => u.role === 'client')} businesses={businesses} onEdit={setEditUser} />
+      <Card title={`Equipe (${users.filter((u) => u.role !== 'client').length})`}>
         <div className="table-scroll">
           <table className="simple">
-            <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>Abas liberadas</th><th>Situação</th><th /></tr></thead>
+            <thead><tr><th>Nome</th><th>E-mail</th><th>Perfil</th><th>Equipe</th><th>Clientes</th><th>Abas liberadas</th><th>Situação</th><th /></tr></thead>
             <tbody>
-              {users.map((u) => (
+              {users.filter((u) => u.role !== 'client').map((u) => (
                 <tr key={u.id} className={u.active ? '' : 'inactive'}>
                   <td><span className="row gap-s"><Avatar name={u.name} id={u.id} size={26} />{u.name}{u.id === me.id && <span className="tag">você</span>}</span></td>
                   <td>{u.email}</td>
                   <td><span className={'tag ' + (u.role === 'admin' ? 'primary' : '')}>{u.role === 'admin' ? 'Administrador' : 'Colaborador'}</span></td>
                   <td>{u.team_name || '—'}</td>
+                  <td className="small">{u.role === 'admin' || u.all_clients !== false ? <span className="muted">Todos</span>
+                    : (u.business_ids || []).length ? businesses.filter((b) => u.business_ids.includes(b.id)).map((b) => b.name).join(', ') : <span className="tag danger">nenhum</span>}</td>
                   <td className="small">{u.role === 'admin' || !u.allowed_tabs ? <span className="muted">Todas</span>
                     : TABS.filter(([k]) => u.allowed_tabs.includes(k)).map(([, l]) => l).join(', ')}</td>
                   <td>{u.active ? <span className="tag ok">Ativo</span> : <span className="tag">Inativo</span>}</td>
@@ -56,34 +59,53 @@ export default function Team() {
         <SimpleList title="Equipes" path="teams" items={teams} noun="equipe" />
         <SimpleList title="Categorias de atividade" path="categories" items={categories} withColor noun="categoria" />
       </div>
-      {editUser && <UserForm user={editUser} teams={teams} onClose={() => setEditUser(null)} />}
+      {editUser && <UserForm user={editUser} teams={teams} businesses={businesses} onClose={() => setEditUser(null)} />}
       {routine && <RoutineBuilder onClose={() => setRoutine(false)} />}
       {clearing && <ClearTasks users={users} onClose={() => setClearing(false)} />}
     </div>
   );
 }
 
-function UserForm({ user, teams, onClose }) {
+function UserForm({ user, teams, businesses, onClose }) {
   const editing = !!user.id;
+  const isClient = (user.role || '') === 'client';
   const [f, setF] = useState({ name: user.name || '', email: user.email || '', password: '', role: user.role || 'member', team_id: user.team_id || '', active: user.active ?? true,
-    tabs: user.allowed_tabs || TABS.map(([k]) => k) });
+    tabs: user.allowed_tabs || (isClient ? CLIENT_TABS : TABS).map(([k]) => k),
+    business_id: user.business_id || '', all_clients: user.all_clients !== false, business_ids: user.business_ids || [] });
+  const toggleBiz = (id) => setF({ ...f, business_ids: f.business_ids.includes(id) ? f.business_ids.filter((x) => x !== id) : [...f.business_ids, id] });
   const toggleTab = (k) => setF({ ...f, tabs: f.tabs.includes(k) ? f.tabs.filter((x) => x !== k) : [...f.tabs, k] });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
     try {
-      if (f.role === 'member' && !f.tabs.length) return toast('Libere ao menos uma aba', 'error');
+      if (f.role !== 'admin' && !f.tabs.length) return toast('Libere ao menos uma aba', 'error');
+      if (f.role === 'client' && !f.business_id) return toast('Escolha o cliente deste acesso', 'error');
+      if (f.role === 'member' && !f.all_clients && !f.business_ids.length) return toast('Marque pelo menos um cliente (ou deixe "Todos os clientes")', 'error');
       const { tabs, ...rest } = f;
       const body = { ...rest, team_id: f.team_id || null, allowed_tabs: f.role === 'admin' ? null : tabs };
+      if (f.role !== 'client') delete body.business_id;
+      if (f.role !== 'member') { delete body.all_clients; delete body.business_ids; }
       if (editing && !body.password) delete body.password;
       if (editing) await api(`/users/${user.id}`, { method: 'PATCH', body }); else await api('/users', { method: 'POST', body });
-      emitLocal(); toast(editing ? 'Usuário atualizado' : 'Usuário criado. Envie o e-mail e a senha ao colaborador.', 'success'); onClose();
+      emitLocal(); toast(editing ? 'Usuário atualizado' : f.role === 'client' ? 'Acesso do cliente criado. Envie o e-mail e a senha ao cliente.' : 'Usuário criado. Envie o e-mail e a senha ao colaborador.', 'success'); onClose();
     } catch (e) { toast(e.message, 'error'); }
   };
   return (
-    <Modal title={editing ? 'Editar usuário' : 'Novo usuário'} onClose={onClose} footer={<button className="btn primary" onClick={save}>Salvar</button>}>
+    <Modal title={f.role === 'client' ? (editing ? 'Editar acesso do cliente' : 'Novo acesso de cliente') : editing ? 'Editar usuário' : 'Novo usuário'} onClose={onClose} footer={<button className="btn primary" onClick={save}>Salvar</button>}>
       <Field label="Nome"><input value={f.name} onChange={set('name')} /></Field>
       <Field label="E-mail (login)"><input type="email" value={f.email} onChange={set('email')} /></Field>
       <Field label={editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mín. 6 caracteres)'}><input type="text" value={f.password} onChange={set('password')} /></Field>
+      {f.role === 'client' ? (<>
+        <Field label="Cliente (só verá os dados deste cliente)">
+          <select value={f.business_id} onChange={set('business_id')}><option value="">Escolha…</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        </Field>
+        <div className="field">
+          <span>Abas liberadas para o cliente (somente visualização)</span>
+          <div className="tabs-grid">
+            {CLIENT_TABS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" checked={f.tabs.includes(k)} onChange={() => toggleTab(k)} /> {l}</label>)}
+          </div>
+          <small className="muted">O cliente só vê os dados dele e não consegue alterar nada.</small>
+        </div>
+      </>) : (
       <div className="grid-2">
         <Field label="Perfil">
           <select value={f.role} onChange={set('role')}><option value="member">Colaborador</option><option value="admin">Administrador</option></select>
@@ -91,7 +113,18 @@ function UserForm({ user, teams, onClose }) {
         <Field label="Equipe">
           <select value={f.team_id} onChange={set('team_id')}><option value="">—</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         </Field>
-      </div>
+      </div>)}
+      {f.role === 'member' && (
+        <div className="field">
+          <span>Clientes que o colaborador pode ver</span>
+          <div className="mini-seg" style={{ margin: '4px 0 8px' }}>
+            <button type="button" className={f.all_clients ? 'on' : ''} onClick={() => setF({ ...f, all_clients: true })}>Todos os clientes</button>
+            <button type="button" className={!f.all_clients ? 'on' : ''} onClick={() => setF({ ...f, all_clients: false })}>Só os selecionados</button>
+          </div>
+          {!f.all_clients && <div className="tabs-grid">{businesses.map((b) => <label key={b.id} className="check"><input type="checkbox" checked={f.business_ids.includes(b.id)} onChange={() => toggleBiz(b.id)} /> {b.name}</label>)}</div>}
+          <small className="muted">{f.all_clients ? 'Vê todos os clientes, inclusive os que forem cadastrados depois.' : 'Não vê nada dos outros clientes: anúncios, vendas, projetos, OKRs, rotina e resumo.'}</small>
+        </div>
+      )}
       {f.role === 'member' ? (
         <div className="field">
           <span>Abas que o colaborador pode acessar</span>
@@ -102,7 +135,7 @@ function UserForm({ user, teams, onClose }) {
           </div>
           <small className="muted">Em todas as abas o colaborador vê apenas as próprias tarefas e tempos.</small>
         </div>
-      ) : <p className="muted small" style={{ margin: 0 }}>Administradores acessam todas as abas e dados.</p>}
+      ) : f.role === 'admin' ? <p className="muted small" style={{ margin: 0 }}>Administradores acessam todas as abas e dados.</p> : null}
       {editing && <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} /> Usuário ativo (pode acessar o sistema)</label>}
     </Modal>
   );
@@ -176,5 +209,36 @@ function ClearTasks({ users, onClose }) {
       </Field>
       <Field label="Digite LIMPAR para confirmar"><input value={text} onChange={(e) => setText(e.target.value)} placeholder="LIMPAR" /></Field>
     </Modal>
+  );
+}
+
+// acessos dos clientes (login do cliente, só leitura), agrupados por cliente — como no Marketplace Dashboard
+function ClientAccess({ users, businesses, onEdit }) {
+  const by = businesses.map((b) => ({ b, list: users.filter((u) => u.business_id === b.id) }));
+  const tabs = (u) => (u.allowed_tabs ? CLIENT_TABS.filter(([k]) => u.allowed_tabs.includes(k)).map(([, l]) => l).join(', ') : 'Todas');
+  return (
+    <Card title={`Acessos dos clientes (${users.length})`} actions={<button className="btn sm primary" onClick={() => onEdit({ role: 'client' })}><Icon name="plus" size={14} /> Novo acesso de cliente</button>}>
+      <p className="muted small" style={{ marginTop: -6 }}>Login para o cliente acompanhar o trabalho: ele entra com e-mail e senha e vê <b>só os dados dele</b>, nas abas liberadas, sem poder alterar nada.</p>
+      <div className="table-scroll">
+        <table className="simple">
+          <thead><tr><th>Cliente</th><th>Nome</th><th>E-mail</th><th>Abas</th><th>Situação</th><th /></tr></thead>
+          <tbody>
+            {by.map(({ b, list }) => (list.length ? list : [null]).map((u, i) => (
+              <tr key={u ? u.id : 'b' + b.id} className={u && !u.active ? 'inactive' : ''}>
+                <td>{i === 0 && <span className="row gap-s"><i className="dot" style={{ background: b.color, width: 9, height: 9, borderRadius: 3, display: 'inline-block' }} /><b>{b.name}</b></span>}</td>
+                {u ? (<>
+                  <td>{u.name}</td><td>{u.email}</td><td className="small">{tabs(u)}</td>
+                  <td>{u.active ? <span className="tag ok">Ativo</span> : <span className="tag">Inativo</span>}</td>
+                  <td><button className="icon-btn sm" onClick={() => onEdit(u)}><Icon name="edit" size={14} /></button></td>
+                </>) : (<>
+                  <td colSpan={4} className="muted small">sem acesso</td>
+                  <td><button className="link small" onClick={() => onEdit({ role: 'client', business_id: b.id })}>+ criar</button></td>
+                </>)}
+              </tr>
+            )))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   );
 }

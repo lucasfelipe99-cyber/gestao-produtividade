@@ -10,7 +10,7 @@ export function registerPanel(app) {
   app.get('/api/client-kpis', wrap(async (req, res) => {
     const u = req.user;
     // administrador vê todos os clientes; colaborador vê os clientes em que é responsável (anúncio ou estratégico) em algum canal
-    const own = u.role === 'admin' ? null : (await pool.query('SELECT DISTINCT business_id FROM client_channel_owners WHERE company_id=$1 AND (user_id=$2 OR ad_user_id=$2)', [u.company_id, u.id])).rows.map((r) => r.business_id);
+    const own = u.role === 'admin' ? null : u.role === 'client' ? u.scope : (await pool.query('SELECT DISTINCT business_id FROM client_channel_owners WHERE company_id=$1 AND (user_id=$2 OR ad_user_id=$2)', [u.company_id, u.id])).rows.map((r) => r.business_id);
     const months = (await pool.query(`SELECT DISTINCT to_char(day,'YYYY-MM') AS m FROM sales_daily WHERE company_id=$1 ORDER BY 1 DESC`, [u.company_id])).rows.map((r) => r.m);
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : months[0] || null;
     if (!month) return res.json({ month: null, months, rows: [] });
@@ -26,7 +26,8 @@ export function registerPanel(app) {
       WHERE company_id=$1 AND day >= ($2::date - interval '1 month') AND day < ($2::date + interval '1 month')
         AND (day >= $2::date OR extract(day FROM day) <= $3)
       GROUP BY 1,2,3`, [u.company_id, `${month}-01`, upto])).rows;
-    res.json({ month, months, ref: refDay, upto, rows: own ? rows.filter((r) => own.includes(r.business_id)) : rows, all: !own });
+    const okB = (b) => (!own || own.includes(b)) && (!u.scope || u.scope.includes(b));
+    res.json({ month, months, ref: refDay, upto, rows: own || u.scope ? rows.filter((r) => okB(r.business_id)) : rows, all: !own });
   }));
 
   app.get('/api/manager-panel', wrap(async (req, res) => {
@@ -38,8 +39,8 @@ export function registerPanel(app) {
     const tz = u.timezone || 'America/Sao_Paulo';
     const Q = async (sql, p) => (await pool.query(sql, p)).rows;
 
-    const users = await Q(`SELECT id, name, role FROM users WHERE company_id=$1 AND active ${all ? '' : 'AND id=$2'} ORDER BY name`, all ? [u.company_id] : [u.company_id, me]);
-    const clients = await Q('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id]);
+    const users = await Q(`SELECT id, name, role FROM users WHERE company_id=$1 AND active AND role<>'client' ${all ? '' : 'AND id=$2'} ORDER BY name`, all ? [u.company_id] : [u.company_id, me]);
+    const clients = (await Q('SELECT id, name, color FROM businesses WHERE company_id=$1 AND NOT archived ORDER BY name', [u.company_id])).filter((c) => !u.scope || u.scope.includes(c.id));
 
     // ---- rotina diária: últimos 7 dias, por pessoa e por cliente ----
     const checks = await Q(`SELECT routine_id, business_id, COALESCE(channel_id,0) AS c, day::text AS day, user_id FROM routine_checks WHERE company_id=$1 AND day BETWEEN $2 AND $3`, [u.company_id, days[0], today]);
@@ -66,6 +67,7 @@ export function registerPanel(app) {
           const x = (rotUser[k.user_id] = rotUser[k.user_id] || { today: [0, 0], week: [0, 0] });
           x.week[0]++; x.week[1]++; if (d === today) { x.today[0]++; x.today[1]++; }
         }
+        if (u.scope && !u.scope.includes(it.business_id)) continue;
         if (d === today) { const y = (rotBiz[it.business_id] = rotBiz[it.business_id] || [0, 0]); y[0]++; if (k) y[1]++; }
         if (d === addDays(today, -1) && !k && (all || it.resp.includes(me) || !it.resp.length)) missed.push({ routine: title.get(it.routine_id), business_id: it.business_id, channel_id: it.channel_id, resp: it.resp });
       }

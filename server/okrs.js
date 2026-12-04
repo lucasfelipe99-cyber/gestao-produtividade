@@ -46,6 +46,7 @@ export function registerOkrs(app, { requireTab }) {
     const p = [u.company_id]; let w = '';
     if (period) { p.push(period); w += ` AND o.period=$${p.length}`; }
     if (int(req.query.business)) { p.push(int(req.query.business)); w += ` AND o.business_id=$${p.length}`; }
+    if (u.role === 'client') w += ' AND o.business_id IS NOT NULL'; // cliente não vê os objetivos gerais da agência
     const objs = await many(`SELECT o.*, b.name AS business_name, b.color AS business_color, ow.name AS owner_name FROM okr_objectives o
       LEFT JOIN businesses b ON b.id=o.business_id LEFT JOIN users ow ON ow.id=o.owner_id
       WHERE o.company_id=$1 AND NOT o.archived ${w} ORDER BY o.period DESC, b.name NULLS FIRST, o.id`, p);
@@ -77,7 +78,7 @@ export function registerOkrs(app, { requireTab }) {
   app.get('/api/okr-options', wrap(async (req, res) => {
     const u = req.user;
     res.json(await many(`SELECT k.id, k.title, k.kind, o.id AS objective_id, o.title AS objective_title, o.period, o.business_id
-      FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE o.company_id=$1 AND NOT o.archived ORDER BY o.period DESC, o.title, k.position, k.id`, [u.company_id]));
+      FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE o.company_id=$1 AND NOT o.archived ${u.role === 'client' ? 'AND o.business_id IS NOT NULL' : ''} ORDER BY o.period DESC, o.title, k.position, k.id`, [u.company_id]));
   }));
 
   app.post('/api/okrs', T, wrap(async (req, res) => {

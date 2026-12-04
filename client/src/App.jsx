@@ -67,9 +67,10 @@ function Shell({ me, onLogout }) {
   const loc = useLocation();
   useEffect(() => setMenu(false), [loc.pathname]);
   const isAdmin = me.role === 'admin';
+  const readOnly = me.role === 'client';
   const ctx = {
-    me, isAdmin,
-    users: users.data || [], activeUsers: (users.data || []).filter((u) => u.active),
+    me, isAdmin, readOnly,
+    users: users.data || [], activeUsers: (users.data || []).filter((u) => u.active && u.role !== 'client'),
     categories: categories.data || [], teams: teams.data || [],
     businesses: businesses.data || [], channels: channels.data || [],
     openTask: (id) => setOpenTask(id),
@@ -77,7 +78,7 @@ function Shell({ me, onLogout }) {
   const logout = async () => { await api('/auth/logout', { method: 'POST' }); onLogout(); };
   // menu enxuto: a planilha de anúncios é o ambiente principal
   const ALL = [
-    ['/resumo', 'dashboard', 'Resumo', null, <Panel />],
+    ['/resumo', 'dashboard', 'Resumo', 'resumo', <Panel />],
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
@@ -98,11 +99,11 @@ function Shell({ me, onLogout }) {
   const home = nav[0]?.[0] || '/';
   return (
     <Ctx.Provider value={ctx}>
-      <div className={'shell' + (menu ? ' menu-open' : '')}>
+      <div className={'shell' + (menu ? ' menu-open' : '') + (readOnly ? ' read-only' : '')}>
         <aside className="sidebar">
           <div className="brand">
             <div className="logo"><Icon name="check" /></div>
-            <div><b>Gestão de Demandas</b><small>{me.company_name}</small></div>
+            <div><b>Gestão de Demandas</b><small>{readOnly ? me.business_name : me.company_name}</small></div>
           </div>
           <nav>
             {nav.map(([to, icon, label]) => (
@@ -119,7 +120,8 @@ function Shell({ me, onLogout }) {
         <main>
           <header className="topbar">
             <button className="icon-btn burger" onClick={() => setMenu(true)} aria-label="Menu"><Icon name="menu" /></button>
-            <ActiveTimer />
+            {!readOnly && <ActiveTimer />}
+            {readOnly && <span className="ro-badge">👁 Acesso de visualização — {me.business_name}</span>}
             <div className="grow" />
             <DeviceBadge />
             <Alerts />
@@ -156,7 +158,7 @@ function UserMenu({ me, onLogout }) {
     <>
       <div className="me">
         <Avatar name={me.name} id={me.id} />
-        <div className="me-info"><b>{me.name}</b><small>{me.role === 'admin' ? 'Administrador' : 'Colaborador'}</small></div>
+        <div className="me-info"><b>{me.name}</b><small>{me.role === 'admin' ? 'Administrador' : me.role === 'client' ? 'Cliente' : 'Colaborador'}</small></div>
         <button className="icon-btn" title="Alterar senha" onClick={() => setPw(true)}><Icon name="key" /></button>
         <button className="icon-btn" title="Sair" onClick={onLogout}><Icon name="logout" /></button>
       </div>

@@ -844,8 +844,14 @@ export function registerAds(app, { requireTab }) {
       many(`SELECT business_id, count(DISTINCT ad_code)::int AS n, sum(gross+cancel)::float AS fat FROM sales_daily WHERE company_id=$1 AND ad_id IS NULL AND (gross<>0 OR qty<>0)
         AND day >= $2::date AND day < ($2::date + interval '1 month') GROUP BY business_id`, p),
     ]);
-    res.json({ month, months, settings, ref: Object.fromEntries(ref.map((r) => [r.business_id, { ref: r.ref, fat: r.fat }])),
-      ads: Object.fromEntries(ads.map((r) => [r.ad_id, r])), unlinked });
+    // acesso restrito: só vendas dos clientes liberados
+    let adsL = ads, refL = ref;
+    if (u.scope) {
+      const okAds = new Set((await many('SELECT id FROM ads WHERE company_id=$1 AND business_id = ANY($2::int[])', [u.company_id, u.scope])).map((r) => r.id));
+      adsL = ads.filter((r) => okAds.has(r.ad_id)); refL = ref.filter((r) => u.scope.includes(r.business_id));
+    }
+    res.json({ month, months, settings, ref: Object.fromEntries(refL.map((r) => [r.business_id, { ref: r.ref, fat: r.fat }])),
+      ads: Object.fromEntries(adsL.map((r) => [r.ad_id, r])), unlinked });
   }));
   app.put('/api/company-settings', T, wrap(async (req, res) => {
     const u = req.user;

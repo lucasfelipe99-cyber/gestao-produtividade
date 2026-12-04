@@ -189,7 +189,7 @@ export function ProductsPage() {
     <div>
       <div className="page-head">
         <div><h1>Produtos por canal</h1><p className="muted">Vem da planilha de Anúncios: o que está no ar num canal e falta em outro, por cliente</p></div>
-        <button className="btn sm" onClick={() => setCat(!cat)}>{cat ? 'Fechar' : 'Planilha de SKUs do cliente'}</button>
+        <button className="btn sm ro-hide" onClick={() => setCat(!cat)}>{cat ? 'Fechar' : 'Planilha de SKUs do cliente'}</button>
       </div>
       <div className="card pad">
         <div className="biz-chips" style={{ marginBottom: 10 }}>
@@ -213,7 +213,7 @@ export function ProductsPage() {
           <input placeholder="Buscar SKU ou produto…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 240 }} />
           {only && <button className="link small" onClick={() => setOnly('')}>ver todos os canais</button>}
           <span className="grow" />
-          {toCreate.length > 0 && <button className="btn" disabled={busy} onClick={() => createAds(toCreate)}>Mandar as faltas da lista para Anúncios ({toCreate.length})</button>}
+          {toCreate.length > 0 && <button className="btn ro-hide" disabled={busy} onClick={() => createAds(toCreate)}>Mandar as faltas da lista para Anúncios ({toCreate.length})</button>}
         </div>
 
         <div className="sheet-wrap" style={{ maxHeight: 'calc(100vh - 360px)' }}>

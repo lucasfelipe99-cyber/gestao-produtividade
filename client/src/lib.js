@@ -143,7 +143,12 @@ export const TABS = [
   ['dashboard', 'Meu painel (dashboard)'], ['tarefas', 'Tarefas (diárias, semanais, pontuais e em grupo)'], ['acompanhamento', 'Acompanhamento de clientes (quadro)'], ['clientes', 'Clientes (comentários e reuniões)'],
   ['linha-do-tempo', 'Linha do tempo'], ['metas', 'Metas e atingimento'], ['relatorios', 'Relatórios'], ['historico', 'Histórico'],
 ];
-export const canTab = (me, tab) => me.role === 'admin' || !me.allowed_tabs || me.allowed_tabs.includes(tab);
+export const CLIENT_TABS = [['resumo', 'Resumo'], ['anuncios', 'Anúncios e Produtos por canal'], ['projetos', 'Projetos'], ['okrs', 'OKRs']];
+export const canTab = (me, tab) => {
+  if (me.role === 'admin') return true;
+  if (me.role === 'client') return (me.allowed_tabs || CLIENT_TABS.map(([k]) => k)).includes(tab);
+  return tab === 'resumo' || !me.allowed_tabs || me.allowed_tabs.includes(tab);
+};
 export const COMMON_CHANNELS = [
   ['Mercado Livre', '#ffcb00'], ['Shopee', '#ff642e'], ['Amazon', '#232f3e'], ['Magalu', '#0086ff'], ['Americanas', '#e60014'],
   ['Shein', '#222222'], ['TikTok Shop', '#fe2c55'], ['Loja própria', '#00c875'],

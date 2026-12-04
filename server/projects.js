@@ -322,7 +322,7 @@ export function registerProjects(app, { requireTab }) {
     let w = '';
     if (int(req.query.project)) { p.push(int(req.query.project)); w += ` AND p.id=$${p.length}`; }
     if (int(req.query.business)) { p.push(int(req.query.business)); w += ` AND p.business_id=$${p.length}`; }
-    res.json(await many(`SELECT t.id, t.title, t.due_date, t.status, t.assignee_ids, p.id AS project_id, p.name AS project_name, b.name AS business_name
+    res.json(await many(`SELECT t.id, t.title, t.due_date, t.status, t.assignee_ids, p.id AS project_id, p.business_id, p.name AS project_name, b.name AS business_name
       FROM project_tasks t JOIN projects p ON p.id=t.project_id AND NOT p.archived AND p.status NOT IN ('concluido','cancelado') JOIN businesses b ON b.id=p.business_id
       WHERE p.company_id=$1 AND t.status<>'done' AND t.due_date IS NOT NULL AND t.due_date <= (now() AT TIME ZONE $2)::date + $3::int ${w}
       ORDER BY t.due_date, p.name, t.id`, p));

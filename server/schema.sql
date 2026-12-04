@@ -800,3 +800,17 @@ CREATE TABLE IF NOT EXISTS routine_files (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS routine_files_check ON routine_files (check_id);
+
+-- v41: acesso por cliente (igual ao Marketplace Dashboard). Só colunas/tabela novas; ninguém perde acesso:
+-- colaboradores continuam vendo todos os clientes (all_clients = true) até o administrador restringir.
+ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check;
+ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin','member','client'));
+ALTER TABLE users ADD COLUMN IF NOT EXISTS business_id INT REFERENCES businesses(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS all_clients BOOLEAN NOT NULL DEFAULT TRUE;
+CREATE TABLE IF NOT EXISTS user_businesses (
+  user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, business_id)
+);
+CREATE INDEX IF NOT EXISTS user_businesses_biz ON user_businesses (business_id);
