@@ -6,6 +6,28 @@ import { itemsFor } from './routines.js';
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 export function registerPanel(app) {
+  // indicadores de vendas por cliente (e por canal) no mês, com o mês anterior para comparar
+  app.get('/api/client-kpis', wrap(async (req, res) => {
+    const u = req.user;
+    if (u.role !== 'admin') return res.status(403).json({ error: 'Só administradores veem os indicadores de vendas' });
+    const months = (await pool.query(`SELECT DISTINCT to_char(day,'YYYY-MM') AS m FROM sales_daily WHERE company_id=$1 ORDER BY 1 DESC`, [u.company_id])).rows.map((r) => r.m);
+    const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : months[0] || null;
+    if (!month) return res.json({ month: null, months, rows: [] });
+    // compara com o mesmo pedaço do mês anterior (ex.: 1 a 15 contra 1 a 15) quando o mês ainda está em andamento
+    const refDay = (await pool.query(`SELECT max(day)::text AS d FROM sales_daily WHERE company_id=$1 AND day >= $2::date AND day < ($2::date + interval '1 month')`, [u.company_id, `${month}-01`])).rows[0].d;
+    const upto = refDay ? Number(refDay.slice(8)) : 31;
+    const rows = (await pool.query(`
+      SELECT business_id, channel_id, CASE WHEN day >= $2::date THEN 'cur' ELSE 'prev' END AS per, max(day)::text AS ref,
+        sum(qty)::float AS qty, sum(gross)::float AS gross, sum(cancel)::float AS cancel,
+        sum(gross+cancel+tax+commission+freight+ads_cost+rebate+affiliate_fee+cogs)::float AS margem,
+        sum(ads_rev)::float AS ads_rev, sum(ads_cost)::float AS ads_cost
+      FROM sales_daily
+      WHERE company_id=$1 AND day >= ($2::date - interval '1 month') AND day < ($2::date + interval '1 month')
+        AND (day >= $2::date OR extract(day FROM day) <= $3)
+      GROUP BY 1,2,3`, [u.company_id, `${month}-01`, upto])).rows;
+    res.json({ month, months, ref: refDay, upto, rows });
+  }));
+
   app.get('/api/manager-panel', wrap(async (req, res) => {
     const u = req.user;
     const all = u.role === 'admin'; // gestor vê tudo; colaborador vê só o que é dele

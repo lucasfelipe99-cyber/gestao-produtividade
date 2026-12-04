@@ -1,5 +1,5 @@
 // Painel do gestor: acompanhamento geral da equipe e dos clientes
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useData, fmtDate, fmtDateLong, fmtDateTime, canTab, api, toast, emitLocal } from '../lib.js';
 import { Avatar, Loading, Empty } from '../ui.jsx';
@@ -17,6 +17,94 @@ function Ratio({ done, total, empty = '—' }) {
   return <span className="pn-ratio" title={`${done} de ${total}`}><i><b style={{ width: `${p}%`, background: tone(p) }} /></i>{done}/{total}</span>;
 }
 const Num = ({ v, bad }) => (v ? <b style={{ color: bad ? '#e2445c' : undefined }}>{v}</b> : <span className="muted">0</span>);
+
+
+// ---------- indicadores de vendas por cliente ----------
+const fmtN = (v) => Math.round(v || 0).toLocaleString('pt-BR');
+const fmtP = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })}%`);
+const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+const mLabel = (m) => `${MONTHS[Number(m.slice(5)) - 1]}/${m.slice(0, 4)}`;
+function agg(list) {
+  const t = { qty: 0, gross: 0, cancel: 0, margem: 0, ads_rev: 0, ads_cost: 0 };
+  for (const r of list) for (const k in t) t[k] += r[k] || 0;
+  const liq = t.gross + t.cancel;
+  return {
+    qty: t.qty, bruto: t.gross, cancel: Math.abs(t.cancel), cancelP: t.gross ? Math.abs(t.cancel) / t.gross : null,
+    margem: t.margem, margemP: liq ? t.margem / liq : null, adsRev: t.ads_rev, adsCost: Math.abs(t.ads_cost),
+    acos: t.ads_rev ? Math.abs(t.ads_cost) / t.ads_rev : null, tacos: liq ? Math.abs(t.ads_cost) / liq : null, has: list.length > 0,
+  };
+}
+// variação contra o mês anterior; "lowerBetter" deixa verde quando cai (cancelamento, ACOS, TACOS, investimento fica neutro)
+function Delta({ cur, prev, k, pp, lowerBetter, neutral }) {
+  if (!prev?.has || cur[k] == null || prev[k] == null) return null;
+  let d, txt;
+  if (pp) { d = cur[k] - prev[k]; if (Math.abs(d) < 0.0005) return null; txt = `${d > 0 ? '+' : ''}${(d * 100).toFixed(1).replace('.', ',')} p.p.`; }
+  else { if (!prev[k]) return null; d = (cur[k] - prev[k]) / Math.abs(prev[k]); if (Math.abs(d) < 0.005) return null; txt = `${d > 0 ? '▲' : '▼'} ${Math.abs(d * 100).toFixed(0)}%`; }
+  const good = lowerBetter ? d < 0 : d > 0;
+  return <small className={'pn-d ' + (neutral ? '' : good ? 'up' : 'down')}>{txt}</small>;
+}
+function KpiCells({ c, p }) {
+  return (<>
+    <td>{fmtN(c.qty)}<Delta cur={c} prev={p} k="qty" /></td>
+    <td>{brl(c.bruto)}<Delta cur={c} prev={p} k="bruto" /></td>
+    <td>{brl(c.margem)} <span className="muted">{fmtP(c.margemP)}</span><Delta cur={c} prev={p} k="margemP" pp /></td>
+    <td>{brl(c.cancel)} <span className="muted">{fmtP(c.cancelP)}</span><Delta cur={c} prev={p} k="cancelP" pp lowerBetter /></td>
+    <td>{c.adsRev ? brl(c.adsRev) : <span className="muted">—</span>}<Delta cur={c} prev={p} k="adsRev" /></td>
+    <td>{c.adsCost ? brl(c.adsCost) : <span className="muted">—</span>}<Delta cur={c} prev={p} k="adsCost" neutral /></td>
+    <td><b>{fmtP(c.acos)}</b><Delta cur={c} prev={p} k="acos" pp lowerBetter /></td>
+    <td><b>{fmtP(c.tacos)}</b><Delta cur={c} prev={p} k="tacos" pp lowerBetter /></td>
+  </>);
+}
+function SalesKpis({ clients, channels }) {
+  const [month, setMonth] = useState('');
+  const [open, setOpen] = useState({});
+  const { data } = useData(`/client-kpis${month ? `?month=${month}` : ''}`);
+  if (!data) return <Loading />;
+  if (!data.month) return <div className="card pad muted small">Ainda não há vendas importadas. Importe o relatório consolidado (Anúncios → Importar vendas) ou ligue o cliente ao Marketplace Dashboard.</div>;
+  const cur = data.rows.filter((r) => r.per === 'cur'), prev = data.rows.filter((r) => r.per === 'prev');
+  const by = (l, b, ch) => l.filter((r) => r.business_id === b && (ch == null || r.channel_id === ch));
+  const list = clients.map((c) => ({ c, cur: agg(by(cur, c.id)), prev: agg(by(prev, c.id)) })).filter((x) => x.cur.has || x.prev.has)
+    .sort((a, b) => b.cur.bruto - a.cur.bruto);
+  const tot = { cur: agg(cur), prev: agg(prev) };
+  const chName = (id) => channels.find((c) => c.id === id);
+  const partial = data.upto && data.upto < 28;
+  return (
+    <div className="card table-wrap">
+      <div className="row gap wrap pn-kh">
+        <select className="sm" value={data.month} onChange={(e) => setMonth(e.target.value)}>{data.months.map((m) => <option key={m} value={m}>{mLabel(m)}</option>)}</select>
+        <span className="muted small">{data.ref ? `vendas até ${fmtDate(data.ref)}` : ''} · comparação com {partial ? `1 a ${data.upto} do mês anterior` : 'o mês anterior'} · clique no cliente para ver por canal</span>
+      </div>
+      <table className="workload-table pn-table pn-kpi">
+        <thead><tr><th>Cliente</th><th>Vendas (qtd)</th><th>Faturamento bruto</th><th>Gross margin</th><th>Cancelamento</th><th>Faturamento ADS</th><th>Investimento ADS</th><th>ACOS</th><th>TACOS</th></tr></thead>
+        <tbody>
+          {list.map(({ c, cur: k, prev: p }) => {
+            const chs = [...new Set(by(cur, c.id).concat(by(prev, c.id)).map((r) => r.channel_id))];
+            return (
+              <React.Fragment key={c.id}>
+                <tr className="click" onClick={() => setOpen({ ...open, [c.id]: !open[c.id] })}>
+                  <td><span className="row gap-s"><span className="muted">{open[c.id] ? '▾' : '▸'}</span><i className="dot" style={{ background: c.color }} /><b>{c.name}</b></span></td>
+                  <KpiCells c={k} p={p} />
+                </tr>
+                {open[c.id] && chs.map((ch) => {
+                  const x = chName(ch);
+                  return (
+                    <tr key={ch ?? 'x'} className="pn-sub">
+                      <td style={{ paddingLeft: 34 }}>{x ? <span className="chan" style={{ background: x.color }}>{x.name}</span> : 'Sem canal'}</td>
+                      <KpiCells c={agg(by(cur, c.id, ch))} p={agg(by(prev, c.id, ch))} />
+                    </tr>
+                  );
+                })}
+              </React.Fragment>
+            );
+          })}
+          {list.length > 1 && <tr className="pn-tot"><td><b>Total</b></td><KpiCells c={tot.cur} p={tot.prev} /></tr>}
+        </tbody>
+      </table>
+      {!list.length && <Empty>Sem vendas neste mês.</Empty>}
+      <p className="muted small" style={{ padding: '0 12px 10px' }}>Gross margin = faturamento − cancelamentos − impostos − comissões − frete − ADS − custos (% sobre o faturamento líquido). ACOS = investimento ADS ÷ faturamento ADS. TACOS = investimento ADS ÷ faturamento total.</p>
+    </div>
+  );
+}
 
 export default function Panel() {
   const { me, channels, isAdmin } = useApp();
@@ -105,7 +193,9 @@ export default function Panel() {
         {adStats?.hasSales && data.all && <div className="kp" style={{ '--kc': '#579bfc' }}><small>Faturamento {adStats.month ? adStats.month.slice(5) + '/' + adStats.month.slice(0, 4) : 'do mês'}</small><b style={{ fontSize: 20 }}>{brl(totAds.fat)}</b><span>clientes com vendas importadas</span></div>}
       </div>
 
-      <div className="card pad pn-days">
+      {data.all && (<><h3 className="pn-h">Indicadores de vendas por cliente</h3><SalesKpis clients={data.clients} channels={channels} /></>)}
+
+      <div className="card pad pn-days" style={{ marginTop: 12 }}>
         <b className="small">Rotina diária — últimos 7 dias</b>
         <div className="pn-bars">
           {data.rotDays.map((d) => {

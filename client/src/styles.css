@@ -1353,3 +1353,12 @@ textarea.rot-inc-text { border-color: #e2445c; }
 .rot-resolve { border-top: 1px solid #eef0f4; margin-top: 10px; padding-top: 10px; }
 .btn.danger-solid { background: #e2445c; color: #fff; border-color: #e2445c; }
 .pn-inc { border-left: 4px solid #e2445c; margin-bottom: 12px; }
+.pn-kh { padding: 10px 12px 4px; align-items: center; }
+.pn-kpi td { vertical-align: top; }
+.pn-kpi tr.click { cursor: pointer; }
+.pn-kpi tr.click:hover { background: #f7f9fc; }
+.pn-kpi .pn-sub td { background: #fafbfc; font-size: 12.5px; }
+.pn-kpi .pn-tot td { border-top: 2px solid #d0d4e4; font-weight: 600; }
+.pn-d { display: block; font-size: 11px; color: #676879; font-weight: 500; }
+.pn-d.up { color: #00854d; }
+.pn-d.down { color: #d83a52; }
