@@ -1,7 +1,7 @@
 // Painel do gestor: acompanhamento geral da equipe e dos clientes
 import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useData, fmtDate, fmtDateLong, fmtDateTime, canTab } from '../lib.js';
+import { useData, fmtDate, fmtDateLong, fmtDateTime, canTab, api, toast, emitLocal } from '../lib.js';
 import { Avatar, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import { scoreOf, weightsFor, curveOf, prioOf } from './Ads.jsx';
@@ -98,6 +98,7 @@ export default function Panel() {
       <div className="ads-kpis">
         <div className="kp" style={{ '--kc': tone(pct(rotToday.done, rotToday.total)) }}><small>Rotina diária hoje</small><b>{rotToday.total ? `${pct(rotToday.done, rotToday.total)}%` : '—'}</b><span>{rotToday.done} de {rotToday.total} itens</span></div>
         <div className="kp" style={{ '--kc': tone(pct(rotWeek[0], rotWeek[1])) }}><small>Rotina — últimos 7 dias</small><b>{rotWeek[1] ? `${pct(rotWeek[0], rotWeek[1])}%` : '—'}</b><span>{data.missed.length} item(ns) não feito(s) ontem</span></div>
+        {data.incidents?.length > 0 && <div className="kp" style={{ '--kc': '#e2445c' }}><small>Intercorrências em aberto</small><b>{data.incidents.length}</b><span>informadas na rotina diária</span></div>}
         <div className="kp" style={{ '--kc': lateTasksN ? '#e2445c' : '#00c875' }}><small>Tarefas atrasadas</small><b>{lateTasksN}</b><span>{lateProjN} de projetos</span></div>
         {seeAds && <div className="kp" style={{ '--kc': '#e2445c' }}><small>Anúncios urgentes</small><b>{adStats ? totAds.urg : '…'}</b><span>{adStats ? `${totAds.aPend} curva A com pendência` : ''}</span></div>}
         {seeAds && <div className="kp" style={{ '--kc': '#fdab3d' }}><small>Faltas entre canais</small><b>{adStats ? totAds.gaps : '…'}</b><span>{adStats ? `${totAds.noid} anúncio(s) sem ID` : ''}</span></div>}
@@ -178,6 +179,25 @@ export default function Panel() {
       </div>
 
       <h3 className="pn-h">Precisa de atenção</h3>
+      {data.incidents?.length > 0 && (
+        <div className="card pad pn-inc">
+          <b>⚠ Intercorrências em aberto</b> <span className="muted small">({data.incidents.length})</span>
+          {data.incidents.map((k) => (
+            <div key={k.id} className="pn-li row gap-s">
+              <Avatar id={k.user_id} name={k.user_name} size={20} />
+              <span className="grow small"><b>{k.title}</b> · {k.business_name}{k.channel_name ? ` · ${k.channel_name}` : ''} <span className="muted">· {fmtDate(k.day)} · {k.user_name}</span>
+                <div>{k.note}</div>
+                {k.nfiles > 0 && <span className="muted small">📎 {k.nfiles} print(s) — veja em Tarefas → Apontamentos</span>}
+              </span>
+              {data.all && <button className="btn sm" onClick={async () => {
+                const r = window.prompt('Como foi resolvida? (opcional)');
+                if (r === null) return;
+                try { await api(`/routine-checks/${k.id}/resolve`, { method: 'PATCH', body: { resolved: true, resolution: r } }); emitLocal(); toast('Intercorrência resolvida'); } catch (e) { toast(e.message, 'error'); }
+              }}>Resolver</button>}
+            </div>
+          ))}
+        </div>
+      )}
       <div className="pn-grid">
         <div className="card pad">
           <b>Rotina não feita ontem</b> <span className="muted small">({data.missed.length})</span>

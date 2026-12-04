@@ -36,6 +36,7 @@ app.use(compression({ filter: (req, res) => (req.path === '/api/stream' ? false 
 app.use('/api/groups/:id/import', express.json({ limit: '15mb' }));
 app.use('/api/ads/import', express.json({ limit: '30mb' }));
 app.use('/api/sales/', express.json({ limit: '40mb' }));
+app.use('/api/routine-checks/:id/files', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 

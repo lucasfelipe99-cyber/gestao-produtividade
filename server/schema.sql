@@ -782,3 +782,21 @@ CREATE INDEX IF NOT EXISTS routine_checks_day ON routine_checks (company_id, day
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS member_ids INT[] NOT NULL DEFAULT '{}';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS account_id INT REFERENCES mkt_accounts(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS tasks_members ON tasks USING GIN (member_ids);
+
+-- v40: rotina diária — prints anexados ao apontamento e intercorrências (só colunas/tabela novas; nada é alterado ou apagado)
+ALTER TABLE routine_checks ADD COLUMN IF NOT EXISTS incident BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE routine_checks ADD COLUMN IF NOT EXISTS incident_resolved_at TIMESTAMPTZ;
+ALTER TABLE routine_checks ADD COLUMN IF NOT EXISTS incident_resolved_by INT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE routine_checks ADD COLUMN IF NOT EXISTS incident_resolution TEXT;
+CREATE TABLE IF NOT EXISTS routine_files (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  check_id INT NOT NULL REFERENCES routine_checks(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT 'print',
+  mime TEXT NOT NULL,
+  size INT NOT NULL DEFAULT 0,
+  data BYTEA NOT NULL,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS routine_files_check ON routine_files (check_id);

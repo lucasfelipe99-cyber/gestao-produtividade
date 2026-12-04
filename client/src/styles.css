@@ -1331,3 +1331,25 @@ a.cov-ok { text-decoration: none; }
 .tf-kind button { text-align: left; border: 1px solid #d0d4e4; background: #fff; border-radius: 8px; padding: 8px 12px; cursor: pointer; font: inherit; display: flex; flex-direction: column; gap: 2px; color: #323338; }
 .tf-kind button small { color: #676879; font-size: 12px; }
 .tf-kind button.on { border-color: #0073ea; background: #e5f0ff; }
+/* rotina: prints e intercorrências */
+.rot-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 6px 0 12px; }
+.rot-mode button { border: 1px solid #d0d4e4; background: #fff; border-radius: 8px; padding: 9px; font: inherit; font-weight: 600; cursor: pointer; color: #323338; }
+.rot-mode button.on { border-color: #00c875; background: #e3f8ed; color: #00854d; }
+.rot-mode button.on.bad { border-color: #e2445c; background: #ffeef0; color: #c4273f; }
+textarea.rot-inc-text { border-color: #e2445c; }
+.rot-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.rot-file { position: relative; width: 92px; height: 70px; border: 1px solid #e6e9ef; border-radius: 6px; overflow: hidden; background: #fafbfc; display: inline-flex; align-items: center; justify-content: center; }
+.rot-file img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rot-file a { display: block; width: 100%; height: 100%; }
+.rot-file button { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; cursor: pointer; line-height: 18px; font-size: 14px; padding: 0; }
+.rot-pdf { font-weight: 700; color: #c4273f; font-size: 13px; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; }
+.rot-drop { display: flex; align-items: center; gap: 10px; border: 1.5px dashed #c3c6d4; border-radius: 8px; padding: 8px 10px; }
+.rot-item.inc { background: #ffeef0; border-color: #f5b5bf; }
+.rot-item.inc .ck { background: #e2445c; border-color: #e2445c; }
+.rot-item.inc-ok .ck { background: #fdab3d; border-color: #fdab3d; }
+.rot-inc-tag { display: inline-block; background: #ffeef0; color: #c4273f; font-weight: 700; border-radius: 6px; padding: 3px 8px; font-size: 13px; }
+.rot-inc-tag.sm { font-size: 11px; padding: 1px 6px; }
+.rot-hist-row.inc { background: #fff8f9; }
+.rot-resolve { border-top: 1px solid #eef0f4; margin-top: 10px; padding-top: 10px; }
+.btn.danger-solid { background: #e2445c; color: #fff; border-color: #e2445c; }
+.pn-inc { border-left: 4px solid #e2445c; margin-bottom: 12px; }

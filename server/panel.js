@@ -106,6 +106,13 @@ export function registerPanel(app) {
         UNION ALL SELECT done_by, done_at FROM project_tasks t JOIN projects p ON p.id=t.project_id WHERE p.company_id=$1 AND done_at > now() - interval '30 days'
       ) x WHERE uid IS NOT NULL ${all ? '' : `AND uid=${Number(me)}`} GROUP BY uid`, [u.company_id]);
 
-    res.json({ all, today, days, users, clients, rotUser, rotBiz, rotDays, missed, tasks, lateTasks, ptasks, projects, lateProj, vol, last });
+    const incidents = await Q(`
+      SELECT k.id, k.day::text AS day, k.note, k.user_id, us.name AS user_name, r.title, k.business_id, b.name AS business_name, c.name AS channel_name,
+        (SELECT count(*)::int FROM routine_files f WHERE f.check_id=k.id) AS nfiles
+        FROM routine_checks k JOIN routines r ON r.id=k.routine_id JOIN businesses b ON b.id=k.business_id
+        LEFT JOIN channels c ON c.id=k.channel_id LEFT JOIN users us ON us.id=k.user_id
+       WHERE k.company_id=$1 AND k.incident AND k.incident_resolved_at IS NULL ${all ? '' : `AND k.user_id=${Number(me)}`}
+       ORDER BY k.day DESC, k.id DESC LIMIT 50`, [u.company_id]);
+    res.json({ incidents, all, today, days, users, clients, rotUser, rotBiz, rotDays, missed, tasks, lateTasks, ptasks, projects, lateProj, vol, last });
   }));
 }
