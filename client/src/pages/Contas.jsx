@@ -5,9 +5,8 @@ import { Link, useParams, Navigate } from 'react-router-dom';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
-import AiSettings from './AiSettings.jsx';
 
-export const AGENTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil'], ['ia', 'Chaves e custos da IA']];
+export const AGENTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
@@ -28,6 +27,7 @@ export default function Contas() {
   const { aba } = useParams();
   const st = useData('/agents/status');
   const one = businesses.length === 1 ? businesses[0] : null;
+  if (aba === 'ia') return <Navigate to="/configuracoes?aba=ia" replace />;
   const cur = AGENTS.find(([k]) => k === aba);
   if (!cur) return <Navigate to="/agentes/anuncios" replace />;
   const s = st.data;
@@ -35,10 +35,10 @@ export default function Contas() {
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1]}</h1>
         <p className="muted">O sistema acha o que precisa ser feito, o Claude produz e o Grok confere. Você só aprova ou reprova.</p></div></div>
-      {aba !== 'ia' && s && (
+      {s && (
         <div className="gc-status small">
-          {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/agentes/ia">Chaves e custos da IA</Link></span>
-            : !s.enabled ? <span className="gc-warn-i">Agentes desligados — ligue em <Link to="/agentes/ia">Chaves e custos da IA</Link></span>
+          {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
+            : !s.enabled ? <span className="gc-warn-i">Agentes desligados — ligue em <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
               : <span>🟢 Agentes ligados{s.last_run_at ? ` · última rodada ${fmtDateTime(s.last_run_at)}: ${s.last_run_result || ''}` : ' · primeira rodada em até 15 min'}</span>}
           {!s.upload_enabled && <span className="muted"> · Modo piloto: nada sobe nos marketplaces</span>}
           {s.my_channels === 0 && <span className="gc-warn-i"> · Você ainda não é responsável por nenhum canal (Configurações → Canais dos clientes)</span>}
@@ -50,7 +50,6 @@ export default function Contas() {
       {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
       {aba === 'clips' && <AgentList tab="clip" cols={COLS.clip} Detail={ClipDetail} />}
       {aba === 'funil' && <TabFunil one={one} />}
-      {aba === 'ia' && <AiSettings />}
     </div>
   );
 }

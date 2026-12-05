@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { Navigate } from 'react-router-dom';
 import { useData } from '../lib.js';
 import { Loading } from '../ui.jsx';
 import { AccountsPanel, WeightsPanel, usePeople, ImportAds, ImportSales, ImportsLog } from './Ads.jsx';
@@ -9,6 +8,7 @@ import Team from './Team.jsx';
 
 // Configurações: canais de cada cliente, contas, responsável estratégico, pontuação e cadastros
 import Integracoes from './Integracoes.jsx';
+import AiSettings from './AiSettings.jsx';
 
 export default function Settings() {
   const { data } = useData('/ads');
@@ -18,9 +18,9 @@ export default function Settings() {
     <div>
       <div className="page-head"><div><h1>Configurações</h1><p className="muted">Clientes e quem acessa cada um, usuários da equipe, canais, pontuação e cadastros</p></div></div>
       <div className="mini-seg" style={{ marginBottom: 14 }}>
-        {[['importacoes', 'Importações'], ['clientes', 'Clientes e acessos'], ['usuarios', 'Usuários da equipe'], ['canais', 'Canais dos clientes'], ['pontuacao', 'Pesos da pontuação'], ['cadastros', 'Cadastros gerais'], ['integracoes', 'Integrações']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
+        {[['importacoes', 'Importações'], ['clientes', 'Clientes e acessos'], ['usuarios', 'Usuários da equipe'], ['canais', 'Canais dos clientes'], ['pontuacao', 'Pesos da pontuação'], ['cadastros', 'Cadastros gerais'], ['ia', 'IA e chaves'], ['integracoes', 'Integrações']].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}
       </div>
-      {tab === 'ia' ? <Navigate to="/agentes/ia" replace /> : ['clientes', 'usuarios', 'cadastros'].includes(tab) ? <Team section={tab} /> : tab === 'integracoes' ? <Integracoes /> : tab === 'importacoes' ? (!data ? <Loading /> : <Imports data={data} />) : !data ? <Loading /> : (
+      {tab === 'ia' ? <AiSettings /> : ['clientes', 'usuarios', 'cadastros'].includes(tab) ? <Team section={tab} /> : tab === 'integracoes' ? <Integracoes /> : tab === 'importacoes' ? (!data ? <Loading /> : <Imports data={data} />) : !data ? <Loading /> : (
         <div className="card pad">{tab === 'canais' ? <AccountsPanel data={data} people={people} /> : <WeightsPanel data={data} />}</div>
       )}
     </div>

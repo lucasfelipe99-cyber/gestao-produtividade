@@ -74,7 +74,7 @@ export function scoreOf(ad, w) {
     const wk = Number(w[k]) || 0; const st = ad.checks?.[k]?.s;
     if (!wk || st === 'na') continue;
     max += wk; pil[p] = pil[p] || [0, 0]; pil[p][1] += wk;
-    if (st === 'ok') { got += wk; pil[p][0] += wk; } else pending++;
+    if (st === 'ok') { got += wk; pil[p][0] += wk; } else if (st === 'm') { got += wk / 2; pil[p][0] += wk / 2; pending++; } else pending++; // M = existe, mas precisa melhorar: metade dos pontos
   }
   return { score: max ? Math.round((got / max) * 100) : null, pending, pillars: pil };
 }
@@ -162,14 +162,14 @@ export default function Ads() {
     && (!f.prio || r.prio === Number(f.prio))
     && (!f.curva || r.curva === f.curva || (f.curva === 'Apend' && r.curva === 'A' && r.pending > 0))
     && (!f.pending || r.pending > 0)
-    && (!f.missing || (f.missing === 'noid' ? !r.ad_code : !r.checks?.[f.missing]))
+    && (!f.missing || (f.missing === 'noid' ? !r.ad_code : !r.checks?.[f.missing] || r.checks[f.missing].s === 'm'))
     && (!qn || [r.sku, r.ad_code, r.title, r.link, r.notes].some((v) => (v || '').toLowerCase().includes(qn))));
   const val = {
     prio: (r) => r.prio * 1e12 - (r.fat || 0) * 100 + (r.score ?? 101),
     curva: (r) => ({ A: 0, B: 1, C: 2, S: 3 }[r.curva] ?? 4) * 1e12 - (r.fat || 0), fat: (r) => r.fat, qty: (r) => r.qty, visits: (r) => r.visits, conv: (r) => r.conv ?? -1, margem: (r) => r.margem ?? -1e12, score: (r) => r.score ?? -1, cliente: (r) => ctx.bizName(r.business_id), mkt: (r) => ctx.ch(r.channel_id).name,
     conta: (r) => ctx.acc.get(r.account_id)?.name || '', sku: (r) => (r.sku || '').toLowerCase(), ad: (r) => r.ad_code || '', cls: (r) => ({ alta: 0, estrategico: 1, geral: 2 }[r.classification]),
     resp: (r) => ctx.pname(r.responsible_id), upd: (r) => r.updated_at, notes: (r) => r.notes || '',
-    ...Object.fromEntries(CHECKS.map(([k]) => [k, (r) => ({ ok: 0, na: 2 }[r.checks?.[k]?.s] ?? 1)])),
+    ...Object.fromEntries(CHECKS.map(([k]) => [k, (r) => ({ ok: 0, m: 0.5, na: 2 }[r.checks?.[k]?.s] ?? 1)])),
   };
   const fresh = [...filtered].sort((a, b) => { const x = val[sort.k]?.(a), y = val[sort.k]?.(b); return (x > y ? 1 : x < y ? -1 : a.id - b.id) * sort.dir; });
   // A ordem só muda quando a pessoa troca cliente, filtro, ordenação ou clica em "Reordenar".
@@ -372,7 +372,7 @@ export default function Ads() {
           <button className="btn sm" disabled={page >= pages - 1} onClick={() => setPage(page + 1)}><Icon name="right" size={14} /></button>
         </div>
       )}
-      <p className="muted small legend">Clique no quadradinho do checklist para alternar: <span className="ck ok">✓</span> feito → <span className="ck na">N/A</span> não se aplica (não conta na pontuação) → <span className="ck">&nbsp;</span> pendente. Passe o mouse para ver quem marcou.</p>
+      <p className="muted small legend">Clique no quadradinho do checklist para alternar: <span className="ck ok">✓</span> feito → <span className="ck m">M</span> tem, mas precisa melhorar (metade dos pontos) → <span className="ck na">N/A</span> não se aplica (não conta na pontuação) → <span className="ck">&nbsp;</span> pendente. Passe o mouse para ver quem marcou.</p>
 
       {modal?.t === 'new' && <NewAd onClose={() => setModal(null)} biz={biz} accounts={data.accounts} people={people} />}
       {modal?.t === 'sales' && <ImportSales onClose={() => setModal(null)} biz={biz} />}
@@ -473,11 +473,11 @@ const Row = React.memo(function Row({ r, cols, stick, lastSticky, ctx, people, m
           default: {
             const st = r.checks?.[k];
             const wk = Number(r.w[k]) || 0;
-            const next = !st ? 'ok' : st.s === 'ok' ? 'na' : null;
+            const next = !st ? 'ok' : st.s === 'ok' ? 'm' : st.s === 'm' ? 'na' : null;
             return cell(k, w, (
-              <button className={'ck' + (st?.s === 'ok' ? ' ok' : st?.s === 'na' ? ' na' : wk ? ' pend' : '')}
-                title={`${CHECKS.find((c) => c[0] === k)[2]} · ${wk} ponto(s)` + (st ? `\n${st.s === 'ok' ? 'Feito' : 'Não se aplica'} por ${st.name || '?'} em ${st.at ? new Date(st.at).toLocaleString('pt-BR') : '?'}` : '\nPendente')}
-                onClick={() => patch(r, { check: { key: k, state: next } })}>{st?.s === 'ok' ? '✓' : st?.s === 'na' ? 'N/A' : ''}</button>
+              <button className={'ck' + (st?.s === 'ok' ? ' ok' : st?.s === 'm' ? ' m' : st?.s === 'na' ? ' na' : wk ? ' pend' : '')}
+                title={`${CHECKS.find((c) => c[0] === k)[2]} · ${wk} ponto(s)` + (st ? `\n${st.s === 'ok' ? 'Feito' : st.s === 'm' ? 'Tem, mas precisa melhorar (metade dos pontos)' : 'Não se aplica'} por ${st.name || '?'} em ${st.at ? new Date(st.at).toLocaleString('pt-BR') : '?'}` : '\nPendente')}
+                onClick={() => patch(r, { check: { key: k, state: next } })}>{st?.s === 'ok' ? '✓' : st?.s === 'm' ? 'M' : st?.s === 'na' ? 'N/A' : ''}</button>
             ), 'ck-c');
           }
         }
@@ -527,6 +527,7 @@ function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk }) {
       </select>
       {key && <>
         <button className="btn xs" onClick={() => bulk({ check: { key, state: 'ok' } }, 'marcados como feito')}>✓ Feito</button>
+        <button className="btn xs" onClick={() => bulk({ check: { key, state: 'm' } }, 'marcados como melhorar')}>M Melhorar</button>
         <button className="btn xs" onClick={() => bulk({ check: { key, state: 'na' } }, 'marcados como N/A')}>N/A</button>
         <button className="btn xs" onClick={() => bulk({ check: { key, state: null } }, 'voltaram para pendente')}>Pendente</button>
       </>}

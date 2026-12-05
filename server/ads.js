@@ -231,7 +231,7 @@ export function registerAds(app, { requireTab }) {
       const key = b.check.key;
       if (!CHECK_KEYS.includes(key)) throw new HttpError(400, 'Item do checklist inválido');
       const st = b.check.state;
-      if (st === 'ok' || st === 'na') { p.push(key, JSON.stringify({ s: st, by: u.id, name: u.name, at: new Date().toISOString() })); set.push(`checks = checks || jsonb_build_object($${p.length - 1}::text, $${p.length}::jsonb)`); }
+      if (st === 'ok' || st === 'na' || st === 'm') { p.push(key, JSON.stringify({ s: st, by: u.id, name: u.name, at: new Date().toISOString() })); set.push(`checks = checks || jsonb_build_object($${p.length - 1}::text, $${p.length}::jsonb)`); }
       else { p.push(key); set.push(`checks = checks - $${p.length}::text`); }
     }
     if (!set.length) return;

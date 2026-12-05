@@ -103,42 +103,40 @@ export default function AiSettings() {
   );
 }
 
-const FUNC_OPTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil'], ['todas', 'Todas as funções']];
+const FUNC_OPTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+const WHO = [['claude', 'Claude'], ['grok', 'Grok']];
 function AgentKeys() {
   const { data } = useData('/agent-keys');
-  const [f, setF] = useState({ provider: 'claude', func: 'anuncios', name: '' });
   const [shown, setShown] = useState(null);
-  const gen = async () => {
-    try { const r = await api('/agent-keys', { method: 'POST', body: f }); setShown({ ...f, key: r.key }); setF({ ...f, name: '' }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  const keys = data?.keys || [];
+  const active = (prov, func) => keys.find((k) => !k.revoked_at && k.provider === prov && k.func === func);
+  const gen = async (provider, func) => {
+    const old = active(provider, func);
+    if (old && !confirm(`Gerar uma chave nova para ${provider === 'grok' ? 'o Grok' : 'o Claude'} em ${FUNC_OPTS.find((x) => x[0] === func)[1]}? A chave atual para de funcionar na hora.`)) return;
+    try { const r = await api('/agent-keys', { method: 'POST', body: { provider, func } }); setShown({ provider, func, key: r.key }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
   };
   const revoke = async (k) => { if (!confirm(`Revogar a chave "${k.name}"? O agente para de conseguir entrar na hora.`)) return; await api(`/agent-keys/${k.id}`, { method: 'DELETE' }); emitLocal(); };
-  const keys = data?.keys || [];
+  const outras = keys.filter((k) => !k.revoked_at && (!FUNC_OPTS.some(([f]) => f === k.func) || !WHO.some(([p]) => p === k.provider)));
   const base = `${window.location.origin}/api/agente`;
+  const Cell = ({ prov, func }) => {
+    const k = active(prov, func);
+    return (
+      <td className="small">
+        {k ? <><span className="mono">{k.key_prefix}</span><div className="muted">{k.last_used_at ? `usada ${fmtDateTime(k.last_used_at)} · ${k.uses} chamadas` : 'ainda não conectou'}</div>
+          <button className="link small" onClick={() => gen(prov, func)}>trocar</button> · <button className="link small" onClick={() => revoke(k)}>revogar</button></>
+          : <button className="btn sm" onClick={() => gen(prov, func)}>Gerar chave</button>}
+      </td>
+    );
+  };
   return (
     <div className="card pad">
-      <h3 style={{ marginTop: 0 }}>Conexão dos agentes</h3>
-      <p className="small" style={{ marginTop: 0 }}>Gere uma chave para cada agente e função e cole na configuração do agente (Claude ou Grok). A chave aparece <b>uma única vez</b>; o app guarda só uma impressão digital dela (hash), então ninguém consegue ver a chave de novo — nem pelo banco. Se vazar, é só revogar.</p>
-      <div className="row gap wrap">
-        <select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}><option value="claude">Claude</option><option value="grok">Grok</option><option value="outro">Outro agente</option></select>
-        <select value={f.func} onChange={(e) => setF({ ...f, func: e.target.value })}>{FUNC_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-        <input placeholder="Nome (opcional)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <button className="btn primary" onClick={gen}>Gerar chave</button>
-      </div>
-      {keys.length > 0 && (
-        <table className="simple" style={{ marginTop: 10 }}>
-          <thead><tr><th>Agente</th><th>Função</th><th>Chave</th><th>Criada</th><th>Último uso</th><th /></tr></thead>
-          <tbody>{keys.map((k) => (
-            <tr key={k.id} style={k.revoked_at ? { opacity: 0.5 } : null}>
-              <td><span className={'ai-who ' + k.provider}>{k.provider === 'grok' ? 'Grok' : k.provider === 'claude' ? 'Claude' : 'Agente'}</span> {k.name}</td>
-              <td className="small">{data.funcs[k.func] || k.func}</td>
-              <td className="mono small">{k.key_prefix}</td>
-              <td className="small">{fmtDateTime(k.created_at)}<div className="muted">{k.created_name}</div></td>
-              <td className="small">{k.last_used_at ? <>{fmtDateTime(k.last_used_at)} <span className="muted">· {k.uses} chamadas</span></> : <span className="muted">nunca conectou</span>}</td>
-              <td>{k.revoked_at ? <span className="small muted">revogada {fmtDateTime(k.revoked_at)}</span> : <button className="btn sm" onClick={() => revoke(k)}>Revogar</button>}</td>
-            </tr>
-          ))}</tbody>
-        </table>
-      )}
+      <h3 style={{ marginTop: 0 }}>Chaves dos agentes por função</h3>
+      <p className="small" style={{ marginTop: 0 }}>Cada função tem a sua chave: uma para o Claude e uma para o Grok. Cole a chave no agente que cuida daquela função; ele só enxerga a fila dela. A chave aparece <b>uma única vez</b> e o app guarda só uma impressão digital (hash). Gerar de novo troca a chave e a anterior para de funcionar.</p>
+      <table className="simple">
+        <thead><tr><th>Função</th>{WHO.map(([p, l]) => <th key={p}><span className={'ai-who ' + p}>{l}</span></th>)}</tr></thead>
+        <tbody>{FUNC_OPTS.map(([f, l]) => <tr key={f}><td><b>{l}</b></td>{WHO.map(([p]) => <Cell key={p} prov={p} func={f} />)}</tr>)}</tbody>
+      </table>
+      {outras.length > 0 && <p className="small muted">Chaves antigas ainda ativas: {outras.map((k) => <span key={k.id}>{k.name} ({k.key_prefix}) <button className="link small" onClick={() => revoke(k)}>revogar</button> </span>)}</p>}
       <details className="small" style={{ marginTop: 10 }}><summary>Como o agente usa a chave</summary>
         <p>Endereço: <code>{base}</code> · cabeçalho <code>Authorization: Bearer SUA_CHAVE</code></p>
         <ul>
@@ -152,10 +150,10 @@ function AgentKeys() {
       </details>
       {shown && (
         <Modal title="Chave gerada — copie agora" onClose={() => setShown(null)} footer={<><span className="grow" /><button className="btn primary" onClick={() => setShown(null)}>Já copiei</button></>}>
-          <p className="small">Agente <b>{shown.provider === 'grok' ? 'Grok' : shown.provider === 'claude' ? 'Claude' : 'externo'}</b> · função <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
+          <p className="small"><b>{shown.provider === 'grok' ? 'Grok' : 'Claude'}</b> · função <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
           <div className="gc-ro mono" style={{ wordBreak: 'break-all' }}>{shown.key}</div>
           <p className="small"><button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(shown.key); toast('Chave copiada', 'success'); } catch { toast('Selecione e copie a chave', 'error'); } }}>Copiar chave</button></p>
-          <p className="small muted">Cole direto na configuração segura do agente (variável secreta ou campo de chave). Não mande por WhatsApp nem cole em conversa — se acontecer, revogue e gere outra.</p>
+          <p className="small muted">Cole direto na configuração segura do agente (variável secreta ou campo de chave). Não mande por WhatsApp nem cole em conversa — se acontecer, troque a chave.</p>
           <p className="small">Endereço: <code>{base}</code></p>
         </Modal>
       )}

@@ -132,6 +132,8 @@ export function registerAgentKeys(app, { adminOnly }) {
     const provider = ['claude', 'grok', 'outro'].includes(b.provider) ? b.provider : 'claude';
     const name = String(b.name || '').trim().slice(0, 80) || `${provider === 'grok' ? 'Grok' : 'Claude'} · ${FUNC_LABEL[func]}`;
     const key = 'gd_' + crypto.randomBytes(32).toString('base64url');
+    // cada função tem uma chave por agente: a nova substitui a anterior (que para de funcionar na hora)
+    await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$4 WHERE company_id=$1 AND provider=$2 AND func=$3 AND revoked_at IS NULL', [req.user.company_id, provider, func, req.user.id]);
     await pool.query('INSERT INTO agent_keys (company_id, name, provider, func, key_prefix, key_hash, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [req.user.company_id, name, provider, func, key.slice(0, 9) + '…' + key.slice(-4), hashKey(key), req.user.id]);
     res.json({ key }); // única vez em que a chave aparece

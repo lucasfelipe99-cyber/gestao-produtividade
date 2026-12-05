@@ -251,7 +251,7 @@ export function ProjectDetail() {
                     <td>{a.curva ? <span className="curve" style={{ '--cc': CURVE[a.curva][1] }}>{a.curva === 'S' ? '—' : a.curva}</span> : '—'}</td>
                     <td className="num">{a.fat ? a.fat.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 }) : '—'}</td>
                     <td><b style={{ color: lv?.[2] }}>{a.score ?? '—'}</b></td>
-                    {CHECKS.map(([k]) => { const s = a.checks?.[k]?.s; return <td key={k} className="ck-c"><span className={'ck' + (s === 'ok' ? ' ok' : s === 'na' ? ' na' : ' pend')}>{s === 'ok' ? '✓' : s === 'na' ? 'N/A' : ''}</span></td>; })}
+                    {CHECKS.map(([k]) => { const s = a.checks?.[k]?.s; return <td key={k} className="ck-c"><span className={'ck' + (s === 'ok' ? ' ok' : s === 'm' ? ' m' : s === 'na' ? ' na' : ' pend')}>{s === 'ok' ? '✓' : s === 'm' ? 'M' : s === 'na' ? 'N/A' : ''}</span></td>; })}
                     <td><button className="icon-mini" title="Tirar do projeto" onClick={() => call(`/projects/${p.id}/ads/${a.id}`, 'DELETE')}>✕</button></td>
                   </tr>
                 );
