@@ -56,6 +56,8 @@ const BY_ID = [
   [/^\/api\/groups\/(\d+)/, 'SELECT business_id FROM group_tasks WHERE id=$1'],
   [/^\/api\/group-items\/(\d+)/, 'SELECT g.business_id FROM group_items i JOIN group_tasks g ON g.id=i.group_id WHERE i.id=$1'],
   [/^\/api\/gc\/items\/(\d+)/, 'SELECT business_id FROM gc_items WHERE id=$1'],
+  [/^\/api\/agents\/items\/(\d+)/, 'SELECT business_id FROM gc_items WHERE id=$1'],
+  [/^\/api\/agents\/coupons\/(\d+)/, 'SELECT business_id FROM gc_coupons WHERE id=$1'],
   [/^\/api\/gc\/targets\/(\d+)/, 'SELECT $1::int AS business_id'],
   [/^\/api\/client-posts\/(\d+)/, 'SELECT business_id FROM client_posts WHERE id=$1'],
 ];
@@ -122,3 +124,12 @@ export function responseFilter(req, res, next) {
   };
   next();
 }
+
+// canais de cada pessoa (Agentes): administrador vê todos; colaborador vê só os canais em que é responsável
+// (anúncio ou estratégico) em Configurações → canais dos clientes. Retorna null = sem restrição, ou Set de "cliente:canal".
+export async function channelPairs(u) {
+  if (u.role === 'admin') return null;
+  const rows = (await pool.query('SELECT business_id, channel_id FROM client_channel_owners WHERE company_id=$1 AND (user_id=$2 OR ad_user_id=$2)', [u.company_id, u.id])).rows;
+  return new Set(rows.filter((r) => !u.scope || u.scope.includes(r.business_id)).map((r) => `${r.business_id}:${r.channel_id}`));
+}
+export const seesPair = (pairs, u, bid, cid) => (!u.scope || u.scope.includes(Number(bid))) && (!pairs || pairs.has(`${bid}:${cid}`));

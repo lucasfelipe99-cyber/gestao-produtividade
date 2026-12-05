@@ -929,3 +929,26 @@ CREATE TABLE IF NOT EXISTS gc_coupons (
   active BOOLEAN NOT NULL DEFAULT TRUE, last_run TIMESTAMPTZ, last_result TEXT,
   created_by INT REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- v44: agentes automáticos (o gestor só aprova ou reprova) e separação por canal. Só colunas/tabelas novas.
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS agents_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS daily_items INT NOT NULL DEFAULT 40;
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS last_scan_at TIMESTAMPTZ;
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS last_run_at TIMESTAMPTZ;
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS last_run_result TEXT;
+ALTER TABLE gc_items ADD COLUMN IF NOT EXISTS kind TEXT;
+ALTER TABLE gc_items ADD COLUMN IF NOT EXISTS decided_by INT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE gc_items ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
+ALTER TABLE gc_items ADD COLUMN IF NOT EXISTS live_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS gc_items_biz_ch ON gc_items (business_id, channel_id);
+ALTER TABLE gc_coupons ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'aprovado';
+ALTER TABLE gc_coupons ADD COLUMN IF NOT EXISTS approved_by INT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE gc_coupons ADD COLUMN IF NOT EXISTS approved_at TIMESTAMPTZ;
+CREATE TABLE IF NOT EXISTS gc_channel_targets (
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  channel_id INT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  acos_max NUMERIC(6,2), tacos_max NUMERIC(6,2), roas_min NUMERIC(6,2), margem_min NUMERIC(6,2),
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (business_id, channel_id)
+);

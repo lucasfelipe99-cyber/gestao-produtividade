@@ -1475,3 +1475,9 @@ input.bad { border-color: #e2445c; }
 .nav-sub a { padding: 5px 10px !important; font-size: 13px; opacity: .8; }
 .nav-sub a.active { opacity: 1; font-weight: 600; }
 .nav-caret { margin-left: auto; opacity: .7; }
+.gc-status { background: #f5f8ff; border: 1px solid #dfe8fb; border-radius: 8px; padding: 7px 12px; margin-bottom: 10px; }
+.gc-warn-i { color: #b26a00; font-weight: 600; }
+.gc-views { margin: 4px 0 12px; } .gc-views b { margin-left: 4px; background: #eef0f4; border-radius: 8px; padding: 0 6px; font-size: 11.5px; }
+.gc-ch { margin-bottom: 12px; } .gc-ch-h { padding: 10px 12px 2px; display: flex; gap: 8px; align-items: center; }
+.gc-ro { background: #fafbfc; border: 1px solid #eef0f4; border-radius: 6px; padding: 8px 10px; font-size: 13px; max-height: 260px; overflow: auto; }
+.gc-trow td { background: #fafbfc; }

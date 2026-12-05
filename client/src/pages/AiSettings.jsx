@@ -14,7 +14,7 @@ export default function AiSettings() {
   const [edit, setEdit] = useState(null);
   const [testing, setTesting] = useState(false);
   if (!data) return <Loading />;
-  const v = f || { anthropic_key: '', xai_key: '', claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, monthly_limit_usd: data.monthly_limit_usd ?? '' };
+  const v = f || { anthropic_key: '', xai_key: '', claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, monthly_limit_usd: data.monthly_limit_usd ?? '', agents_enabled: data.agents_enabled, daily_items: data.daily_items };
   const set = (k, x) => setF({ ...v, [k]: x });
   const save = async () => {
     const body = { ...v };
@@ -38,6 +38,17 @@ export default function AiSettings() {
           O <b>Claude produz</b> (escreve anúncios, roteiros e pesquisas) e o <b>Grok analisa e decide</b> (double check, escolhas, causa raiz) e gera as fotos.
           Os dois não conversam direto: cada chamada começa do zero, só com a ficha do item e o padrão daquela função — a memória fica aqui no app. Cada chamada fica registrada com tokens e custo.
         </p>
+      </div>
+
+      <div className="card pad">
+        <h3 style={{ marginTop: 0 }}>Agentes automáticos</h3>
+        <p className="small" style={{ marginTop: 0 }}>A cada 15 minutos o sistema lê a planilha de Anúncios (pontuação e checklist), os Produtos por canal e as vendas, coloca na fila o que precisa ser feito e o Claude e o Grok trabalham. Você só aprova ou reprova nas telas dos agentes.</p>
+        <div className="row gap wrap">
+          <label className="check"><input type="checkbox" checked={!!v.agents_enabled} disabled={!isAdmin} onChange={(e) => set('agents_enabled', e.target.checked)} /> <b>Agentes ligados</b></label>
+          <label className="small">Máximo de itens trabalhados por dia <input type="number" style={{ width: 80 }} value={v.daily_items} disabled={!isAdmin} onChange={(e) => set('daily_items', e.target.value)} /></label>
+          {isAdmin && <button className="btn sm" onClick={async () => { await api('/agents/run', { method: 'POST' }); toast('Rodando agora — os resultados aparecem em alguns minutos', 'success'); }}>Rodar agora</button>}
+        </div>
+        <p className="muted small" style={{ marginBottom: 0 }}>{data.last_run_at ? `Última rodada: ${fmtDateTime(data.last_run_at)} — ${data.last_run_result || ''}` : 'Ainda não rodou.'}{data.last_scan_at ? ` · Última leitura das contas: ${fmtDateTime(data.last_scan_at)}` : ''}</p>
       </div>
 
       <div className="card pad">

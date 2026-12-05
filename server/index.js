@@ -21,6 +21,7 @@ import { registerOkrs } from './okrs.js';
 import { registerRoutines } from './routines.js';
 import { registerPanel } from './panel.js';
 import { registerGestao, runCoupons } from './gestao.js';
+import { registerAgents, agentsTick } from './agents.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2343,6 +2344,7 @@ async function autoSummarize() {
 }
 setInterval(autoSummarize, 10 * 60 * 1000);
 setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
+setInterval(() => agentsTick(), 15 * 60 * 1000); // agentes: acham o trabalho e produzem; o gestor só aprova
 setTimeout(autoSummarize, 30000);
 
 // ---------- alertas ----------
@@ -2498,6 +2500,7 @@ registerOkrs(app, { requireTab });
 registerRoutines(app, { requireTab });
 registerPanel(app);
 registerGestao(app, { requireTab });
+registerAgents(app, { requireTab });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {
