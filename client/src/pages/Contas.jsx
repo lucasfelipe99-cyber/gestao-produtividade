@@ -391,6 +391,7 @@ function Avaliacoes() {
   return (
     <div>
       <PedirAvaliacao />
+      <DemandasSugeridas />
       <h3>O que o agente marcou</h3>
       <div className="gc-rules small">O agente <b>Avaliar anúncios</b> olha cada anúncio (a planilha e o que está na plataforma) e marca o checklist da página Anúncios: <b>✓</b> feito, <b>M</b> precisa melhorar, <b>N/A</b> não se aplica. Ele <b>nunca troca</b> o que uma pessoa marcou. Se não concordar, desfaça a avaliação.</div>
       {!comMud.length ? <Empty>O agente ainda não marcou nada.</Empty> : (
@@ -472,6 +473,47 @@ function PedirAvaliacao() {
           <p className="small muted" style={{ margin: '6px 12px' }}>{d.agente_ultimo_contato ? `O agente falou com o sistema pela última vez em ${fmtDateTime(d.agente_ultimo_contato)}.` : 'O agente ainda não se conectou — gere a chave dele em Configurações → IA e chaves.'}</p>
         </div>
       )}
+    </div>
+  );
+}
+
+const PRIO = { alta: ['Alta', 'danger'], media: ['Média', ''], baixa: ['Baixa', ''] };
+function DemandasSugeridas() {
+  const [st, setSt] = useState('aguardando');
+  const { data } = useData(`/demand-suggestions?status=${st}`);
+  const [sel, setSel] = useState([]);
+  const decide = async (ids, ok) => {
+    let motivo = null;
+    if (!ok) { motivo = window.prompt('Por que recusar? (opcional)'); if (motivo === null) return; }
+    try { const r = await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok, motivo } }); setSel([]); emitLocal(); toast(ok ? `${r.decididas} demanda(s) enviada(s) para os agentes` : `${r.decididas} recusada(s)`, 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  const list = data || [];
+  const byCli = {}; for (const x of list) (byCli[x.business_name] = byCli[x.business_name] || []).push(x);
+  return (
+    <div>
+      <h3>Demandas sugeridas pelo avaliador</h3>
+      <p className="small muted" style={{ marginTop: -6 }}>O avaliador analisa e sugere o que fazer. Só vira trabalho do agente certo (Criar anúncio, Fotos, Clips, Ads, Promoções) depois que você aprova.</p>
+      <div className="mini-seg gc-views">{[['aguardando', 'Aguardando você'], ['aprovada', 'Aprovadas'], ['recusada', 'Recusadas']].map(([k, l]) => <button key={k} className={st === k ? 'on' : ''} onClick={() => { setSt(k); setSel([]); }}>{l}{k === 'aguardando' && data && st === k ? <b>{list.length}</b> : null}</button>)}</div>
+      {st === 'aguardando' && sel.length > 0 && <div className="row gap" style={{ margin: '6px 0' }}><b className="small">{sel.length} selecionada(s)</b><button className="btn sm primary" onClick={() => decide(sel, true)}>Aprovar selecionadas</button><button className="btn sm" onClick={() => decide(sel, false)}>Recusar selecionadas</button></div>}
+      {!data ? <Loading /> : !list.length ? <Empty>{st === 'aguardando' ? 'Nenhuma demanda esperando aprovação.' : 'Nada aqui.'}</Empty> : Object.entries(byCli).map(([cli, rows]) => (
+        <div key={cli} className="card table-wrap gc-ch">
+          <div className="gc-ch-h"><b>{cli}</b> <span className="muted small">{rows.length} demanda(s)</span></div>
+          <table className="simple">
+            <thead><tr>{st === 'aguardando' && <th><input type="checkbox" checked={rows.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...rows.map((r) => r.id)])] : sel.filter((x) => !rows.some((r) => r.id === x)))} /></th>}<th>Anúncio</th><th>O que melhorar</th><th>Vai para</th><th>Prioridade</th><th>{st === 'aguardando' ? '' : 'Quem decidiu'}</th></tr></thead>
+            <tbody>{rows.map((x) => (
+              <tr key={x.id}>
+                {st === 'aguardando' && <td><input type="checkbox" checked={sel.includes(x.id)} onChange={() => setSel(sel.includes(x.id) ? sel.filter((y) => y !== x.id) : [...sel, x.id])} /></td>}
+                <td className="small"><span className="chan" style={{ background: x.channel_color }}>{x.channel_name}</span> <span className="mono">{x.sku || '—'}</span> <span className="mono muted">{x.ad_code}</span><div className="ellip">{x.title}</div></td>
+                <td className="small"><b>{CK_LABEL[x.item] || x.item}:</b> {x.o_que_melhorar}{x.palavras_chave && <div className="muted">Palavras-chave: {x.palavras_chave}</div>}</td>
+                <td className="small">{x.destino_nome}</td>
+                <td><span className={'tag ' + (PRIO[x.prioridade]?.[1] || '')}>{PRIO[x.prioridade]?.[0] || x.prioridade}</span></td>
+                <td className="nowrap small">{st === 'aguardando' ? <><button className="btn sm" onClick={() => decide([x.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([x.id], true)}>Aprovar</button></> : <>{x.decided_name} · {fmtDateTime(x.decided_at)}{x.motivo && <div className="muted">{x.motivo}</div>}</>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ))}
     </div>
   );
 }

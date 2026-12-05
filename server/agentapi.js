@@ -8,6 +8,7 @@ import { CHECK_KEYS } from './ads.js';
 import { enc, dec } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
+import { channelPairs, seesPair } from './scope.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -44,6 +45,37 @@ async function fecharPedidos(companyId) {
     const st = pr.feitos >= pr.total ? 'concluido' : pr.feitos > 0 ? 'em_andamento' : 'pendente';
     if (st !== e.status) await pool.query(`UPDATE eval_requests SET status=$2, finished_at=${st === 'concluido' ? 'now()' : 'NULL'} WHERE id=$1`, [e.id, st]);
   }
+}
+
+// ---- demandas: o que o avaliador sugere vira trabalho do agente certo quando o gestor aprova ----
+const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra'].includes(k) ? 'foto' : k === 'video' ? 'clip' : ['ads', 'afiliados'].includes(k) ? 'ads'
+  : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : 'anuncio');
+const DESTINO_NOME = { anuncio: 'Criar anúncio', foto: 'Fotos', clip: 'Clips', ads: 'Ads', promo: 'Promoções e cupons' };
+const FUNC_DA_TAB = { anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads' };
+async function criarDemanda(sg, quem) {
+  const ad = await one('SELECT * FROM ads WHERE id=$1', [sg.ad_id]);
+  if (!ad) throw new HttpError(404, 'Anúncio não existe mais');
+  const tab = sg.destino;
+  const STAGE = { anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
+  const m = { item: sg.item, o_que_melhorar: sg.o_que_melhorar, prioridade: sg.prioridade, palavras_chave: sg.palavras_chave };
+  const aberto = await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
+  const h = hist(quem, `Demanda aprovada (sugerida por ${sg.agent_name || 'Avaliar anúncios'}): ${sg.item}: ${sg.o_que_melhorar.slice(0, 200)}`);
+  let id;
+  if (aberto) {
+    const d = aberto.data || {};
+    const melhorias = [...(d.melhorias || []), m];
+    const dados = { melhorias, fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: melhorias.map((x) => `${x.item}: ${x.o_que_melhorar}`).join(' | ').slice(0, 1500) };
+    if (tab === 'foto') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
+    if (tab === 'anuncio') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
+    await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(dados), h]);
+    id = aberto.id;
+  } else {
+    const dados = { melhorias: [m], fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: `${m.item}: ${m.o_que_melhorar}`, faltam: [{ k: sg.item, l: sg.item }] };
+    id = (await one(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [ad.company_id, tab, tab === 'anuncio' ? 'melhorar' : tab === 'foto' ? 'fotos' : tab === 'clip' ? 'clip' : tab === 'promo' ? 'promocao' : 'ads', ad.business_id, ad.channel_id, ad.id, ad.sku, ad.title || ad.sku || '', STAGE[tab], JSON.stringify(dados), h])).id;
+  }
+  avisarAgente(ad.company_id, FUNC_DA_TAB[tab], { novos_na_fila: 1, cliente_id: ad.business_id, item: id }).catch(() => {});
+  return id;
 }
 
 // ---- aviso para o agente (webhook): quando entra trabalho, o sistema chama o endereço dele ----
@@ -236,30 +268,19 @@ export function registerAgentApi(app) {
     const notas = [req.body?.notas, ...(Array.isArray(req.body?.melhorias) ? req.body.melhorias.slice(0, 30).map((m) => m?.item && (m.o_que_melhorar || m.melhoria) ? `${m.item}: ${m.o_que_melhorar || m.melhoria}` : null) : [])].filter(Boolean).join(' · ').slice(0, 4000) || null;
     const ev = await one('INSERT INTO ad_evaluations (company_id, ad_id, key_id, agent_name, changes, notes, skipped) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
       [ad.company_id, ad.id, req.agent.id, req.agent.name, JSON.stringify(changes), notas, JSON.stringify(skipped)]);
-    // pontos de melhoria: vão para a fila do agente certo (o Claude melhora usando a JoomPulse e você aprova)
-    const melhorias = Array.isArray(req.body?.melhorias) ? req.body.melhorias.slice(0, 30) : [];
+    // pontos de melhoria viram SUGESTÕES de demanda: só entram na fila dos outros agentes depois que o gestor aprova
     let filas = 0;
-    const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra'].includes(k) ? 'foto' : k === 'video' ? 'clip' : ['ads', 'afiliados'].includes(k) ? 'ads'
-      : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : 'anuncio');
-    const STAGE = { anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
-    const porTab = {};
-    for (const m of melhorias) {
+    for (const m of (Array.isArray(req.body?.melhorias) ? req.body.melhorias.slice(0, 30) : [])) {
       const k = String(m?.item || '').trim(); const txt = String(m?.o_que_melhorar || m?.melhoria || '').trim().slice(0, 1000);
       if (!k || !txt) continue;
-      (porTab[TAB_DE(k)] = porTab[TAB_DE(k)] || []).push({ item: k, o_que_melhorar: txt, prioridade: ['alta', 'media', 'baixa'].includes(m.prioridade) ? m.prioridade : 'media', palavras_chave: m.palavras_chave ? String(m.palavras_chave).slice(0, 500) : null });
-    }
-    for (const [tab, list] of Object.entries(porTab)) {
-      const aberto = await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
-      const dados = { melhorias: list, fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: list.map((x) => `${x.item}: ${x.o_que_melhorar}`).join(' | ').slice(0, 1500) };
-      if (tab === 'foto') dados.faltam = list.map((x) => ({ k: x.item, l: x.item }));
-      if (aberto) await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(dados), hist(req.agent.who, `Pontos de melhoria: ${dados.contexto.slice(0, 300)}`)]);
-      else await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-        [ad.company_id, tab, tab === 'anuncio' ? 'melhorar' : tab === 'foto' ? 'fotos' : tab === 'clip' ? 'clip' : tab === 'promo' ? 'promocao' : 'ads', ad.business_id, ad.channel_id, ad.id, ad.sku, ad.title || ad.sku || '', STAGE[tab], JSON.stringify(dados), hist(req.agent.who, `Pontos de melhoria: ${dados.contexto.slice(0, 300)}`)]);
+      await pool.query(`INSERT INTO demand_suggestions (company_id, ad_id, business_id, channel_id, evaluation_id, item, destino, o_que_melhorar, prioridade, palavras_chave, agent_name)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, [ad.company_id, ad.id, ad.business_id, ad.channel_id, ev.id, k, TAB_DE(k), txt,
+        ['alta', 'media', 'baixa'].includes(m.prioridade) ? m.prioridade : 'media', m.palavras_chave ? String(m.palavras_chave).slice(0, 500) : null, req.agent.name]);
       filas++;
     }
     await fecharPedidos(ad.company_id);
     broadcast(ad.company_id, { type: changes.length ? 'ads' : 'gc' });
-    res.json({ ok: true, avaliacao: ev.id, melhorias_na_fila: filas, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
+    res.json({ ok: true, avaliacao: ev.id, demandas_sugeridas: filas, aviso: filas ? 'As demandas sugeridas aguardam a aprovação do gestor antes de ir para os outros agentes' : undefined, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
   }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
 }
@@ -312,6 +333,30 @@ export function registerAgentKeys(app, { adminOnly }) {
       [parseInt(req.params.id, 10) || 0, req.user.company_id, req.user.id]);
     broadcast(req.user.company_id, { type: 'gc' });
     res.json({ ok: true });
+  }));
+  app.get('/api/demand-suggestions', wrap(async (req, res) => {
+    const u = req.user; const pairs = await channelPairs(u);
+    const st = ['aguardando', 'aprovada', 'recusada'].includes(req.query.status) ? req.query.status : 'aguardando';
+    const rows = await Q(`SELECT s.*, a.sku, a.ad_code, a.title, b.name AS business_name, c.name AS channel_name, c.color AS channel_color, us.name AS decided_name
+      FROM demand_suggestions s JOIN ads a ON a.id=s.ad_id JOIN businesses b ON b.id=s.business_id LEFT JOIN channels c ON c.id=s.channel_id LEFT JOIN users us ON us.id=s.decided_by
+      WHERE s.company_id=$1 AND s.status=$2 ORDER BY CASE s.prioridade WHEN 'alta' THEN 0 WHEN 'media' THEN 1 ELSE 2 END, s.id DESC LIMIT 1000`, [u.company_id, st]);
+    res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id)).map((r) => ({ ...r, destino_nome: DESTINO_NOME[r.destino] || r.destino })));
+  }));
+  app.post('/api/demand-suggestions/decide', wrap(async (req, res) => {
+    const u = req.user; if (u.role === 'client') throw new HttpError(403, 'Sem permissão');
+    const pairs = await channelPairs(u);
+    const ids = [...new Set((req.body?.ids || []).map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 500);
+    const ok = !!req.body?.ok; const motivo = req.body?.motivo ? String(req.body.motivo).slice(0, 500) : null;
+    let n = 0;
+    for (const id of ids) {
+      const sg = await one(`SELECT * FROM demand_suggestions WHERE id=$1 AND company_id=$2 AND status='aguardando'`, [id, u.company_id]);
+      if (!sg || !seesPair(pairs, u, sg.business_id, sg.channel_id)) continue;
+      const gid = ok ? await criarDemanda(sg, u.name) : null;
+      await pool.query('UPDATE demand_suggestions SET status=$2, motivo=$3, decided_by=$4, decided_at=now(), gc_item_id=$5 WHERE id=$1', [id, ok ? 'aprovada' : 'recusada', motivo, u.id, gid]);
+      n++;
+    }
+    broadcast(u.company_id, { type: 'gc' });
+    res.json({ ok: true, decididas: n });
   }));
   app.get('/api/ad-evaluations', wrap(async (req, res) => {
     const u = req.user;

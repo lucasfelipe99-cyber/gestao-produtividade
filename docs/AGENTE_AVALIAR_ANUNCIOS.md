@@ -87,7 +87,7 @@ Para **cada M** (e para pendências importantes que dá para resolver), mande um
 - `prioridade`: `alta` (curva A ou item que derruba a conversão), `media` ou `baixa`.
 - `palavras_chave` (opcional): termos que o Claude deve validar na JoomPulse.
 
-O sistema manda cada ponto para a fila do agente certo:
+Cada ponto de melhoria vira uma **demanda sugerida**. Ela **só vai para o outro agente depois que o gestor aprovar**, uma por uma ou várias de uma vez, em Agentes → Avaliar anúncios → Demandas sugeridas. Depois de aprovada, vai para a fila do agente certo:
 - **Título, descrição, ficha, categoria e No ar** → Criar anúncio. O Claude reescreve usando a JoomPulse: palavras mais buscadas, concorrentes e atributos da categoria.
 - **Fotos** → Fotos.
 - **Vídeo** → Clips.
@@ -164,7 +164,7 @@ Envia a avaliação de um anúncio.
 ```
 Resposta:
 ```json
-{ "ok": true, "avaliacao": 3, "melhorias_na_fila": 2, "mudou": [{ "item": "titulo", "para": "m" }], "ignorados": [{ "k": "capa", "motivo": "marcado por uma pessoa" }] }
+{ "ok": true, "avaliacao": 3, "demandas_sugeridas": 2, "mudou": [{ "item": "titulo", "para": "m" }], "ignorados": [{ "k": "capa", "motivo": "marcado por uma pessoa" }] }
 ```
 `cliente_id` é obrigatório e precisa ser o cliente do anúncio. Mande só os itens que você avaliou; os que não estão no `checks` ficam como estão.
 
@@ -196,4 +196,5 @@ Resposta:
 
 - **Agentes → Avaliar anúncios:** os pedidos com o andamento e tudo o que você marcou, com suas notas. O gestor pode **desfazer** qualquer avaliação.
 - **Página Anúncios:** os quadradinhos preenchidos, e ao passar o mouse aparece "por Agente Avaliar anúncios".
-- **Agentes → Criar anúncio, Fotos, Clips, Ads e Promoções:** os seus pontos de melhoria, esperando o Claude trabalhar e o gestor aprovar.
+- **Agentes → Avaliar anúncios → Demandas sugeridas:** os seus pontos de melhoria, esperando o gestor aprovar ou recusar.
+- **Agentes → Criar anúncio, Fotos, Clips, Ads e Promoções:** as demandas que o gestor aprovou, para o agente de cada área trabalhar.

@@ -1018,3 +1018,17 @@ CREATE TABLE IF NOT EXISTS agent_webhooks (
   updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (company_id, func)
 );
+
+-- v50: demandas sugeridas pelo agente Avaliar anúncios — só viram trabalho dos outros agentes depois que o gestor aprova
+CREATE TABLE IF NOT EXISTS demand_suggestions (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  ad_id INT NOT NULL REFERENCES ads(id) ON DELETE CASCADE,
+  business_id INT NOT NULL, channel_id INT,
+  evaluation_id INT REFERENCES ad_evaluations(id) ON DELETE SET NULL,
+  item TEXT NOT NULL, destino TEXT NOT NULL, o_que_melhorar TEXT NOT NULL, prioridade TEXT NOT NULL DEFAULT 'media', palavras_chave TEXT,
+  agent_name TEXT, status TEXT NOT NULL DEFAULT 'aguardando', motivo TEXT,
+  decided_by INT REFERENCES users(id) ON DELETE SET NULL, decided_at TIMESTAMPTZ, gc_item_id INT REFERENCES gc_items(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS demand_suggestions_company ON demand_suggestions (company_id, status);
