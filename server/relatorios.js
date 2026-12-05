@@ -1,0 +1,201 @@
+// Ligação com o Relatório de Vendas: lá estão as APIs dos marketplaces (Mercado Livre, Shopee, Magalu).
+// O Gestão lê os anúncios de cada conta e, nesta etapa, só SIMULA o envio (modo teste) — nada muda na plataforma.
+// Variáveis no Render do Gestão: RELATORIOS_URL e RELATORIOS_TOKEN (o token cadastrado em AGENTES_TOKENS do Relatório).
+import { pool, broadcast } from './db.js';
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const Q = async (sql, p) => (await pool.query(sql, p)).rows;
+const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const BASE = () => (process.env.RELATORIOS_URL || 'https://relatorios-vendas.onrender.com').replace(/\/+$/, '');
+export const rvEnabled = () => (process.env.RELATORIOS_TOKEN || '').trim().length >= 32;
+const norm = (t) => String(t || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// canal do Gestão → canal do Relatório
+export function rvCanal(name) {
+  const n = norm(name);
+  if (n.includes('mercado') || n === 'ml' || n.includes('meli')) return 'mercadolivre';
+  if (n.includes('shopee')) return 'shopee';
+  if (n.includes('magalu') || n.includes('magazine')) return 'magalu';
+  if (n.includes('tiktok')) return 'tiktokshop';
+  if (n.includes('amazon')) return 'amazon';
+  if (n.includes('casasbahia') || n.includes('viavarejo')) return 'viavarejo';
+  if (n.includes('madeira')) return 'madeiramadeira';
+  if (n.includes('temu')) return 'temu';
+  return null;
+}
+export const COM_API = ['mercadolivre', 'shopee', 'magalu'];
+
+async function rv(method, path, body, timeout = 300000) {
+  if (!rvEnabled()) throw new HttpError(400, 'A ligação com o Relatório de Vendas não está configurada (RELATORIOS_TOKEN no Render).');
+  let res;
+  try {
+    res = await fetch(`${BASE()}/api/agente/v1${path}`, {
+      method, headers: { Authorization: `Bearer ${process.env.RELATORIOS_TOKEN.trim()}`, 'content-type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeout),
+    });
+  } catch (e) { throw new HttpError(502, `Relatório de Vendas sem resposta (${e.message})`); }
+  const j = await res.json().catch(() => ({}));
+  if (res.status === 401) throw new HttpError(502, 'O Relatório de Vendas recusou o token (confira RELATORIOS_TOKEN e AGENTES_TOKENS).');
+  if (!res.ok && !j.erro) throw new HttpError(502, `Relatório de Vendas respondeu ${res.status}`);
+  return j;
+}
+
+// avaliação automática do que está na plataforma
+export function avaliar(l, canal) {
+  const p = [];
+  if ((l.fotos || []).length < 6) p.push(`${(l.fotos || []).length} foto(s) — o ideal é 6 ou mais`);
+  if (!l.video) p.push('Sem vídeo/clip');
+  if (canal === 'mercadolivre' && (l.titulo || '').length > 60) p.push('Título acima de 60 caracteres');
+  if ((l.titulo || '').length < 25) p.push('Título curto');
+  if (!l.sku) p.push('Sem SKU');
+  if (l.status && !['active', 'NORMAL', 'ativo'].includes(l.status)) p.push(`Status: ${l.status}`);
+  return { problemas: p, nota: Math.max(0, 100 - p.length * 15) };
+}
+
+let catCache = null;
+async function catalogo(force) {
+  if (!force && catCache && Date.now() - catCache.at < 10 * 60000) return catCache.data;
+  const j = await rv('POST', '/catalogo', {});
+  catCache = { at: Date.now(), data: j };
+  return j;
+}
+
+export async function syncAccount(acc) {
+  const j = await rv('POST', '/anuncios', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, atualizar: true });
+  if (!j.ok) {
+    await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=$2 WHERE id=$1', [acc.id, String(j.erro || 'erro').slice(0, 500)]);
+    return { ok: false, erro: j.erro };
+  }
+  const seen = [];
+  for (const l of j.itens || []) {
+    if (!l.id) continue;
+    seen.push(String(l.id));
+    await pool.query(`INSERT INTO platform_listings (company_id, account_id, business_id, channel_id, item_id, sku, title, price, status, photos, photo_urls, has_video, link, data, avaliacao, last_seen, removed_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),NULL)
+      ON CONFLICT (account_id, item_id) DO UPDATE SET sku=EXCLUDED.sku, title=EXCLUDED.title, price=EXCLUDED.price, status=EXCLUDED.status, photos=EXCLUDED.photos,
+        photo_urls=EXCLUDED.photo_urls, has_video=EXCLUDED.has_video, link=EXCLUDED.link, data=EXCLUDED.data, avaliacao=EXCLUDED.avaliacao, last_seen=now(), removed_at=NULL`,
+    [acc.company_id, acc.id, acc.business_id, acc.channel_id, String(l.id), l.sku || null, l.titulo || null, Number.isFinite(Number(l.preco)) ? Number(l.preco) : null, l.status || null,
+      (l.fotos || []).length, JSON.stringify((l.fotos || []).slice(0, 20)), !!l.video, l.link || null,
+      JSON.stringify({ estoque: l.estoque, vendidos: l.vendidos, tipo: l.tipo, catalogo: l.catalogo, categoria: l.categoria, variacoes: l.variacoes }), JSON.stringify(avaliar(l, acc.rv_canal))]);
+  }
+  // o que sumiu da plataforma fica marcado (não é apagado)
+  await pool.query('UPDATE platform_listings SET removed_at=now() WHERE account_id=$1 AND removed_at IS NULL AND NOT (item_id = ANY($2::text[]))', [acc.id, seen]);
+  await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=NULL, rv_count=$2 WHERE id=$1', [acc.id, seen.length]);
+  return { ok: true, total: seen.length };
+}
+
+export async function syncCompany(companyId, accountId) {
+  const accs = await Q(`SELECT * FROM mkt_accounts WHERE company_id=$1 AND active AND rv_conta IS NOT NULL AND rv_canal = ANY($2) ${accountId ? 'AND id=$3' : ''} ORDER BY id`,
+    accountId ? [companyId, COM_API, accountId] : [companyId, COM_API]);
+  const out = [];
+  for (const a of accs) {
+    try { out.push({ account_id: a.id, ...(await syncAccount(a)) }); } catch (e) {
+      await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=$2 WHERE id=$1', [a.id, e.message.slice(0, 500)]);
+      out.push({ account_id: a.id, ok: false, erro: e.message });
+    }
+  }
+  broadcast(companyId, { type: 'gc' });
+  return out;
+}
+
+// modo teste: o que mudaria na plataforma com o que foi aprovado
+export async function simulateItem(itemId) {
+  const it = await one(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [itemId]);
+  if (!it) return null;
+  const acc = it.account_id ? await one('SELECT * FROM mkt_accounts WHERE id=$1', [it.account_id])
+    : await one('SELECT * FROM mkt_accounts WHERE business_id=$1 AND channel_id=$2 AND active AND rv_conta IS NOT NULL ORDER BY position, id LIMIT 1', [it.business_id, it.channel_id]);
+  const hist = (what) => JSON.stringify([{ at: new Date().toISOString(), by: 'Relatório de Vendas (teste)', what }]);
+  let r;
+  if (!rvEnabled()) r = { ok: false, erro: 'Ligação com o Relatório de Vendas não configurada' };
+  else if (!acc?.rv_conta) r = { ok: false, erro: 'A conta deste canal ainda não está ligada ao Relatório de Vendas (Configurações → Integrações)' };
+  else if (!COM_API.includes(acc.rv_canal)) r = { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir anúncio fica manual' };
+  else {
+    const d = it.data || {};
+    const dados = {};
+    if (d.draft?.titulo) dados.titulo = d.draft.titulo;
+    if (d.draft?.descricao) dados.descricao = d.draft.descricao;
+    const files = await Q(`SELECT id FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id]);
+    if (files.length) dados.fotos = files.map((f) => `gestao://foto/${f.id}`);
+    try {
+      r = await rv('POST', '/anuncios/simular', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, item_id: it.ad_code || null, acao: it.ad_code ? 'alterar' : 'criar', dados }, 120000);
+    } catch (e) { r = { ok: false, erro: e.message }; }
+  }
+  const envio = { teste: true, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, mudaria: r.mudaria || [], avisos: r.avisos || [], link: r.link || null };
+  await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1',
+    [it.id, JSON.stringify({ envio }), hist(r.ok ? `Teste de envio: mudaria ${envio.mudaria.map((m) => m.campo).join(', ') || 'nada'} (nada foi enviado)` : `Teste de envio não rodou: ${envio.erro}`)]);
+  broadcast(it.company_id, { type: 'gc' });
+  return envio;
+}
+
+export function registerRelatorios(app, { adminOnly }) {
+  app.get('/api/rv/status', adminOnly, wrap(async (req, res) => {
+    const accs = await Q(`SELECT m.id, m.business_id, b.name AS business_name, m.channel_id, c.name AS channel_name, m.name, m.rv_cliente, m.rv_conta, m.rv_canal,
+        m.rv_sync_at, m.rv_sync_error, m.rv_count, m.rv_envio_real
+      FROM mkt_accounts m JOIN businesses b ON b.id=m.business_id AND NOT b.archived JOIN channels c ON c.id=m.channel_id
+      WHERE m.company_id=$1 AND m.active ORDER BY b.name, c.name, m.position, m.name`, [req.user.company_id]);
+    let cat = null, erro = null;
+    if (rvEnabled()) { try { cat = await catalogo(req.query.atualizar === '1'); } catch (e) { erro = e.message; } }
+    res.json({ enabled: rvEnabled(), url: BASE(), erro, catalogo: cat, com_api: COM_API, contas: accs.map((a) => ({ ...a, canal_rv: rvCanal(a.channel_name) })) });
+  }));
+  // liga uma conta do Gestão a uma conta do Relatório
+  app.put('/api/rv/link/:id', adminOnly, wrap(async (req, res) => {
+    const acc = await one('SELECT m.*, c.name AS channel_name FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id WHERE m.id=$1 AND m.company_id=$2', [parseInt(req.params.id, 10) || 0, req.user.company_id]);
+    if (!acc) throw new HttpError(404, 'Conta não encontrada');
+    const b = req.body || {};
+    const cliente = b.rv_cliente ? String(b.rv_cliente).slice(0, 120) : null;
+    const conta = cliente && b.rv_conta ? String(b.rv_conta).slice(0, 120) : null;
+    await pool.query('UPDATE mkt_accounts SET rv_cliente=$2, rv_conta=$3, rv_canal=$4 WHERE id=$1', [acc.id, cliente, conta, conta ? rvCanal(acc.channel_name) : null]);
+    res.json({ ok: true });
+  }));
+  // liga sozinho pelo nome (cliente e conta iguais nos dois sistemas); não mexe no que já está ligado
+  app.post('/api/rv/auto-link', adminOnly, wrap(async (req, res) => {
+    const cat = await catalogo(true);
+    const accs = await Q(`SELECT m.*, b.name AS business_name, c.name AS channel_name FROM mkt_accounts m JOIN businesses b ON b.id=m.business_id JOIN channels c ON c.id=m.channel_id
+      WHERE m.company_id=$1 AND m.active AND m.rv_conta IS NULL`, [req.user.company_id]);
+    let n = 0;
+    for (const a of accs) {
+      const canal = rvCanal(a.channel_name); if (!canal) continue;
+      const cli = (cat.clientes || []).find((c) => norm(c.nome) === norm(a.business_name) || norm(c.id) === norm(a.business_name));
+      if (!cli) continue;
+      const contas = (cli.contas || []).filter((x) => (x.canais || []).includes(canal));
+      const conta = contas.find((x) => norm(x.nome) === norm(a.name)) || (contas.length === 1 ? contas[0] : null);
+      if (!conta) continue;
+      await pool.query('UPDATE mkt_accounts SET rv_cliente=$2, rv_conta=$3, rv_canal=$4 WHERE id=$1', [a.id, cli.id, conta.id, canal]); n++;
+    }
+    res.json({ ok: true, ligadas: n });
+  }));
+  app.post('/api/rv/sync', adminOnly, wrap(async (req, res) => {
+    const accountId = parseInt(req.body?.account_id, 10) || null;
+    res.json({ ok: true, resultado: await syncCompany(req.user.company_id, accountId) });
+  }));
+  app.post('/api/rv/simular/:itemId', adminOnly, wrap(async (req, res) => {
+    const it = await one('SELECT id FROM gc_items WHERE id=$1 AND company_id=$2', [parseInt(req.params.itemId, 10) || 0, req.user.company_id]);
+    if (!it) throw new HttpError(404, 'Item não encontrado');
+    res.json({ ok: true, envio: await simulateItem(it.id) });
+  }));
+  // anúncios lidos da plataforma (para a tela e para conferir)
+  app.get('/api/rv/listings', wrap(async (req, res) => {
+    const u = req.user;
+    const bid = parseInt(req.query.business, 10) || null;
+    const rows = await Q(`SELECT l.id, l.account_id, m.name AS account_name, l.business_id, l.channel_id, c.name AS channel_name, l.item_id, l.sku, l.title, l.price, l.status,
+        l.photos, l.has_video, l.link, l.avaliacao, l.last_seen, l.removed_at
+      FROM platform_listings l JOIN mkt_accounts m ON m.id=l.account_id JOIN channels c ON c.id=l.channel_id
+      WHERE l.company_id=$1 ${bid ? 'AND l.business_id=$2' : ''} ORDER BY l.business_id, c.name, l.title LIMIT 5000`, bid ? [u.company_id, bid] : [u.company_id]);
+    res.json(rows.filter((r) => !u.scope || u.scope.includes(r.business_id)));
+  }));
+}
+
+// leitura automática: toda madrugada (3h) relê os anúncios das contas ligadas
+let lastDay = null;
+export async function rvTick() {
+  if (!rvEnabled()) return;
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
+  const day = now.toISOString().slice(0, 10);
+  if (now.getHours() !== 3 || lastDay === day) return;
+  lastDay = day;
+  for (const c of await Q('SELECT DISTINCT company_id FROM mkt_accounts WHERE rv_conta IS NOT NULL')) {
+    try { const r = await syncCompany(c.company_id); console.log('[relatorios] anúncios lidos:', r.map((x) => `${x.account_id}:${x.ok ? x.total : 'erro'}`).join(' ')); }
+    catch (e) { console.error('[relatorios]', e.message); }
+  }
+}

@@ -19,6 +19,7 @@ import { registerPanel } from './panel.js';
 import { registerGestao, runCoupons } from './gestao.js';
 import { registerAgents, agentsTick } from './agents.js';
 import { registerAgentApi, registerAgentKeys } from './agentapi.js';
+import { registerRelatorios, rvTick } from './relatorios.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2121,7 +2122,8 @@ const noteDay = async (db, noteId) => (await db.query(`SELECT to_char(${localDay
 
 
 setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
-setInterval(() => agentsTick(), 15 * 60 * 1000); // agentes: acham o trabalho e produzem; o gestor só aprova
+setInterval(() => agentsTick(), 15 * 60 * 1000);
+setInterval(() => rvTick().catch((e) => console.error('[relatorios]', e.message)), 10 * 60 * 1000); // anúncios das plataformas: toda madrugada // agentes: acham o trabalho e produzem; o gestor só aprova
 
 // ---------- alertas ----------
 app.get('/api/alerts', wrap(async (req, res) => {
@@ -2187,6 +2189,7 @@ registerPanel(app);
 registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
 registerAgentKeys(app, { adminOnly });
+registerRelatorios(app, { adminOnly });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {

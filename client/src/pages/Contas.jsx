@@ -116,6 +116,24 @@ function AgentList({ tab, cols, Detail, title }) {
     </div>
   );
 }
+function EnvioTeste({ it }) {
+  const { isAdmin } = useApp();
+  const e = it.data?.envio;
+  if (!e && !['aprovado', 'no_ar'].includes(it.stage)) return null;
+  const refazer = async () => { try { await api(`/rv/simular/${it.id}`, { method: 'POST' }); emitLocal(); toast('Teste refeito', 'success'); } catch (er) { toast(er.message, 'error'); } };
+  return (
+    <div className="gc-live small" style={{ marginTop: 10 }}>
+      <b>Envio à plataforma — modo teste</b> <span className="muted">(nada foi enviado)</span>
+      {!e ? <div className="muted">Ainda não testado.</div> : !e.ok ? <div style={{ color: '#c4273f' }}>{e.erro}</div> : (
+        <>{e.mudaria.length ? <ul style={{ margin: '4px 0' }}>{e.mudaria.map((m, k) => <li key={k}><b>{m.campo}:</b> {m.de == null ? '—' : String(m.de).slice(0, 120)} → {String(m.para ?? '').slice(0, 160)}</li>)}</ul> : <div>Nada mudaria.</div>}
+          {e.avisos.map((a, k) => <div key={k} className="muted">• {a}</div>)}
+          {e.link && <div><a href={e.link} target="_blank" rel="noreferrer">ver anúncio na plataforma</a></div>}
+          <div className="muted">{fmtDateTime(e.em)}</div></>
+      )}
+      {isAdmin && <button className="link small" onClick={refazer}>refazer teste</button>}
+    </div>
+  );
+}
 function History({ h }) {
   return <details className="small gc-hist" open><summary>O que aconteceu ({(h || []).length})</summary>{[...(h || [])].reverse().map((x, k) => <div key={k}><span className="muted">{fmtDateTime(x.at)} · {x.by}</span> — {x.what}</div>)}</details>;
 }
@@ -138,6 +156,7 @@ function AnuncioDetail({ it, onClose }) {
         {d.draft.variacoes?.length > 0 && <p className="small"><b>Variações:</b> {JSON.stringify(d.draft.variacoes)}</p>}
         {d.regras?.length > 0 && <p className="small" style={{ color: '#c4273f' }}>Regras: {d.regras.join('; ')}</p>}
       </>) : <p className="muted small">O Claude ainda não escreveu este anúncio.</p>}
+      <EnvioTeste it={it} />
       <History h={it.history} />
     </Modal>
   );
@@ -156,6 +175,7 @@ function FotoDetail({ it, onClose }) {
           </div>
         ))}
       </div>
+      <EnvioTeste it={it} />
       <History h={it.history} />
     </Modal>
   );

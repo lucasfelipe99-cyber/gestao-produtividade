@@ -4,6 +4,7 @@ import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
+import { simulateItem } from './relatorios.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -52,6 +53,9 @@ export async function scanCompany(companyId) {
     WHERE a.company_id=$1 AND NOT a.archived`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));
+  // o que já foi resolvido nos últimos 30 dias não volta para a fila (no modo teste a plataforma ainda não mudou)
+  for (const r of await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND tab <> 'ads' AND stage = ANY($2::text[]) AND updated_at > now() - interval '30 days'`, [companyId, FINAL]))
+    open.add(r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`);
   let created = 0;
   const add = async (tab, kind, a, stage, data, title) => {
     const key = a.id ? `${tab}:a${a.id}` : `${tab}:${a.business_id}:${a.channel_id}:${(a.sku || '').toLowerCase()}`;
@@ -71,11 +75,23 @@ export async function scanCompany(companyId) {
     // promoção ou cupom pendentes → o app calcula a margem e o Grok escolhe
     if (a.ad_code && (pending(a, 'promocao') || pending(a, 'cupom'))) await add('promo', 'promocao', a, 'calcular', { faltam: ['promocao', 'cupom'].filter((k) => pending(a, k)) }, null);
   }
+  // o que está na plataforma (lido pelo Relatório de Vendas): avaliação automática do anúncio real
+  const plat = await Q(`SELECT l.*, a.id AS ad_id FROM platform_listings l
+    LEFT JOIN ads a ON a.account_id=l.account_id AND lower(a.ad_code)=lower(l.item_id) AND NOT a.archived
+    WHERE l.company_id=$1 AND l.removed_at IS NULL`, [companyId]);
+  const adById0 = new Map(ads.map((a) => [a.id, a]));
+  for (const l of plat) {
+    const a = l.ad_id && adById0.get(l.ad_id); if (!a) continue;
+    if (l.photos < 6) await add('foto', 'fotos', a, 'roteiro', { faltam: PHOTO.slice(Math.max(0, l.photos)).map(([k, lb]) => ({ k, l: lb })), plataforma: { fotos: l.photos } }, null);
+    if (!l.has_video) await add('clip', 'clip', a, 'pesquisa', { plataforma: { video: false } }, null);
+  }
   // produtos que estão no ar num canal e não existem em outro (Produtos por canal) → o Grok confere se falta mesmo
   const chOf = {};
   for (const r of await Q('SELECT DISTINCT business_id, channel_id FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id AND NOT c.archived WHERE m.company_id=$1 AND m.active', [companyId])) (chOf[r.business_id] = chOf[r.business_id] || new Set()).add(r.channel_id);
   const bySku = new Map();
   for (const a of ads) { if (!a.sku?.trim()) continue; const k = `${a.business_id}|${a.sku.trim().toLowerCase()}`; const m = bySku.get(k) || { live: [], any: new Set() }; m.any.add(a.channel_id); if (a.ad_code) m.live.push(a); bySku.set(k, m); }
+  // os anúncios reais da plataforma também contam (um SKU no ar no ML e ausente na Shopee, por exemplo)
+  for (const l of plat) { if (!l.sku?.trim()) continue; const k = `${l.business_id}|${l.sku.trim().toLowerCase()}`; const m = bySku.get(k) || { live: [], any: new Set() }; m.any.add(l.channel_id); m.live.push({ id: null, business_id: l.business_id, channel_id: l.channel_id, sku: l.sku, title: l.title }); bySku.set(k, m); }
   let gaps = 0;
   for (const [k, m] of bySku) {
     if (!m.live.length || gaps >= 300) continue;
@@ -350,6 +366,8 @@ export function registerAgents(app, { requireTab }) {
         [u.company_id, it.business_id, it.channel_id, it.sku, it.title, JSON.stringify({ contexto: JSON.stringify(it.data).slice(0, 1500) }), hist(u.name, 'Oportunidade aprovada'), u.id]);
     } else throw new HttpError(400, 'Item inválido');
     await push(it.id, u.name, what, set);
+    // aprovado → teste de envio pelo Relatório de Vendas (modo teste: nada muda na plataforma)
+    if (ok && set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
     done(u); res.json({ ok: true });
   }));
 

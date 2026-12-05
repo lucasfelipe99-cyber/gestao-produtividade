@@ -963,3 +963,25 @@ CREATE TABLE IF NOT EXISTS agent_keys (
   last_used_at TIMESTAMPTZ, uses INT NOT NULL DEFAULT 0, revoked_at TIMESTAMPTZ, revoked_by INT REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS agent_keys_company ON agent_keys (company_id);
+
+-- v46: ligação com o Relatório de Vendas (APIs dos marketplaces). Só acrescenta colunas e tabelas; nada é apagado.
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_cliente TEXT;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_conta TEXT;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_canal TEXT;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_sync_at TIMESTAMPTZ;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_sync_error TEXT;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_count INT;
+ALTER TABLE mkt_accounts ADD COLUMN IF NOT EXISTS rv_envio_real BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE TABLE IF NOT EXISTS platform_listings (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  account_id INT NOT NULL REFERENCES mkt_accounts(id) ON DELETE CASCADE,
+  business_id INT NOT NULL, channel_id INT NOT NULL,
+  item_id TEXT NOT NULL, sku TEXT, title TEXT, price NUMERIC(14,2), status TEXT,
+  photos INT NOT NULL DEFAULT 0, photo_urls JSONB NOT NULL DEFAULT '[]', has_video BOOLEAN NOT NULL DEFAULT FALSE,
+  link TEXT, data JSONB NOT NULL DEFAULT '{}', avaliacao JSONB NOT NULL DEFAULT '{}',
+  first_seen TIMESTAMPTZ NOT NULL DEFAULT now(), last_seen TIMESTAMPTZ NOT NULL DEFAULT now(), removed_at TIMESTAMPTZ,
+  UNIQUE (account_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS platform_listings_biz ON platform_listings (company_id, business_id, channel_id);
+CREATE INDEX IF NOT EXISTS platform_listings_sku ON platform_listings (business_id, lower(sku));
