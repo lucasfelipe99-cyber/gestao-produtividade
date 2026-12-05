@@ -1,4 +1,4 @@
-// Configurações → IA: chaves das APIs do Claude e do Grok, modelos, preços, limite mensal, padrões (.md) de cada função e custo do mês
+// Agentes → Chaves e custos: conexão dos agentes externos (chaves geradas pelo app), chaves do Claude/Grok no Render, modelos, preços, limite e custo do mês
 import React, { useState } from 'react';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Loading, Modal } from '../ui.jsx';
@@ -11,15 +11,12 @@ export default function AiSettings() {
   const { data } = useData('/ai/settings');
   const usage = useData('/ai/usage');
   const [f, setF] = useState(null);
-  const [edit, setEdit] = useState(null);
   const [testing, setTesting] = useState(false);
   if (!data) return <Loading />;
-  const v = f || { anthropic_key: '', xai_key: '', claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, monthly_limit_usd: data.monthly_limit_usd ?? '', agents_enabled: data.agents_enabled, daily_items: data.daily_items };
+  const v = f || { claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, monthly_limit_usd: data.monthly_limit_usd ?? '', agents_enabled: data.agents_enabled, daily_items: data.daily_items };
   const set = (k, x) => setF({ ...v, [k]: x });
   const save = async () => {
     const body = { ...v };
-    if (!body.anthropic_key) delete body.anthropic_key;
-    if (!body.xai_key) delete body.xai_key;
     try { await api('/ai/settings', { method: 'PUT', body }); setF(null); emitLocal(); toast('Configuração de IA salva', 'success'); } catch (e) { toast(e.message, 'error'); }
   };
   const removeKey = async (k) => { if (!confirm('Apagar esta chave?')) return; await api('/ai/settings', { method: 'PUT', body: { [k]: '' } }); emitLocal(); };
@@ -34,11 +31,12 @@ export default function AiSettings() {
       <div className="card pad">
         <h3 style={{ marginTop: 0 }}>Como funciona</h3>
         <p className="small" style={{ margin: 0 }}>
-          O <b>app</b> é o centro: guarda a fila, aplica as regras fixas (sem gastar token), faz as contas e só depois chama a IA.
-          O <b>Claude produz</b> (escreve anúncios, roteiros e pesquisas) e o <b>Grok analisa e decide</b> (double check, escolhas, causa raiz) e gera as fotos.
-          Os dois não conversam direto: cada chamada começa do zero, só com a ficha do item e o padrão daquela função — a memória fica aqui no app. Cada chamada fica registrada com tokens e custo.
+          O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Os <b>agentes</b> (Claude e Grok, já treinados para cada função) se conectam com a chave que você gera aqui,
+          pegam a fila da função deles e devolvem o resultado. Você só <b>aprova ou reprova</b>. Função que ainda não tem agente conectado continua sendo feita pelo app com as chaves do Render.
         </p>
       </div>
+
+      {isAdmin && <AgentKeys />}
 
       <div className="card pad">
         <h3 style={{ marginTop: 0 }}>Agentes automáticos</h3>
@@ -52,26 +50,22 @@ export default function AiSettings() {
       </div>
 
       <div className="card pad">
-        <h3 style={{ marginTop: 0 }}>Chaves das APIs</h3>
-        {!isAdmin && <p className="muted small">Só administradores alteram.</p>}
+        <h3 style={{ marginTop: 0 }}>Chaves do Claude e do Grok (no Render)</h3>
+        <p className="small" style={{ marginTop: 0 }}>Por segurança as chaves das APIs ficam só nas variáveis de ambiente do Render (serviço → <b>Environment</b>), nunca no app:
+          <code>ANTHROPIC_API_KEY</code> para o Claude e <code>XAI_API_KEY</code> para o Grok. Depois de salvar lá, o Render reinicia o serviço sozinho.</p>
         <div className="ai-keys">
-          <div>
-            <b>Claude (Anthropic)</b>
-            <p className="muted small">Crie em <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com → API Keys</a> e cole aqui. Começa com <code>sk-ant-</code>.</p>
-            {data.anthropic ? <p className="small">Chave salva: <code>{data.anthropic}</code> {isAdmin && <button className="link small" onClick={() => removeKey('anthropic_key')}>apagar</button>}</p> : <p className="small tag danger" style={{ display: 'inline-block' }}>sem chave</p>}
-            {isAdmin && <input type="password" placeholder={data.anthropic ? 'Trocar chave…' : 'Colar a chave do Claude'} value={v.anthropic_key} onChange={(e) => set('anthropic_key', e.target.value)} autoComplete="off" />}
-            <label className="small">Modelo <input value={v.claude_model} onChange={(e) => set('claude_model', e.target.value)} disabled={!isAdmin} /></label>
-          </div>
-          <div>
-            <b>Grok (xAI)</b>
-            <p className="muted small">Crie em <a href="https://console.x.ai" target="_blank" rel="noreferrer">console.x.ai → API Keys</a> e cole aqui. Começa com <code>xai-</code>.</p>
-            {data.xai ? <p className="small">Chave salva: <code>{data.xai}</code> {isAdmin && <button className="link small" onClick={() => removeKey('xai_key')}>apagar</button>}</p> : <p className="small tag danger" style={{ display: 'inline-block' }}>sem chave</p>}
-            {isAdmin && <input type="password" placeholder={data.xai ? 'Trocar chave…' : 'Colar a chave do Grok'} value={v.xai_key} onChange={(e) => set('xai_key', e.target.value)} autoComplete="off" />}
-            <label className="small">Modelo de texto <input value={v.grok_model} onChange={(e) => set('grok_model', e.target.value)} disabled={!isAdmin} /></label>
-            <label className="small">Modelo de imagem <input value={v.grok_image_model} onChange={(e) => set('grok_image_model', e.target.value)} disabled={!isAdmin} /></label>
-          </div>
+          {[['claude', 'Claude (Anthropic)', data.anthropic_src, data.anthropic, 'anthropic_key'], ['grok', 'Grok (xAI)', data.xai_src, data.xai, 'xai_key']].map(([k, l, src, masked, field]) => (
+            <div key={k}>
+              <b>{l}</b>
+              <p className="small">{src === 'render' ? <span className="gc-st green">Configurada no Render</span>
+                : src === 'app' ? <><span className="gc-st orange">Salva no app ({masked})</span> {isAdmin && <button className="link small" onClick={() => removeKey(field)}>apagar do app</button>}<br /><span className="muted">Coloque no Render e apague daqui.</span></>
+                  : <span className="tag danger">sem chave</span>}</p>
+              {k === 'claude' ? <label className="small">Modelo <input value={v.claude_model} onChange={(e) => set('claude_model', e.target.value)} disabled={!isAdmin} /></label>
+                : <><label className="small">Modelo de texto <input value={v.grok_model} onChange={(e) => set('grok_model', e.target.value)} disabled={!isAdmin} /></label>
+                  <label className="small">Modelo de imagem <input value={v.grok_image_model} onChange={(e) => set('grok_image_model', e.target.value)} disabled={!isAdmin} /></label></>}
+            </div>
+          ))}
         </div>
-        <p className="muted small">As chaves ficam criptografadas no banco e nunca voltam para a tela (só os 4 últimos caracteres). Ninguém da equipe consegue ler a chave depois de salva.</p>
 
         <h4>Preço por 1 milhão de tokens (US$) — para calcular o custo de cada etapa</h4>
         <div className="row gap wrap small">
@@ -86,18 +80,6 @@ export default function AiSettings() {
           <span className="muted small">{v.upload_enabled ? '' : 'Piloto: nada mexe em anúncio real (como pede o plano).'}</span>
         </div>
         {isAdmin && <div className="row gap" style={{ marginTop: 12 }}><button className="btn primary" onClick={save}>Salvar</button><button className="btn" disabled={testing} onClick={test}>{testing ? 'Testando…' : 'Testar conexão'}</button></div>}
-      </div>
-
-      <div className="card pad">
-        <h3 style={{ marginTop: 0 }}>Padrões de cada função (.md)</h3>
-        <p className="muted small">Cada função tem um padrão curto. Ele vai no começo de toda chamada daquela função. Edite para ajustar o estilo da equipe.</p>
-        <table className="simple">
-          <thead><tr><th>IA</th><th>Função</th><th>Situação</th><th /></tr></thead>
-          <tbody>{data.funcs.map((x) => (
-            <tr key={x.key}><td><span className={'ai-who ' + x.who.toLowerCase()}>{x.who}</span></td><td>{x.label}</td><td className="small muted">{x.custom ? 'personalizado' : 'padrão do sistema'}</td>
-              <td><button className="link small" onClick={() => setEdit(x)}>{isAdmin ? 'editar' : 'ver'}</button></td></tr>
-          ))}</tbody>
-        </table>
       </div>
 
       <div className="card pad">
@@ -117,23 +99,66 @@ export default function AiSettings() {
           </details>
         )}
       </div>
-      {edit && <PromptEdit x={edit} canEdit={isAdmin} onClose={() => setEdit(null)} />}
     </div>
   );
 }
 
-function PromptEdit({ x, canEdit, onClose }) {
-  const [c, setC] = useState(x.content);
-  const save = async (content) => {
-    try { await api(`/ai/prompts/${x.key}`, { method: 'PUT', body: { content } }); emitLocal(); toast('Padrão salvo', 'success'); onClose(); } catch (e) { toast(e.message, 'error'); }
+const FUNC_OPTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil'], ['todas', 'Todas as funções']];
+function AgentKeys() {
+  const { data } = useData('/agent-keys');
+  const [f, setF] = useState({ provider: 'claude', func: 'anuncios', name: '' });
+  const [shown, setShown] = useState(null);
+  const gen = async () => {
+    try { const r = await api('/agent-keys', { method: 'POST', body: f }); setShown({ ...f, key: r.key }); setF({ ...f, name: '' }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
   };
+  const revoke = async (k) => { if (!confirm(`Revogar a chave "${k.name}"? O agente para de conseguir entrar na hora.`)) return; await api(`/agent-keys/${k.id}`, { method: 'DELETE' }); emitLocal(); };
+  const keys = data?.keys || [];
+  const base = `${window.location.origin}/api/agente`;
   return (
-    <Modal title={`${x.who} — ${x.label}`} wide onClose={onClose} footer={<>
-      {canEdit && x.custom && <button className="btn" onClick={() => save('')}>Voltar ao padrão do sistema</button>}
-      <span className="grow" /><button className="btn" onClick={onClose}>Fechar</button>
-      {canEdit && <button className="btn primary" onClick={() => save(c)}>Salvar</button>}
-    </>}>
-      <textarea rows={16} value={c} onChange={(e) => setC(e.target.value)} disabled={!canEdit} style={{ width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }} />
-    </Modal>
+    <div className="card pad">
+      <h3 style={{ marginTop: 0 }}>Conexão dos agentes</h3>
+      <p className="small" style={{ marginTop: 0 }}>Gere uma chave para cada agente e função e cole na configuração do agente (Claude ou Grok). A chave aparece <b>uma única vez</b>; o app guarda só uma impressão digital dela (hash), então ninguém consegue ver a chave de novo — nem pelo banco. Se vazar, é só revogar.</p>
+      <div className="row gap wrap">
+        <select value={f.provider} onChange={(e) => setF({ ...f, provider: e.target.value })}><option value="claude">Claude</option><option value="grok">Grok</option><option value="outro">Outro agente</option></select>
+        <select value={f.func} onChange={(e) => setF({ ...f, func: e.target.value })}>{FUNC_OPTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        <input placeholder="Nome (opcional)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+        <button className="btn primary" onClick={gen}>Gerar chave</button>
+      </div>
+      {keys.length > 0 && (
+        <table className="simple" style={{ marginTop: 10 }}>
+          <thead><tr><th>Agente</th><th>Função</th><th>Chave</th><th>Criada</th><th>Último uso</th><th /></tr></thead>
+          <tbody>{keys.map((k) => (
+            <tr key={k.id} style={k.revoked_at ? { opacity: 0.5 } : null}>
+              <td><span className={'ai-who ' + k.provider}>{k.provider === 'grok' ? 'Grok' : k.provider === 'claude' ? 'Claude' : 'Agente'}</span> {k.name}</td>
+              <td className="small">{data.funcs[k.func] || k.func}</td>
+              <td className="mono small">{k.key_prefix}</td>
+              <td className="small">{fmtDateTime(k.created_at)}<div className="muted">{k.created_name}</div></td>
+              <td className="small">{k.last_used_at ? <>{fmtDateTime(k.last_used_at)} <span className="muted">· {k.uses} chamadas</span></> : <span className="muted">nunca conectou</span>}</td>
+              <td>{k.revoked_at ? <span className="small muted">revogada {fmtDateTime(k.revoked_at)}</span> : <button className="btn sm" onClick={() => revoke(k)}>Revogar</button>}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      )}
+      <details className="small" style={{ marginTop: 10 }}><summary>Como o agente usa a chave</summary>
+        <p>Endereço: <code>{base}</code> · cabeçalho <code>Authorization: Bearer SUA_CHAVE</code></p>
+        <ul>
+          <li><code>GET /fila</code> — o que a função dele precisa fazer agora (cliente, canal, SKU, checklist do anúncio, motivo de reprovação).</li>
+          <li><code>POST /itens/:id/resultado</code> — entrega o trabalho (<code>resultado</code>, <code>draft</code> do anúncio, <code>imagens</code> em base64, <code>resumo</code>). Vai para a sua aprovação.</li>
+          <li><code>POST /itens/:id/descartar</code> — quando não precisa fazer (ex.: o produto já existe no canal).</li>
+          <li><code>GET /aprovados</code> e <code>POST /itens/:id/no-ar</code> — depois que você aprova, o agente coloca no ar e avisa.</li>
+          <li><code>POST /sugestoes</code> — sugere algo novo (ex.: oportunidade da pesquisa) para você aprovar.</li>
+        </ul>
+        <p className="muted">O agente nunca aprova nada e só enxerga a função da chave dele. Limite de 120 chamadas por minuto por chave.</p>
+      </details>
+      {shown && (
+        <Modal title="Chave gerada — copie agora" onClose={() => setShown(null)} footer={<><span className="grow" /><button className="btn primary" onClick={() => setShown(null)}>Já copiei</button></>}>
+          <p className="small">Agente <b>{shown.provider === 'grok' ? 'Grok' : shown.provider === 'claude' ? 'Claude' : 'externo'}</b> · função <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
+          <div className="gc-ro mono" style={{ wordBreak: 'break-all' }}>{shown.key}</div>
+          <p className="small"><button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(shown.key); toast('Chave copiada', 'success'); } catch { toast('Selecione e copie a chave', 'error'); } }}>Copiar chave</button></p>
+          <p className="small muted">Cole direto na configuração segura do agente (variável secreta ou campo de chave). Não mande por WhatsApp nem cole em conversa — se acontecer, revogue e gere outra.</p>
+          <p className="small">Endereço: <code>{base}</code></p>
+        </Modal>
+      )}
+    </div>
   );
 }

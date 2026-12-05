@@ -2,7 +2,7 @@
 // e o gestor só aprova ou reprova. Separação por canal: cada colaborador vê só os canais em que é responsável.
 import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
-import { settings, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
+import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -134,9 +134,14 @@ export async function processCompany(companyId, budget) {
   let used = 0;
   const left = () => budget - used;
   const log = [];
-  const hasClaude = !!s.anthropic_key, hasGrok = !!s.xai_key;
+  const hasClaude = hasKey(s, 'claude'), hasGrok = hasKey(s, 'grok');
   if (!hasClaude && !hasGrok) return { used, log: ['sem chaves de IA'] };
-  const step = async (name, fn) => { try { await fn(); } catch (e) { log.push(`${name}: ${e.message}`); } };
+  // funções que já têm um agente externo conectado (chave do app) não são feitas aqui dentro
+  const ext = new Set((await Q('SELECT DISTINCT func FROM agent_keys WHERE company_id=$1 AND revoked_at IS NULL', [companyId])).map((r) => r.func));
+  const STEP_FUNC = { lacunas: 'anuncios', anuncios: 'anuncios', 'fotos-roteiro': 'fotos', 'fotos-imagens': 'fotos', 'clips-pesquisa': 'clips', 'clips-videos': 'clips' };
+  const TAB_FUNC = { promo: 'promocoes', ads: 'ads', oportunidade: 'funil' };
+  const skip = (f) => ext.has('todas') || ext.has(f);
+  const step = async (name, fn) => { if (STEP_FUNC[name] && skip(STEP_FUNC[name])) return; try { await fn(); } catch (e) { log.push(`${name}: ${e.message}`); } };
   await step('lacunas', async () => {
     // Grok confere se o produto falta mesmo no canal (lotes por cliente e canal)
     if (hasGrok && left() > 0) {
@@ -244,6 +249,7 @@ export async function processCompany(companyId, budget) {
   await step('grok-decisoes', async () => {
     for (const [tab, stage, func, okStage] of [['promo', 'escolher', 'grok_promocoes', 'aguardando_aprovacao'], ['ads', 'analisar', 'grok_ads', 'aguardando_aprovacao'], ['oportunidade', 'sugerida', 'grok_oportunidades', 'aguardando_aprovacao']]) {
       if (!hasGrok || left() <= 0) break;
+      if (skip(TAB_FUNC[tab])) continue;
       const list = await loadOpen(companyId, tab, stage, Math.min(30, left() * 10));
       for (let i = 0; i < list.length; i += 15) {
         const batch = list.slice(i, i + 15);
@@ -265,7 +271,7 @@ let running = false;
 export async function agentsTick(force = null) {
   if (running) return; running = true;
   try {
-    const list = await Q(`SELECT * FROM ai_settings WHERE (agents_enabled ${force ? 'OR company_id=$1' : ''}) AND (anthropic_key IS NOT NULL OR xai_key IS NOT NULL)`, force ? [force] : []);
+    const list = (await Q(`SELECT * FROM ai_settings WHERE (agents_enabled ${force ? 'OR company_id=$1' : ''})`, force ? [force] : [])).filter((s) => hasKey(s, 'claude') || hasKey(s, 'grok'));
     for (const s of list) {
       const usedToday = (await one(`SELECT COALESCE(sum(items),0)::int AS n FROM ai_calls WHERE company_id=$1 AND created_at >= date_trunc('day', now() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'`, [s.company_id])).n;
       let created = 0;
@@ -356,7 +362,7 @@ export function registerAgents(app, { requireTab }) {
     const vis = rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id));
     const count = {};
     for (const r of vis) { const c = (count[r.tab] = count[r.tab] || { aprovar: 0, producao: 0, feitos: 0 }); if (['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'].includes(r.stage)) c.aprovar++; else if (FINAL.includes(r.stage)) c.feitos++; else c.producao++; }
-    res.json({ enabled: !!s.agents_enabled, has_claude: !!s.anthropic_key, has_grok: !!s.xai_key, upload_enabled: !!s.upload_enabled, last_scan_at: s.last_scan_at, last_run_at: s.last_run_at, last_run_result: s.last_run_result, count, my_channels: pairs ? pairs.size : null });
+    res.json({ enabled: !!s.agents_enabled, has_claude: hasKey(s, 'claude'), has_grok: hasKey(s, 'grok'), upload_enabled: !!s.upload_enabled, last_scan_at: s.last_scan_at, last_run_at: s.last_run_at, last_run_result: s.last_run_result, count, my_channels: pairs ? pairs.size : null });
   }));
   app.post('/api/agents/run', T, wrap(async (req, res) => {
     if (req.user.role !== 'admin') throw new HttpError(403, 'Só administradores');

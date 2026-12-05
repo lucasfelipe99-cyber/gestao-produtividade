@@ -1,0 +1,143 @@
+// API para os agentes externos (Claude e Grok já treinados para cada função).
+// O administrador gera uma chave por agente e função; ela aparece uma única vez. O banco guarda só o hash (HMAC-SHA256),
+// então nem quem tem acesso ao banco consegue usar a chave. O agente só pega a fila da função dele e devolve o resultado:
+// nunca aprova nada — a aprovação continua sendo do gestor.
+import crypto from 'node:crypto';
+import { pool, broadcast } from './db.js';
+
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const Q = async (sql, p) => (await pool.query(sql, p)).rows;
+const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const PEPPER = () => process.env.JWT_SECRET || 'dev';
+const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).digest('hex');
+const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
+
+export const FUNCS = { anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
+export const FUNC_LABEL = { anuncios: 'Anúncios', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
+const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
+const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
+
+// limite simples por chave: 120 chamadas por minuto
+const hits = new Map();
+function rate(id) {
+  const now = Date.now(), w = hits.get(id) || [];
+  const recent = w.filter((t) => now - t < 60000); recent.push(now); hits.set(id, recent);
+  if (recent.length > 120) throw new HttpError(429, 'Muitas chamadas — espere um minuto');
+}
+
+async function agentAuth(req, _res, next) {
+  try {
+    const h = req.get('authorization') || '';
+    const k = h.startsWith('Bearer ') ? h.slice(7).trim() : (req.get('x-api-key') || '').trim();
+    if (!k.startsWith('gd_') || k.length < 30) throw new HttpError(401, 'Chave ausente ou inválida');
+    const row = await one('SELECT * FROM agent_keys WHERE key_hash=$1', [hashKey(k)]);
+    if (!row || row.revoked_at) throw new HttpError(401, 'Chave inválida ou revogada');
+    rate(row.id);
+    pool.query('UPDATE agent_keys SET last_used_at=now(), uses=uses+1 WHERE id=$1', [row.id]).catch(() => {});
+    req.agent = { ...row, tabs: FUNCS[row.func] || [], who: `${row.name} (${row.provider === 'grok' ? 'Grok' : row.provider === 'claude' ? 'Claude' : 'agente'})` };
+    next();
+  } catch (e) { next(e); }
+}
+async function loadItem(req) {
+  const it = await one('SELECT * FROM gc_items WHERE id=$1 AND company_id=$2', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
+  if (!it || !req.agent.tabs.includes(it.tab)) throw new HttpError(404, 'Item não encontrado para esta função');
+  return it;
+}
+const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.sku, i.title, i.data, i.business_id, b.name AS cliente, i.channel_id, c.name AS canal,
+    a.ad_code, a.title AS anuncio_titulo, a.checks AS checklist, i.locked_until, i.decided_at, i.updated_at
+  FROM gc_items i LEFT JOIN businesses b ON b.id=i.business_id LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id`;
+
+export function registerAgentApi(app) {
+  const r = '/api/agente';
+  app.use(r, agentAuth);
+  app.get(`${r}/eu`, (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs }));
+  // fila: o que está esperando o agente trabalhar (não inclui o que já está com o gestor ou terminado)
+  app.get(`${r}/fila`, wrap(async (req, res) => {
+    const lim = Math.min(200, parseInt(req.query.limite, 10) || 50);
+    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ORDER BY i.id LIMIT $5`,
+      [req.agent.company_id, req.agent.tabs, WAIT, FINAL, lim]));
+  }));
+  // aprovados pelo gestor e ainda não colocados no ar: o agente executa e avisa em /no-ar
+  app.get(`${r}/aprovados`, wrap(async (req, res) => {
+    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND i.stage = ANY($3) ORDER BY i.decided_at NULLS LAST, i.id LIMIT 200`,
+      [req.agent.company_id, req.agent.tabs, APPROVED]));
+  }));
+  app.get(`${r}/itens/:id`, wrap(async (req, res) => {
+    const it = await loadItem(req);
+    res.json(await one(`${ITEM_SQL} WHERE i.id=$1`, [it.id]));
+  }));
+  // resultado do trabalho: vai para a aprovação do gestor
+  app.post(`${r}/itens/:id/resultado`, wrap(async (req, res) => {
+    const it = await loadItem(req); const b = req.body || {};
+    if (WAIT.includes(it.stage) || FINAL.includes(it.stage)) throw new HttpError(409, 'Este item não está esperando o agente');
+    const data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
+    if (b.draft && typeof b.draft === 'object') data.draft = b.draft;
+    const imgs = Array.isArray(b.imagens) ? b.imagens.slice(0, 12) : [];
+    for (const [k, im] of imgs.entries()) {
+      const raw = String(im.base64 || im || '').replace(/^data:[^,]+,/, '');
+      const buf = Buffer.from(raw, 'base64');
+      if (!buf.length || buf.length > 8 * 1024 * 1024) throw new HttpError(400, `Imagem ${k + 1} vazia ou acima de 8 MB`);
+      await pool.query('INSERT INTO gc_files (company_id, item_id, slot, mime, data) VALUES ($1,$2,$3,$4,$5)', [it.company_id, it.id, String(im.slot || k + 1), im.mime || 'image/jpeg', buf]);
+    }
+    const stage = it.tab === 'foto' ? 'aprovar_fotos' : 'aguardando_aprovacao';
+    await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
+      [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + ' — aguardando o gestor')]);
+    broadcast(it.company_id, { type: 'gc' });
+    res.json({ ok: true, etapa: stage });
+  }));
+  // quando o item não precisa ser feito (ex.: o produto já existe no canal)
+  app.post(`${r}/itens/:id/descartar`, wrap(async (req, res) => {
+    const it = await loadItem(req);
+    if (FINAL.includes(it.stage)) throw new HttpError(409, 'Item já finalizado');
+    await pool.query("UPDATE gc_items SET stage='descartado', history = history || $2::jsonb, updated_at=now() WHERE id=$1", [it.id, hist(req.agent.who, 'Descartou: ' + String(req.body?.motivo || '').slice(0, 500))]);
+    broadcast(it.company_id, { type: 'gc' });
+    res.json({ ok: true });
+  }));
+  // depois de aprovado, o agente coloca no ar e avisa
+  app.post(`${r}/itens/:id/no-ar`, wrap(async (req, res) => {
+    const it = await loadItem(req);
+    if (!APPROVED.includes(it.stage)) throw new HttpError(409, 'Só dá para colocar no ar o que o gestor aprovou');
+    const data = { ...(it.data || {}), no_ar: { em: new Date().toISOString(), por: req.agent.who, detalhe: String(req.body?.detalhe || '').slice(0, 1000) } };
+    await pool.query("UPDATE gc_items SET stage='no_ar', live_at=now(), data=$2, history = history || $3::jsonb, updated_at=now() WHERE id=$1", [it.id, JSON.stringify(data), hist(req.agent.who, 'Colocou no ar' + (req.body?.detalhe ? ': ' + String(req.body.detalhe).slice(0, 300) : ''))]);
+    broadcast(it.company_id, { type: 'gc' });
+    res.json({ ok: true });
+  }));
+  // sugestão nova (ex.: oportunidade de produto achada na pesquisa) — entra direto para o gestor aprovar
+  app.post(`${r}/sugestoes`, wrap(async (req, res) => {
+    const b = req.body || {}; const tab = req.agent.tabs.includes(b.aba) ? b.aba : req.agent.tabs[0];
+    const bid = parseInt(b.business_id, 10);
+    if (!bid || !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, req.agent.company_id]))) throw new HttpError(400, 'Informe um business_id válido');
+    const cid = parseInt(b.channel_id, 10) || null;
+    if (cid && !(await one('SELECT 1 FROM channels WHERE id=$1 AND company_id=$2', [cid, req.agent.company_id]))) throw new HttpError(400, 'channel_id inválido');
+    const t = String(b.titulo || '').trim().slice(0, 300); if (!t) throw new HttpError(400, 'Informe o título');
+    const row = await one(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,'aguardando_aprovacao',$8,$9) RETURNING id`,
+      [req.agent.company_id, tab, tab === 'oportunidade' ? 'pesquisa' : 'sugestao', bid, cid, b.sku ? String(b.sku).slice(0, 80) : null, t, JSON.stringify({ resultado: b.resultado ?? null }), hist(req.agent.who, 'Sugeriu')]);
+    broadcast(req.agent.company_id, { type: 'gc' });
+    res.json({ ok: true, id: row.id });
+  }));
+  app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
+}
+
+// Gestão das chaves (só administrador), usada pela tela "Conexão dos agentes"
+export function registerAgentKeys(app, { adminOnly }) {
+  app.get('/api/agent-keys', adminOnly, wrap(async (req, res) => {
+    res.json({ funcs: FUNC_LABEL, keys: await Q(`SELECT k.id, k.name, k.provider, k.func, k.key_prefix, k.created_at, k.last_used_at, k.uses, k.revoked_at, u.name AS created_name
+      FROM agent_keys k LEFT JOIN users u ON u.id=k.created_by WHERE k.company_id=$1 ORDER BY k.revoked_at NULLS FIRST, k.id DESC`, [req.user.company_id]) });
+  }));
+  app.post('/api/agent-keys', adminOnly, wrap(async (req, res) => {
+    const b = req.body || {};
+    const func = FUNCS[b.func] ? b.func : null; if (!func) throw new HttpError(400, 'Escolha a função do agente');
+    const provider = ['claude', 'grok', 'outro'].includes(b.provider) ? b.provider : 'claude';
+    const name = String(b.name || '').trim().slice(0, 80) || `${provider === 'grok' ? 'Grok' : 'Claude'} · ${FUNC_LABEL[func]}`;
+    const key = 'gd_' + crypto.randomBytes(32).toString('base64url');
+    await pool.query('INSERT INTO agent_keys (company_id, name, provider, func, key_prefix, key_hash, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [req.user.company_id, name, provider, func, key.slice(0, 9) + '…' + key.slice(-4), hashKey(key), req.user.id]);
+    res.json({ key }); // única vez em que a chave aparece
+  }));
+  app.delete('/api/agent-keys/:id', adminOnly, wrap(async (req, res) => {
+    await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND company_id=$2 AND revoked_at IS NULL', [parseInt(req.params.id, 10) || 0, req.user.company_id, req.user.id]);
+    res.json({ ok: true });
+  }));
+}

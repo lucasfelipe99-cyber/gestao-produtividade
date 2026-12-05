@@ -952,3 +952,14 @@ CREATE TABLE IF NOT EXISTS gc_channel_targets (
   updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (business_id, channel_id)
 );
+
+-- v45: chaves que o app gera para os agentes externos (Claude, Grok) se conectarem. Só o hash fica salvo.
+CREATE TABLE IF NOT EXISTS agent_keys (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'claude', func TEXT NOT NULL,
+  key_prefix TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_used_at TIMESTAMPTZ, uses INT NOT NULL DEFAULT 0, revoked_at TIMESTAMPTZ, revoked_by INT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS agent_keys_company ON agent_keys (company_id);

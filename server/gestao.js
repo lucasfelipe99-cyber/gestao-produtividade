@@ -71,6 +71,14 @@ async function prompt(companyId, func) {
 }
 
 // ---------------- chamadas às APIs ----------------
+// Chaves do Claude e do Grok: o padrão seguro é ficarem nas variáveis de ambiente do Render
+// (ANTHROPIC_API_KEY e XAI_API_KEY). A chave salva pelo app (criptografada) fica só como alternativa.
+export const envKey = (p) => String((p === 'claude' ? process.env.ANTHROPIC_API_KEY : process.env.XAI_API_KEY) || '').trim() || null;
+export function keyFor(s, p) {
+  const e = envKey(p); if (e) return e;
+  try { return dec(p === 'claude' ? s.anthropic_key : s.xai_key); } catch { return null; }
+}
+export const hasKey = (s, p) => !!envKey(p) || !!(p === 'claude' ? s.anthropic_key : s.xai_key);
 export async function settings(companyId) {
   return (await one('SELECT * FROM ai_settings WHERE company_id=$1', [companyId])) || { prices: { claude_in: 3, claude_out: 15, grok_in: 3, grok_out: 15, grok_image: 0.07 }, claude_model: 'claude-sonnet-5-5', grok_model: 'grok-4', grok_image_model: 'grok-2-image', upload_enabled: false };
 }
@@ -95,8 +103,8 @@ export const parseJSON = (t) => {
 // Claude (Anthropic Messages API). O padrão vai no system com cache, para sair mais barato nas repetições.
 export async function callClaude(u, func, userText, meta = {}) {
   const s = await settings(u.company_id);
-  const key = dec(s.anthropic_key);
-  if (!key) throw new HttpError(400, 'Cadastre a chave da API do Claude em Configurações → IA');
+  const key = keyFor(s, 'claude');
+  if (!key) throw new HttpError(400, 'Falta a chave do Claude: cadastre ANTHROPIC_API_KEY no Render (Environment)');
   await checkBudget(u, s);
   const sys = await prompt(u.company_id, func);
   const model = s.claude_model;
@@ -125,8 +133,8 @@ export async function callClaude(u, func, userText, meta = {}) {
 // Grok (API da xAI, formato OpenAI). Cada chamada começa do zero: padrão da função + ficha enxuta.
 export async function callGrok(u, func, userText, meta = {}) {
   const s = await settings(u.company_id);
-  const key = dec(s.xai_key);
-  if (!key) throw new HttpError(400, 'Cadastre a chave da API do Grok (xAI) em Configurações → IA');
+  const key = keyFor(s, 'grok');
+  if (!key) throw new HttpError(400, 'Falta a chave do Grok: cadastre XAI_API_KEY no Render (Environment)');
   await checkBudget(u, s);
   const sys = await prompt(u.company_id, func);
   const model = s.grok_model;
@@ -154,8 +162,8 @@ export async function callGrok(u, func, userText, meta = {}) {
 
 export async function grokImage(u, promptText, meta = {}) {
   const s = await settings(u.company_id);
-  const key = dec(s.xai_key);
-  if (!key) throw new HttpError(400, 'Cadastre a chave da API do Grok (xAI) em Configurações → IA');
+  const key = keyFor(s, 'grok');
+  if (!key) throw new HttpError(400, 'Falta a chave do Grok: cadastre XAI_API_KEY no Render (Environment)');
   await checkBudget(u, s);
   const style = await prompt(u.company_id, 'grok_fotos');
   const n = Math.min(10, meta.n || 1);
@@ -216,7 +224,8 @@ export function registerGestao(app, { requireTab }) {
     let ak = null, xk = null;
     try { ak = mask(dec(s.anthropic_key)); xk = mask(dec(s.xai_key)); } catch { ak = s.anthropic_key ? 'erro ao ler' : null; xk = s.xai_key ? 'erro ao ler' : null; }
     const prompts = Object.fromEntries((await Q('SELECT func, content, updated_at FROM ai_prompts WHERE company_id=$1', [req.user.company_id])).map((r) => [r.func, r]));
-    res.json({ agents_enabled: !!s.agents_enabled, daily_items: s.daily_items ?? 40, last_scan_at: s.last_scan_at || null, last_run_at: s.last_run_at || null, last_run_result: s.last_run_result || null,
+    const src = { anthropic_src: envKey('claude') ? 'render' : ak ? 'app' : null, xai_src: envKey('grok') ? 'render' : xk ? 'app' : null };
+    res.json({ ...src, agents_enabled: !!s.agents_enabled, daily_items: s.daily_items ?? 40, last_scan_at: s.last_scan_at || null, last_run_at: s.last_run_at || null, last_run_result: s.last_run_result || null,
       anthropic: ak, xai: xk, claude_model: s.claude_model, grok_model: s.grok_model, grok_image_model: s.grok_image_model, prices: s.prices, upload_enabled: s.upload_enabled, monthly_limit_usd: s.monthly_limit_usd,
       funcs: Object.entries(FUNCS).map(([k, [who, label, def]]) => ({ key: k, who, label, content: prompts[k]?.content || def, custom: !!prompts[k], default: def })) });
   }));
@@ -225,8 +234,9 @@ export function registerGestao(app, { requireTab }) {
     const b = req.body || {};
     await pool.query('INSERT INTO ai_settings (company_id) VALUES ($1) ON CONFLICT DO NOTHING', [u.company_id]);
     const set = {};
-    if (b.anthropic_key !== undefined) set.anthropic_key = b.anthropic_key ? enc(String(b.anthropic_key).trim()) : null;
-    if (b.xai_key !== undefined) set.xai_key = b.xai_key ? enc(String(b.xai_key).trim()) : null;
+    // chaves novas só pelo Render; aqui só dá para apagar uma chave antiga salva no app
+    if (b.anthropic_key === '') set.anthropic_key = null;
+    if (b.xai_key === '') set.xai_key = null;
     for (const k of ['claude_model', 'grok_model', 'grok_image_model']) if (b[k]) set[k] = String(b[k]).trim().slice(0, 80);
     if (b.prices) set.prices = JSON.stringify(Object.fromEntries(['claude_in', 'claude_out', 'grok_in', 'grok_out', 'grok_image'].map((k) => [k, Math.max(0, Number(b.prices[k]) || 0)])));
     if (b.upload_enabled !== undefined) set.upload_enabled = !!b.upload_enabled;

@@ -22,6 +22,7 @@ import { registerRoutines } from './routines.js';
 import { registerPanel } from './panel.js';
 import { registerGestao, runCoupons } from './gestao.js';
 import { registerAgents, agentsTick } from './agents.js';
+import { registerAgentApi, registerAgentKeys } from './agentapi.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +41,7 @@ app.use('/api/groups/:id/import', express.json({ limit: '15mb' }));
 app.use('/api/ads/import', express.json({ limit: '30mb' }));
 app.use('/api/sales/', express.json({ limit: '40mb' }));
 app.use('/api/routine-checks/:id/files', express.json({ limit: '12mb' }));
+app.use('/api/agente/itens/:id/resultado', express.json({ limit: '60mb' }));
 app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
 
@@ -257,6 +259,8 @@ app.post('/api/integration/dashboard-updated', wrap(async (req, res) => {
     .catch((e) => console.error('[dashboard] falha ao sincronizar após aviso:', e.message));
 }));
 
+// agentes externos entram com a chave gerada pelo app (antes do login por cookie)
+registerAgentApi(app);
 app.use('/api', auth, ensureAutomation);
 // isolamento entre clientes: login de cliente (só leitura), registro de outro cliente e filtro final das respostas
 app.use('/api', clientGuard, recordGuard, responseFilter);
@@ -2501,6 +2505,7 @@ registerRoutines(app, { requireTab });
 registerPanel(app);
 registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
+registerAgentKeys(app, { adminOnly });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {
