@@ -39,9 +39,11 @@ export default function AllTasks() {
   // pontuais: em aberto + as concluídas no dia escolhido
   const doneOn = (t) => t.completed_at && new Date(t.completed_at).toLocaleDateString('sv-SE') === date;
   const oneoffShown = (oneoff.data || []).filter((t) => t.status !== 'cancelled' && (t.status !== 'done' || doneOn(t)));
-  const notLate = (l) => (filters.status === 'late' ? l : l.filter((t) => t.status !== 'late'));
+  // atrasadas de dias anteriores aparecem junto, no topo (a tela antiga "Não realizadas" saiu)
+  const notLate = (l) => l;
   const loaded = daily.data && weekly.data && oneoff.data;
-  const tasks = [...notLate(daily.data || []), ...notLate(weekly.data || []), ...notLate(oneoffShown)];
+  const seen = new Set();
+  const tasks = [...(isCal ? [] : lateList), ...(daily.data || []), ...(weekly.data || []), ...oneoffShown].filter((t) => !seen.has(t.id) && seen.add(t.id));
   const valid = tasks.filter((t) => t.status !== 'cancelled');
   const done = valid.filter((t) => t.status === 'done').length;
   const shiftDays = (n) => setDate(isCal ? addDays(n < 0 ? monthStart(date) : monthEnd(date), n < 0 ? -1 : 1) : addDays(date, n));
@@ -85,7 +87,7 @@ export default function AllTasks() {
         )}
       </div>
       {!isCal && lateList.length > 0 && (
-        <p className="muted small" style={{ margin: '-4px 0 10px' }}>{lateList.length} tarefa(s) não feita(s) em dias anteriores estão em <Link to="/nao-realizadas">Não realizadas</Link>.</p>
+        <p className="muted small" style={{ margin: '-4px 0 10px' }}>{lateList.length} tarefa(s) atrasada(s) de dias anteriores aparecem na lista.</p>
       )}
       {isCal ? (!cal.data ? <Loading /> : <CalendarView tasks={notLate(cal.data)} month={date} onPickDay={(d) => { setDate(d); changeView('table'); }} />)
         : !loaded ? <Loading />

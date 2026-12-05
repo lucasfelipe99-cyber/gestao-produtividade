@@ -87,7 +87,6 @@ export default function TaskDrawer({ id, onClose }) {
               <dt>Canal</dt><dd>{task.channel_name ? <span className="chan" style={{ background: task.channel_color }}>{task.channel_name}</span> : '—'}</dd>
               <dt>Categoria</dt><dd>{task.category_name ? <span className="cat"><i style={{ background: task.category_color }} />{task.category_name}</span> : '—'}</dd>
               <dt>Equipe</dt><dd>{task.team_name || '—'}</dd>
-              <dt>Objetivo (OKR)</dt><dd>{task.kr_title ? <a href="/okrs">🎯 {task.objective_title} → {task.kr_title}</a> : '—'}</dd>
               <dt>Início</dt><dd>{fmtDateTime(task.started_at)}</dd>
               <dt>Conclusão</dt><dd>{fmtDateTime(task.completed_at)}</dd>
               <dt>Criada por</dt><dd>{task.created_by_name || 'Automação'} em {fmtDateTime(task.created_at)}</dd>

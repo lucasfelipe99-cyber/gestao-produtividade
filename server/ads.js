@@ -863,49 +863,7 @@ export function registerAds(app, { requireTab }) {
     res.json({ ok: true });
   }));
 
-  // ---------------- volume de trabalho por pessoa (quem clicou / preencheu) ----------------
-  app.get('/api/volume', requireTab('volume'), wrap(async (req, res) => {
-    const u = req.user;
-    const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
-    const from = isDate(req.query.from) ? req.query.from : new Date().toISOString().slice(0, 10);
-    const to = isDate(req.query.to) && req.query.to >= from ? req.query.to : from;
-    if ((new Date(to) - new Date(from)) / 864e5 > 370) throw new HttpError(400, 'Período muito longo (máx. 1 ano)');
-    const only = isAdmin(u) ? int(req.query.user) : u.id;
-    const p = [u.company_id, from, to, u.timezone || 'America/Sao_Paulo'];
-    const inR = (col) => `(${col} AT TIME ZONE $4)::date BETWEEN $2::date AND $3::date`;
-    const who = (col) => (only ? ` AND ${col}=${only}` : '');
-    const ev = await many(`
-      SELECT 'check' AS kind, c.key, (c.value->>'by')::int AS user_id, (c.value->>'at')::timestamptz AS at, a.business_id, a.channel_id, a.sku, a.ad_code, a.link
-        FROM ads a CROSS JOIN LATERAL jsonb_each(a.checks) c
-        WHERE a.company_id=$1 AND c.value->>'s'='ok' AND c.value->>'at' IS NOT NULL AND ${inR("(c.value->>'at')::timestamptz")} ${who("(c.value->>'by')::int")}
-      UNION ALL
-      SELECT 'listing', NULL, a.created_by, a.created_at, a.business_id, a.channel_id, a.sku, a.ad_code, a.link
-        FROM ads a WHERE a.company_id=$1 AND a.created_by IS NOT NULL AND (a.legacy->>'import') IS NULL AND ${inR('a.created_at')} ${who('a.created_by')}
-      UNION ALL
-      SELECT 'link', NULL, a.link_by, a.link_at, a.business_id, a.channel_id, a.sku, a.ad_code, a.link
-        FROM ads a WHERE a.company_id=$1 AND a.link_by IS NOT NULL AND a.link_at IS NOT NULL AND ${inR('a.link_at')} ${who('a.link_by')}
-      UNION ALL
-      SELECT 'base', c.key, (c.value->>'by')::int, (c.value->>'at')::timestamptz, s.business_id, NULL, s.sku, NULL, NULL
-        FROM sku_info s CROSS JOIN LATERAL jsonb_each(s.checks) c
-        WHERE s.company_id=$1 AND c.value->>'at' IS NOT NULL AND ${inR("(c.value->>'at')::timestamptz")} ${who("(c.value->>'by')::int")}
-      UNION ALL
-      SELECT 'drive', NULL, s.drive_by, s.drive_at, s.business_id, NULL, s.sku, NULL, NULL
-        FROM sku_info s WHERE s.company_id=$1 AND s.drive_by IS NOT NULL AND ${inR('s.drive_at')} ${who('s.drive_by')}
-      UNION ALL
-      SELECT 'sku', NULL, s.created_by, s.created_at, s.business_id, NULL, s.sku, NULL, NULL
-        FROM sku_info s WHERE s.company_id=$1 AND s.created_by IS NOT NULL AND ${inR('s.created_at')} ${who('s.created_by')}
-      UNION ALL
-      SELECT 'task', NULL, t.assignee_id, t.completed_at, t.business_id, t.channel_id, NULL, t.title, NULL
-        FROM tasks t WHERE t.company_id=$1 AND t.status='done' AND t.completed_at IS NOT NULL AND ${inR('t.completed_at')} ${who('t.assignee_id')}
-      UNION ALL
-      SELECT 'task', NULL, t.done_by, t.done_at, p.business_id, NULL, NULL, t.title, NULL
-        FROM project_tasks t JOIN projects p ON p.id=t.project_id
-        WHERE p.company_id=$1 AND t.status='done' AND t.done_at IS NOT NULL AND ${inR('t.done_at')} ${who('t.done_by')}      UNION ALL
-      SELECT 'note', NULL, n.user_id, n.created_at, n.business_id, n.channel_id, NULL, left(n.body, 140), NULL
-        FROM notes n WHERE n.company_id=$1 AND n.kind='note' AND ${inR('n.created_at')} ${who('n.user_id')}
-      ORDER BY at DESC`, p);
-    res.json({ from, to, user: only, events: ev });
-  }));
+
 
   // cópia completa dos dados (para guardar fora do sistema)
   app.get('/api/admin/backup', wrap(async (req, res) => {

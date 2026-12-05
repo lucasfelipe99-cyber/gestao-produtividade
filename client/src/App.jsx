@@ -3,24 +3,14 @@ import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'reac
 import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmtClock, fmtDate, STATUS, emitLocal, canTab, getActiveClient, setActiveClient } from './lib.js';
 import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
-import Dashboard from './pages/Dashboard.jsx';
 import Panel from './pages/Panel.jsx';
 import Contas, { AGENTS } from './pages/Contas.jsx';
 import AllTasks from './pages/AllTasks.jsx';
-import Clients, { Acompanhamento } from './pages/Clients.jsx';
-import NotDone from './pages/NotDone.jsx';
-import Goals from './pages/Goals.jsx';
-import Reports from './pages/Reports.jsx';
-import Team from './pages/Team.jsx';
-import History from './pages/History.jsx';
-import Timeline from './pages/Timeline.jsx';
-import Summary from './pages/Summary.jsx';
+import Clients from './pages/Clients.jsx';
 import Ads from './pages/Ads.jsx';
-import Volume from './pages/Volume.jsx';
 import Settings from './pages/Settings.jsx';
 import Projects, { ProjectDetail } from './pages/Projects.jsx';
 import { ProductsPage } from './pages/Skus.jsx';
-import Okrs from './pages/Okrs.jsx';
 import TaskDrawer from './components/TaskDrawer.jsx';
 
 const Ctx = createContext(null);
@@ -84,18 +74,13 @@ function Shell({ me, onLogout }) {
     ['/agentes', 'share', 'Agentes', 'contas', <Contas />, AGENTS],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
-    ['/okrs', 'key', 'OKRs', 'okrs', <Okrs />],
     ['/tarefas', 'today', 'Tarefas', 'tarefas', <AllTasks />],
-    ['/volume', 'chart', 'Volume', 'volume', <Volume />],
     ['/clientes', 'chat', 'Clientes', 'clientes', <Clients />],
     ...(isAdmin ? [['/configuracoes', 'filter', 'Configurações', null, <Settings />]] : []),
   ];
-  // telas antigas: saíram do menu, mas os dados e os endereços continuam (nada foi apagado)
+  // telas sem item no menu (abertas por link)
   const HIDDEN = [
-    ['/projetos/:id', 'projetos', <ProjectDetail />], ['/painel', 'dashboard', <Dashboard />], ['/resumo-antigo', null, <Summary />], ['/nao-realizadas', 'tarefas', <NotDone />],
-    ['/acompanhamento', 'acompanhamento', <Acompanhamento />], ['/linha-do-tempo', 'linha-do-tempo', <Timeline />], ['/metas', 'metas', <Goals />],
-    ['/relatorios', 'relatorios', <Reports />], ['/historico', 'historico', <History />],
-    ...(isAdmin ? [['/equipe', null, <Team />]] : []),
+    ['/projetos/:id', 'projetos', <ProjectDetail />],
   ].filter(([, tab]) => !tab || canTab(me, tab));
   const nav = ALL.filter(([, , , tab]) => !tab || canTab(me, tab));
   const home = nav[0]?.[0] || '/';

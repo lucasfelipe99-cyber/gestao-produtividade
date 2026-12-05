@@ -18,9 +18,7 @@ const ago = (iso) => {
   return `há ${Math.round(m / 1440)} d`;
 };
 
-// Aba Clientes: mural de comentários. O quadro de acompanhamento fica na aba própria (Acompanhamento).
 export default function Clients() { return <ClientWall tabs={null} />; }
-export function Acompanhamento() { return <ClientBoard tabs={null} />; }
 
 const PRIO = { alta: ['Prioridade alta', 'p-alta'], media: ['Prioridade média', 'p-media'], baixa: ['Prioridade baixa', 'p-baixa'] };
 function EditCell({ value, onSave, placeholder, strong }) {

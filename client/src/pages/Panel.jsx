@@ -358,7 +358,7 @@ function Panel() {
               <span className="tag danger">{fmtDate(t.due_date)}</span>
             </div>
           ))}
-          {lateTasksN > 15 && <p className="muted small">+{lateTasksN - 15} — veja em <Link to="/nao-realizadas">Não realizadas</Link>.</p>}
+          {lateTasksN > 15 && <p className="muted small">+{lateTasksN - 15} — veja em <Link to="/tarefas">Tarefas</Link>.</p>}
         </div>
         <div className="card pad">
           <b>Projetos</b> <span className="muted small">({data.projects.length} ativos · {lateProjN} tarefa(s) atrasada(s))</span>

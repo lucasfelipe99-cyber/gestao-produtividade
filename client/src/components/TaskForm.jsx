@@ -14,12 +14,12 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
   const startPeople = editing ? [initial.assignee_id, ...(initial.member_ids || [])].filter(Boolean) : [me.id];
   const [f, setF] = useState({
     title: '', description: '', business_id: '', channel_id: '', account_id: '', priority: 'medium',
-    due_date: me.today, start_date: me.today, scheduled_time: '', recurrence: '', notes: '', kr_id: '', category_id: '', team_id: '',
+    due_date: me.today, start_date: me.today, scheduled_time: '', recurrence: '', notes: '', category_id: '', team_id: '',
     ...Object.fromEntries(Object.entries(initial).filter(([, v]) => v != null)),
     scheduled_time: initial.scheduled_time ? initial.scheduled_time.slice(0, 5) : '',
   });
   const [who, setWho] = useState(startPeople);
-  const [more, setMore] = useState(!!(initial.kr_id || initial.category_id || initial.scheduled_time || initial.notes));
+  const [more, setMore] = useState(!!(initial.category_id || initial.scheduled_time || initial.notes));
   const [busy, setBusy] = useState(false);
   const [asRoutine, setAsRoutine] = useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -42,7 +42,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
       title: f.title, description: f.description, business_id: f.business_id || null, channel_id: f.channel_id || null, account_id: f.account_id || null,
       member_ids: who.filter((x) => x !== main), priority: f.priority, due_date: f.due_date,
       ...(!f.recurrence && initial.kind !== 'daily' ? { start_date: f.start_date || null } : {}), scheduled_time: f.scheduled_time || null,
-      kr_id: f.kr_id || null, category_id: f.category_id || null,
+      category_id: f.category_id || null,
     };
     if (isAdmin) { body.assignee_id = main; body.team_id = f.team_id || null; }
     if (!editing) { body.kind = f.recurrence ? 'daily' : 'oneoff'; body.recurrence = f.recurrence || null; body.notes = f.notes; }
@@ -131,7 +131,6 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
               </Field>
             ) : <span />}
           </div>
-          <Field label="Objetivo (OKR)"><OkrSelect value={f.kr_id || ''} onChange={(v) => setF({ ...f, kr_id: v })} business={f.business_id} /></Field>
           {!editing && <Field label="Observações"><textarea rows={2} value={f.notes} onChange={set('notes')} /></Field>}
         </>)}
       </div>
@@ -139,20 +138,3 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
   );
 }
 
-// seletor de resultado-chave (agrupado por objetivo)
-export function OkrSelect({ value, onChange, business, className }) {
-  const { data } = useData('/okr-options');
-  const list = (data || []).filter((k) => !business || !k.business_id || String(k.business_id) === String(business) || String(k.id) === String(value));
-  const byObj = new Map();
-  for (const k of list) { const l = byObj.get(k.objective_id) || []; l.push(k); byObj.set(k.objective_id, l); }
-  return (
-    <select className={className} value={value || ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : null)}>
-      <option value="">— sem objetivo —</option>
-      {[...byObj.values()].map((ks) => (
-        <optgroup key={ks[0].objective_id} label={`${ks[0].objective_title} (${ks[0].period.replace('-Q', ' · T').replace('-S', ' · S').replace('-A', ' · ano')})`}>
-          {ks.map((k) => <option key={k.id} value={k.id}>{k.title}</option>)}
-        </optgroup>
-      ))}
-    </select>
-  );
-}

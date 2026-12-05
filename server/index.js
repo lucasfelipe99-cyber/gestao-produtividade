@@ -9,15 +9,11 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { pool, q, one, many, tx, migrate, logEvent, subscribe, broadcast } from './db.js';
 import { runAutomationForCompany, startAutomationLoop, ensureAutomation, insertTaskFromTemplate, generateRecurrence, nextOccurrence, RECURRENCE_HORIZON_DAYS } from './automation.js';
-import { timeline, effectiveLunch } from './timeline.js';
+import { effectiveLunch } from './timeline.js';
 import ExcelJS from 'exceljs';
-import { aiEnabled, summarizeNotes } from './ai.js';
-import { dashboard, report, attainment, perUser, weeklySeries } from './metrics.js';
 import { todayIn, addDays, weekStart, isDate, isBusinessDay, addMonths } from './dates.js';
-import { buildWorkbook } from './export.js';
 import { registerAds, migrateToAds, syncAllFromDashboard, syncFromDashboardTenant } from './ads.js';
 import { registerProjects } from './projects.js';
-import { registerOkrs } from './okrs.js';
 import { registerRoutines } from './routines.js';
 import { registerPanel } from './panel.js';
 import { registerGestao, runCoupons } from './gestao.js';
@@ -81,7 +77,7 @@ async function auth(req, _res, next) {
 }
 const adminOnly = (req, _res, next) => (isAdmin(req.user) ? next() : next(new HttpError(403, 'Apenas administradores')));
 // Abas do sistema que o administrador pode liberar/bloquear por colaborador
-export const TABS = ['anuncios', 'contas', 'projetos', 'okrs', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
+export const TABS = ['anuncios', 'contas', 'projetos', 'tarefas', 'clientes'];
 const canTab = (u, tab) => isAdmin(u) || (u.role === 'client' ? (u.allowed_tabs || CLIENT_TABS).includes(tab) : !u.allowed_tabs || u.allowed_tabs.includes(tab));
 const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next() : next(new HttpError(403, 'Você não tem acesso a esta área')));
 
@@ -1035,27 +1031,11 @@ app.post('/api/subtasks/:id/reopen', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ---------- linha do tempo / jornada ----------
-app.get('/api/timeline', requireTab('linha-do-tempo'), wrap(async (req, res) => {
-  const today = todayIn(req.user.timezone);
-  const date = isDate(req.query.date) ? req.query.date : today;
-  res.json(await timeline({ companyId: req.user.company_id, date, today, userId: isAdmin(req.user) ? (req.query.user ? parseInt(req.query.user, 10) : null) : req.user.id }));
-}));
 
 app.get('/api/company', wrap(async (req, res) => {
   res.json(await one(`SELECT id, name, timezone, to_char(work_start,'HH24:MI') AS work_start, to_char(work_end,'HH24:MI') AS work_end,
     to_char(lunch_start,'HH24:MI') AS lunch_start, to_char(lunch_end,'HH24:MI') AS lunch_end FROM companies WHERE id=$1`, [req.user.company_id]));
 }));
-
-app.post('/api/timeline/backfill', adminOnly, wrap(async (req, res) => {
-  const { day } = req.body || {};
-  if (!isDate(day)) throw new HttpError(400, 'Data inválida');
-  if (day >= todayIn(req.user.timezone)) throw new HttpError(400, 'Use apenas para dias anteriores');
-  const r = await backfillInferred(req.user.company_id, day);
-  broadcast(req.user.company_id, { type: 'tasks' });
-  res.json(r);
-}));
-
 
 
 // ---------- tarefas em grupo ----------
@@ -1355,27 +1335,6 @@ function parseCsv(text) {
   return rows;
 }
 const cellHref = (v) => (v && typeof v === 'object' && v.hyperlink ? String(v.hyperlink) : '');
-function rowsToItems(rawRows) {
-  rawRows = rawRows.filter((r) => r.map(cellText).some(Boolean));
-  const rows = rawRows.map((r) => r.map(cellText));
-  const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  const hi = rows.findIndex((r) => r.some((c) => /^(sku|cod|codigo|referencia|ref)\b/.test(norm(c))));
-  let col = { sku: 0, description: 1, link: -1, drive_link: -1 }, data = rows, raw = rawRows;
-  if (hi >= 0) {
-    const h = rows[hi].map(norm);
-    const find = (re, not) => h.findIndex((c) => re.test(c) && !(not && not.test(c)));
-    col = {
-      sku: find(/^(sku|cod|codigo|referencia|ref)\b/),
-      drive_link: find(/drive|foto|video|pasta|midia/),
-      link: find(/link|url|anuncio|mlb|shopee/, /drive|foto|video|pasta/),
-      description: find(/descri|produto|nome|titulo|item/),
-    };
-    data = rows.slice(hi + 1); raw = rawRows.slice(hi + 1);
-  }
-  const at = (r, k) => (col[k] >= 0 ? r[col[k]] || '' : '');
-  const href = (n, k) => (col[k] >= 0 ? cellHref(raw[n][col[k]]) || data[n][col[k]] || '' : '');
-  return data.map((r, n) => ({ sku: at(r, 'sku'), link: href(n, 'link'), drive_link: href(n, 'drive_link'), description: at(r, 'description') })).filter((i) => i.sku);
-}
 
 // ---------- curva ABC (planilha "Classe, Marketplace, ..., SKU, ..., Qtd., Faturamento") ----------
 const normTxt = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
@@ -1904,21 +1863,6 @@ app.delete('/api/client-posts/:id', requireTab('clientes'), wrap(async (req, res
   res.json({ ok: true });
 }));
 
-// início considerado de um dia específico (admin): antes dele não conta atraso nem inatividade
-app.put('/api/day-start', adminOnly, wrap(async (req, res) => {
-  const { day, start_time, reason } = req.body || {};
-  if (!isDate(day)) throw new HttpError(400, 'Data inválida');
-  if (!start_time) {
-    await q('DELETE FROM day_starts WHERE company_id=$1 AND day=$2', [req.user.company_id, day]);
-  } else {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time)) throw new HttpError(400, 'Horário inválido');
-    await q(`INSERT INTO day_starts (company_id, day, start_time, reason) VALUES ($1,$2,$3,$4)
-      ON CONFLICT (company_id, day) DO UPDATE SET start_time=EXCLUDED.start_time, reason=EXCLUDED.reason`,
-      [req.user.company_id, day, start_time, reason?.trim() || null]);
-  }
-  broadcast(req.user.company_id, { type: 'company' });
-  res.json({ ok: true });
-}));
 
 app.patch('/api/company', adminOnly, wrap(async (req, res) => {
   const { name, work_start, work_end, lunch_start, lunch_end } = req.body || {};
@@ -1963,18 +1907,6 @@ app.post('/api/admin/clear-tasks', adminOnly, wrap(async (req, res) => {
   res.json({ ok: true, ...result });
 }));
 
-// admin: excluir tarefas não realizadas (lista de ids, só status 'late')
-app.post('/api/admin/delete-not-done', adminOnly, wrap(async (req, res) => {
-  const ids = (req.body?.ids || []).map((x) => parseInt(x, 10)).filter(Boolean);
-  if (!ids.length) throw new HttpError(400, 'Nenhuma tarefa selecionada');
-  const r = await tx(async (db) => {
-    const del = await db.query(`DELETE FROM tasks WHERE company_id=$1 AND status='late' AND id = ANY($2::int[]) RETURNING id`, [req.user.company_id, ids]);
-    await logEvent(db, { companyId: req.user.company_id, userId: req.user.id, action: 'tasks_cleared', details: { not_done: del.rowCount } });
-    return del.rowCount;
-  });
-  changed(req);
-  res.json({ deleted: r });
-}));
 
 // ---------- rotina em lote ----------
 // Cria recorrências para cada combinação colaborador × canal × empresa × atividade
@@ -2174,30 +2106,6 @@ app.delete('/api/notes/:id', wrap(async (req, res) => {
   res.json({ ok: true, task_removed: taskRemoved });
 }));
 
-// Resumo do dia de uma pessoa (a própria, ou qualquer colaborador para administradores)
-app.get('/api/summary', wrap(async (req, res) => {
-  const u = req.user;
-  const uid = noteOwner(req);
-  const today = todayIn(u.timezone);
-  const person = await one('SELECT id, name FROM users WHERE id=$1 AND company_id=$2', [uid, u.company_id]);
-  if (!person) throw new HttpError(404, 'Colaborador não encontrado');
-  const counts = await one(
-    `SELECT count(*) FILTER (WHERE due_date=$3 AND status<>'cancelled')::int AS total,
-       count(*) FILTER (WHERE due_date=$3 AND status='done')::int AS done,
-       count(*) FILTER (WHERE due_date=$3 AND status='in_progress')::int AS in_progress,
-       count(*) FILTER (WHERE status NOT IN ('done','cancelled') AND ((kind='daily' AND planned_date < $3) OR (kind<>'daily' AND due_date < $3)))::int AS overdue,
-       count(*) FILTER (WHERE kind='weekly' AND week_start=$4 AND status<>'cancelled')::int AS week_total,
-       count(*) FILTER (WHERE kind='weekly' AND week_start=$4 AND status='done')::int AS week_done
-     FROM tasks WHERE company_id=$1 AND assignee_id=$2`, [u.company_id, uid, today, weekStart(today)]);
-  const time = await one(
-    `SELECT COALESCE(sum(CASE WHEN ended_at IS NULL THEN EXTRACT(EPOCH FROM now()-started_at) ELSE seconds END),0)::int AS seconds
-     FROM time_entries WHERE company_id=$1 AND user_id=$2 AND (started_at AT TIME ZONE $4)::date=$3`, [u.company_id, uid, today, u.timezone]);
-  const tl = await timeline({ companyId: u.company_id, date: today, today, userId: uid });
-  const reminders = await many(`${NOTE_SELECT} WHERE n.user_id=$1 AND n.kind='reminder' AND n.remind_date >= $2
-      AND COALESCE(t.status,'') NOT IN ('done','cancelled') ORDER BY n.remind_date, n.remind_time NULLS LAST LIMIT 5`, [uid, today]);
-  const notesToday = await one(`SELECT count(*)::int AS n FROM notes WHERE user_id=$1 AND kind='note' AND (created_at AT TIME ZONE $3)::date=$2`, [uid, today, u.timezone]);
-  res.json({ today, person, counts, seconds: time.seconds, day: tl.people[0]?.metrics || null, work_start: tl.work_start, reminders, notes_today: notesToday.n });
-}));
 
 // ---------- lançamentos do dia + resumo por IA ----------
 // Os lançamentos ficam em notes (kind='note'); a tabela notepads guarda o resumo de cada pessoa por dia.
@@ -2211,145 +2119,9 @@ async function touchDay(db, companyId, userId, day) {
 }
 const noteDay = async (db, noteId) => (await db.query(`SELECT to_char(${localDay('n.created_at')},'YYYY-MM-DD') AS d FROM notes n WHERE n.id=$1`, [noteId])).rows[0]?.d;
 
-const SUMMARY_COLS = `to_char(day,'YYYY-MM-DD') AS day, summary, summary_at, summary_error, updated_at`;
 
-// Resumo do dia (sem IA): o que foi realizado na data, por cliente e colaborador
-// tarefas concluídas + checklist de SKU marcado + apontamentos. Colaborador vê só o dele.
-app.get('/api/day-done', wrap(async (req, res) => {
-  const u = req.user;
-  const day = isDate(req.query.date) ? req.query.date : todayIn(u.timezone);
-  // período: um dia (date) ou intervalo (from/to, ex.: semana)
-  const from = isDate(req.query.from) ? req.query.from : day;
-  const to = isDate(req.query.to) && req.query.to >= from ? req.query.to : from;
-  if ((new Date(to) - new Date(from)) / 864e5 > 62) throw new HttpError(400, 'Período muito longo (máx. 2 meses)');
-  const only = isAdmin(u) ? (req.query.user ? parseInt(req.query.user, 10) : null) : u.id;
-  const tz = u.timezone;
-  const p = [u.company_id, from, tz, to];
-  const uf = (col) => (only ? ` AND ${col}=${only}` : '');
-  const base = await many(`SELECT i.id AS item_id, i.sku, i.description, g.id AS group_id, g.title AS group_title, g.business_id,
-      'base' AS listing_id, NULL AS code, NULL AS link, NULL::int AS channel_id, 'Base do SKU' AS channel_name, '#676879' AS channel_color,
-      (c.value->>'by')::int AS user_id, u.name AS user_name, array_agg(c.key ORDER BY (c.value->>'at')) AS keys,
-      max((c.value->>'at')::timestamptz) AS at, false AS item_done
-    FROM group_items i JOIN group_tasks g ON g.id=i.group_id CROSS JOIN LATERAL jsonb_each(i.checks) c
-    LEFT JOIN users u ON u.id=(c.value->>'by')::int
-    WHERE g.company_id=$1 AND c.key IN ('fotos','videos') AND ((c.value->>'at')::timestamptz AT TIME ZONE $3)::date BETWEEN $2::date AND $4::date ${uf("(c.value->>'by')::int")}
-    GROUP BY i.id, g.id, c.value->>'by', u.name`, p);
-  const [tasks, checks, notes] = await Promise.all([
-    many(`SELECT t.id, t.title, t.kind, t.business_id, t.channel_id, ch.name AS channel_name, ch.color AS channel_color,
-        t.assignee_id AS user_id, u.name AS user_name, t.completed_at, t.tracked_seconds
-      FROM tasks t LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN channels ch ON ch.id=t.channel_id
-      WHERE t.company_id=$1 AND t.status='done' AND (t.completed_at AT TIME ZONE $3)::date BETWEEN $2::date AND $4::date ${uf('t.assignee_id')}
-      ORDER BY t.completed_at`, p),
-    many(`SELECT i.id AS item_id, i.sku, i.description, g.id AS group_id, g.title AS group_title, g.business_id,
-        l->>'id' AS listing_id, l->>'code' AS code, l->>'link' AS link, (l->>'channel_id')::int AS channel_id, ch.name AS channel_name, ch.color AS channel_color,
-        (c.value->>'by')::int AS user_id, u.name AS user_name, array_agg(c.key ORDER BY (c.value->>'at')) AS keys,
-        max((c.value->>'at')::timestamptz) AS at, (i.status='done') AS item_done
-      FROM group_items i JOIN group_tasks g ON g.id=i.group_id
-      CROSS JOIN LATERAL jsonb_array_elements(i.listings) l
-      CROSS JOIN LATERAL jsonb_each(COALESCE(l->'checks','{}'::jsonb)) c
-      LEFT JOIN users u ON u.id=(c.value->>'by')::int LEFT JOIN channels ch ON ch.id=(l->>'channel_id')::int
-      WHERE g.company_id=$1 AND ((c.value->>'at')::timestamptz AT TIME ZONE $3)::date BETWEEN $2::date AND $4::date ${uf("(c.value->>'by')::int")}
-      GROUP BY i.id, g.id, l->>'id', l->>'code', l->>'link', l->>'channel_id', ch.name, ch.color, c.value->>'by', u.name ORDER BY at`, p),
-    many(`SELECT n.id, n.body, n.business_id, n.channel_id, ch.name AS channel_name, ch.color AS channel_color, n.user_id, u.name AS user_name, n.created_at
-      FROM notes n LEFT JOIN users u ON u.id=n.user_id LEFT JOIN channels ch ON ch.id=n.channel_id
-      WHERE n.company_id=$1 AND n.kind='note' AND (n.created_at AT TIME ZONE $3)::date BETWEEN $2::date AND $4::date ${uf('n.user_id')}
-      ORDER BY n.created_at`, p),
-  ]);
-  // o que cada pessoa fez nas tarefas em grupo além do checklist: SKUs cadastrados, anúncios criados, links colados e Drive
-  const inRange = (col) => `(${col} AT TIME ZONE $3)::date BETWEEN $2::date AND $4::date`;
-  const work = await many(`
-    SELECT 'sku' AS kind, i.id AS item_id, i.sku, g.business_id, g.title AS group_title, i.created_by AS user_id, i.created_at AS at, NULL::int AS channel_id
-      FROM group_items i JOIN group_tasks g ON g.id=i.group_id WHERE g.company_id=$1 AND i.created_by IS NOT NULL AND ${inRange('i.created_at')} ${uf('i.created_by')}
-    UNION ALL
-    SELECT 'drive', i.id, i.sku, g.business_id, g.title, i.drive_by, i.drive_at, NULL
-      FROM group_items i JOIN group_tasks g ON g.id=i.group_id WHERE g.company_id=$1 AND i.drive_by IS NOT NULL AND ${inRange('i.drive_at')} ${uf('i.drive_by')}
-    UNION ALL
-    SELECT 'listing', i.id, i.sku, g.business_id, g.title, (l->>'by')::int, (l->>'at')::timestamptz, (l->>'channel_id')::int
-      FROM group_items i JOIN group_tasks g ON g.id=i.group_id CROSS JOIN LATERAL jsonb_array_elements(i.listings) l
-      WHERE g.company_id=$1 AND l->>'by' IS NOT NULL AND l->>'at' IS NOT NULL AND ${inRange("(l->>'at')::timestamptz")} ${uf("(l->>'by')::int")}
-    UNION ALL
-    SELECT 'link', i.id, i.sku, g.business_id, g.title, COALESCE((l->>'link_by')::int, (l->>'by')::int), COALESCE(l->>'link_at', l->>'at')::timestamptz, (l->>'channel_id')::int
-      FROM group_items i JOIN group_tasks g ON g.id=i.group_id CROSS JOIN LATERAL jsonb_array_elements(i.listings) l
-      WHERE g.company_id=$1 AND (l->>'link' IS NOT NULL OR l->>'code' IS NOT NULL) AND COALESCE(l->>'link_by', l->>'by') IS NOT NULL AND COALESCE(l->>'link_at', l->>'at') IS NOT NULL
-        AND ${inRange("COALESCE(l->>'link_at', l->>'at')::timestamptz")} ${uf("COALESCE((l->>'link_by')::int, (l->>'by')::int)")}`, p);
-  const names = new Map((await many('SELECT id, name FROM users WHERE company_id=$1', [u.company_id])).map((x) => [x.id, x.name]));
-  for (const w of work) w.user_name = names.get(w.user_id) || null;
-  res.json({ day, from, to, today: todayIn(tz), tasks, checks: [...base, ...checks], notes, work });
-}));
-
-app.get('/api/notepad', wrap(async (req, res) => {
-  const uid = noteOwner(req);
-  const today = todayIn(req.user.timezone);
-  const day = isDate(req.query.date) ? req.query.date : today;
-  if (uid !== req.user.id) await assertRefs(pool, req.user.company_id, { assignee_id: uid });
-  const pad = await one(`SELECT ${SUMMARY_COLS} FROM notepads WHERE user_id=$1 AND day=$2`, [uid, day]);
-  const entries = await many(`${NOTE_SELECT} WHERE n.user_id=$1 AND n.kind='note' AND ${localDay('n.created_at')}=$2 ORDER BY n.created_at DESC`, [uid, day]);
-  const days = await many(
-    `SELECT to_char(${localDay('n.created_at')},'YYYY-MM-DD') AS day, count(*)::int AS entries
-     FROM notes n WHERE n.user_id=$1 AND n.kind='note' GROUP BY 1 ORDER BY 1 DESC LIMIT 60`, [uid]);
-  const summarized = new Set((await many(`SELECT to_char(day,'YYYY-MM-DD') AS d FROM notepads WHERE user_id=$1 AND summary IS NOT NULL`, [uid])).map((r) => r.d));
-  days.forEach((d) => (d.has_summary = summarized.has(d.day)));
-  res.json({ day, today, ai: aiEnabled(), readonly: uid !== req.user.id, entries, days,
-    pad: pad || { day, summary: null, summary_at: null, summary_error: null, updated_at: null } });
-}));
-
-export async function summarizeDay(companyId, userId, day) {
-  const person = await one('SELECT name FROM users WHERE id=$1', [userId]);
-  const entries = await many(
-    `SELECT to_char(n.created_at AT TIME ZONE c.timezone,'HH24:MI') AS hm, n.title, n.body, b.name AS business, ch.name AS channel
-     FROM notes n JOIN companies c ON c.id=n.company_id LEFT JOIN businesses b ON b.id=n.business_id LEFT JOIN channels ch ON ch.id=n.channel_id
-     WHERE n.user_id=$1 AND n.kind='note' AND (n.created_at AT TIME ZONE c.timezone)::date=$2 ORDER BY n.created_at`, [userId, day]);
-  if (!entries.length) throw new HttpError(400, 'Não há lançamentos neste dia para resumir');
-  const content = entries.map((e) => {
-    const tag = [e.business, e.channel].filter(Boolean).join(' · ');
-    return `${e.hm}${tag ? ` [${tag}]` : ''} ${e.title ? e.title + ' — ' : ''}${e.body}`;
-  }).join('\n');
-  const [biz, chans] = await Promise.all([
-    many('SELECT name FROM businesses WHERE company_id=$1 ORDER BY name', [companyId]),
-    many('SELECT name FROM channels WHERE company_id=$1 ORDER BY name', [companyId]),
-  ]);
-  await q(`INSERT INTO notepads (company_id, user_id, day) VALUES ($1,$2,$3) ON CONFLICT (user_id, day) DO NOTHING`, [companyId, userId, day]);
-  try {
-    const summary = await summarizeNotes({ content, personName: person.name, day, businesses: biz.map((b) => b.name), channels: chans.map((c) => c.name) });
-    await q('UPDATE notepads SET summary=$1, summary_at=now(), summary_error=NULL WHERE user_id=$2 AND day=$3', [JSON.stringify(summary), userId, day]);
-  } catch (e) {
-    await q('UPDATE notepads SET summary_error=$1 WHERE user_id=$2 AND day=$3', [e.message.slice(0, 500), userId, day]);
-    throw new HttpError(502, e.message);
-  }
-  broadcast(companyId, { reason: 'notepad' });
-}
-
-app.post('/api/notepad/:day/summarize', wrap(async (req, res) => {
-  const uid = noteOwner(req);
-  if (!isDate(req.params.day)) throw new HttpError(400, 'Data inválida');
-  if (!aiEnabled()) throw new HttpError(400, 'A IA ainda não foi configurada no servidor (ANTHROPIC_API_KEY)');
-  if (uid !== req.user.id) await assertRefs(pool, req.user.company_id, { assignee_id: uid });
-  await summarizeDay(req.user.company_id, uid, req.params.day);
-  res.json(await one(`SELECT ${SUMMARY_COLS} FROM notepads WHERE user_id=$1 AND day=$2`, [uid, req.params.day]));
-}));
-
-// Resumo automático no fim do dia: dias anteriores, ou hoje após o fim da jornada (sem lançamentos nos últimos 15 min)
-let autoBusy = false;
-async function autoSummarize() {
-  if (!aiEnabled() || autoBusy) return;
-  autoBusy = true;
-  try {
-    const pending = await many(
-      `SELECT p.company_id, p.user_id, to_char(p.day,'YYYY-MM-DD') AS day FROM notepads p JOIN companies c ON c.id=p.company_id
-       WHERE (p.day < (now() AT TIME ZONE c.timezone)::date
-              OR (p.day = (now() AT TIME ZONE c.timezone)::date AND (now() AT TIME ZONE c.timezone)::time >= c.work_end))
-         AND p.updated_at < now() - interval '15 minutes'
-         AND (p.summary_at IS NULL OR p.summary_at < p.updated_at)
-         AND (p.summary_error IS NULL OR p.updated_at > now() - interval '1 day')
-         AND EXISTS (SELECT 1 FROM notes n WHERE n.user_id=p.user_id AND n.kind='note' AND (n.created_at AT TIME ZONE c.timezone)::date=p.day)
-       ORDER BY p.day DESC LIMIT 5`);
-    for (const p of pending) { try { await summarizeDay(p.company_id, p.user_id, p.day); } catch (e) { console.error('[resumo IA]', e.message); } }
-  } finally { autoBusy = false; }
-}
-setInterval(autoSummarize, 10 * 60 * 1000);
 setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
 setInterval(() => agentsTick(), 15 * 60 * 1000); // agentes: acham o trabalho e produzem; o gestor só aprova
-setTimeout(autoSummarize, 30000);
 
 // ---------- alertas ----------
 app.get('/api/alerts', wrap(async (req, res) => {
@@ -2394,96 +2166,6 @@ app.post('/api/notifications/read', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// ---------- histórico ----------
-app.get('/api/events', requireTab('historico'), wrap(async (req, res) => {
-  const u = req.user;
-  const limit = Math.min(500, parseInt(req.query.limit, 10) || 100);
-  const params = [u.company_id];
-  let w = `ev.company_id=$1 AND ev.action <> 'created_by_recurrence'`;
-  if (!isAdmin(u)) { params.push(u.id); w += ` AND ev.task_id IN (SELECT id FROM tasks WHERE assignee_id=$2)`; }
-  if (req.query.user && isAdmin(u)) { params.push(parseInt(req.query.user, 10)); w += ` AND ev.user_id=$${params.length}`; }
-  params.push(limit);
-  res.json(await many(
-    `SELECT ev.*, u.name AS user_name FROM task_events ev LEFT JOIN users u ON u.id=ev.user_id WHERE ${w} ORDER BY ev.created_at DESC, ev.id DESC LIMIT $${params.length}`, params));
-}));
-
-// ---------- métricas ----------
-function periodFromQuery(req) {
-  const today = todayIn(req.user.timezone);
-  let { from, to, period } = req.query;
-  if (!isDate(from) || !isDate(to)) {
-    if (period === 'today') { from = today; to = today; }
-    else if (period === 'month') { from = today.slice(0, 8) + '01'; to = addDays(addMonths(from, 1), -1); }
-    else { from = weekStart(today); to = addDays(from, 6); }
-  }
-  if (from > to) [from, to] = [to, from];
-  if (addDays(from, 366) < to) throw new HttpError(400, 'Período máximo de 1 ano');
-  return { from, to };
-}
-const dimsFromQuery = (req) => ({ categoryId: req.query.category || null, businessId: req.query.business || null, channelId: req.query.channel || null });
-const scopeUser = (req) => (isAdmin(req.user) ? (req.query.user ? parseInt(req.query.user, 10) : null) : req.user.id);
-
-app.get('/api/dashboard', requireTab('dashboard'), wrap(async (req, res) => {
-  const { from, to } = periodFromQuery(req);
-  res.json(await dashboard({ companyId: req.user.company_id, tz: req.user.timezone, from, to, userId: scopeUser(req), dims: dimsFromQuery(req) }));
-}));
-
-app.get('/api/reports', requireTab('relatorios'), wrap(async (req, res) => {
-  const { from, to } = periodFromQuery(req);
-  res.json(await report({ companyId: req.user.company_id, tz: req.user.timezone, from, to, userId: scopeUser(req),
-    status: req.query.status || null, dims: dimsFromQuery(req) }));
-}));
-
-app.get('/api/reports/export.xlsx', requireTab('relatorios'), wrap(async (req, res) => {
-  const { from, to } = periodFromQuery(req);
-  const data = await report({ companyId: req.user.company_id, tz: req.user.timezone, from, to, userId: scopeUser(req),
-    status: req.query.status || null, dims: dimsFromQuery(req) });
-  const wb = buildWorkbook(data, { from, to, company: req.user.company_name });
-  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  res.setHeader('Content-Disposition', `attachment; filename="relatorio_${from}_${to}.xlsx"`);
-  await wb.xlsx.write(res);
-  res.end();
-}));
-
-// ---------- metas ----------
-app.get('/api/goals', requireTab('metas'), wrap(async (req, res) => {
-  const u = req.user;
-  const tz = u.timezone;
-  const today = todayIn(tz);
-  const ws = weekStart(today), we = addDays(ws, 6);
-  const goals = await many(
-    `SELECT g.*, us.name AS user_name FROM goals g LEFT JOIN users us ON us.id=g.user_id
-     WHERE g.company_id=$1 ${isAdmin(u) ? '' : 'AND (g.user_id IS NULL OR g.user_id=$2)'} ORDER BY g.user_id NULLS FIRST, g.period`,
-    isAdmin(u) ? [u.company_id] : [u.company_id, u.id]);
-  const scope = isAdmin(u) ? null : u.id;
-  const teamDay = await attainment({ companyId: u.company_id, tz, from: today, to: today, userId: scope });
-  const teamWeek = await attainment({ companyId: u.company_id, tz, from: ws, to: we, userId: scope });
-  const usersDay = await perUser({ companyId: u.company_id, tz, from: today, to: today, userId: scope });
-  const usersWeek = await perUser({ companyId: u.company_id, tz, from: ws, to: we, userId: scope });
-  const weeks = await weeklySeries({ companyId: u.company_id, tz, weeks: 8, userId: scope });
-  res.json({ today, week: { from: ws, to: we }, goals, team: { day: teamDay, week: teamWeek }, usersDay, usersWeek, weeks });
-}));
-
-app.put('/api/goals', adminOnly, wrap(async (req, res) => {
-  const { user_id, period, target_percent, target_tasks, target_minutes } = req.body || {};
-  if (!['daily', 'weekly'].includes(period)) throw new HttpError(400, 'Período inválido');
-  const tp = parseInt(target_percent, 10);
-  if (!(tp >= 1 && tp <= 100)) throw new HttpError(400, 'Meta de atingimento deve estar entre 1 e 100%');
-  if (user_id) await assertRefs(pool, req.user.company_id, { assignee_id: user_id });
-  await q(
-    `INSERT INTO goals (company_id, user_id, period, target_percent, target_tasks, target_minutes) VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (company_id, COALESCE(user_id,0), period) DO UPDATE SET target_percent=EXCLUDED.target_percent,
-       target_tasks=EXCLUDED.target_tasks, target_minutes=EXCLUDED.target_minutes`,
-    [req.user.company_id, user_id || null, period, tp, target_tasks ? parseInt(target_tasks, 10) : null, target_minutes ? parseInt(target_minutes, 10) : null]);
-  changed(req);
-  res.json({ ok: true });
-}));
-
-app.delete('/api/goals/:id', adminOnly, wrap(async (req, res) => {
-  await q('DELETE FROM goals WHERE id=$1 AND company_id=$2 AND user_id IS NOT NULL', [req.params.id, req.user.company_id]);
-  changed(req);
-  res.json({ ok: true });
-}));
 
 app.post('/api/automation/run', adminOnly, wrap(async (req, res) => {
   res.json(await runAutomationForCompany(req.user.company_id, { force: true }));
@@ -2500,7 +2182,6 @@ if ((process.env.DASHBOARD_TOKEN || '').length >= 24) {
   setInterval(syncDash, 3 * 60 * 60 * 1000);
 }
 registerProjects(app, { requireTab });
-registerOkrs(app, { requireTab });
 registerRoutines(app, { requireTab });
 registerPanel(app);
 registerGestao(app, { requireTab });

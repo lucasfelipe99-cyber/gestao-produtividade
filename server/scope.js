@@ -8,7 +8,7 @@ import { pool } from './db.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 
-export const CLIENT_TABS = ['resumo', 'anuncios', 'projetos', 'okrs'];
+export const CLIENT_TABS = ['resumo', 'anuncios', 'projetos'];
 
 // carrega o escopo do usuário (null = sem restrição)
 export async function loadScope(u) {
@@ -26,7 +26,6 @@ const CLIENT_GET = [
   [/^\/api\/client-kpis$/, 'resumo'], [/^\/api\/client-resumo$/, 'resumo'],
   [/^\/api\/ads$/, 'anuncios'], [/^\/api\/sales\/summary$/, 'anuncios'],
   [/^\/api\/projects$/, 'projetos'], [/^\/api\/projects\/templates$/, 'projetos'], [/^\/api\/projects\/\d+$/, 'projetos'], [/^\/api\/projects-gantt$/, 'projetos'], [/^\/api\/project-due-tasks$/, 'projetos'],
-  [/^\/api\/okrs$/, 'okrs'], [/^\/api\/okr-options$/, 'okrs'],
 ];
 const CLIENT_WRITE = [/^\/api\/auth\/logout$/, /^\/api\/me\/password$/, /^\/api\/notifications\/read$/];
 export function clientGuard(req, _res, next) {
@@ -48,8 +47,6 @@ const BY_ID = [
   [/^\/api\/projects\/(\d+)/, 'SELECT business_id FROM projects WHERE id=$1'],
   [/^\/api\/project-stages\/(\d+)/, 'SELECT p.business_id FROM project_stages s JOIN projects p ON p.id=s.project_id WHERE s.id=$1'],
   [/^\/api\/project-tasks\/(\d+)/, 'SELECT p.business_id FROM project_tasks t JOIN projects p ON p.id=t.project_id WHERE t.id=$1'],
-  [/^\/api\/okrs\/(\d+)/, 'SELECT business_id FROM okr_objectives WHERE id=$1'],
-  [/^\/api\/okr-krs\/(\d+)/, 'SELECT o.business_id FROM okr_krs k JOIN okr_objectives o ON o.id=k.objective_id WHERE k.id=$1'],
   [/^\/api\/routine-checks\/(\d+)/, 'SELECT business_id FROM routine_checks WHERE id=$1'],
   [/^\/api\/routine-files\/(\d+)/, 'SELECT k.business_id FROM routine_files f JOIN routine_checks k ON k.id=f.check_id WHERE f.id=$1'],
   [/^\/api\/client-board\/(\d+)/, 'SELECT $1::int AS business_id'],

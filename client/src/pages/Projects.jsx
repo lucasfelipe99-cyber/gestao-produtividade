@@ -3,7 +3,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, useData, toast, emitLocal, toISODate, fmtDate } from '../lib.js';
 import { Icon, Avatar, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
-import { OkrSelect } from '../components/TaskForm.jsx';
 import { usePeople, weightsFor, scoreOf, levelOf, CHECKS, CURVE, curveOf } from './Ads.jsx';
 
 export const PSTATUS = {
@@ -186,7 +185,6 @@ export function ProjectDetail() {
               {Object.entries(PSTATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
             <label>Responsável <select disabled={!canManage} value={p.owner_id || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { owner_id: e.target.value || null })}><option value="">—</option>{people.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
             <label>Início <input type="date" disabled={!canManage} value={p.start_date || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { start_date: e.target.value })} /></label>
-            <label title="As tarefas do projeto contam no progresso deste resultado-chave">🎯 OKR <OkrSelect value={p.kr_id || ''} business={p.business_id} onChange={(v) => canManage && call(`/projects/${p.id}`, 'PATCH', { kr_id: v })} /></label>
             <label className={p.due_date && p.due_date < today() && !['concluido', 'cancelado'].includes(p.status) ? 'late' : ''}>Prazo <input type="date" disabled={!canManage} value={p.due_date || ''} onChange={(e) => call(`/projects/${p.id}`, 'PATCH', { due_date: e.target.value })} /></label>
           </div>
         </div>
@@ -615,7 +613,7 @@ function Gantt() {
     if (p) addTo(`p${p.id}`, () => ({ key: `p${p.id}`, bid: p.business_id, bname: p.business_name, color: p.business_color, title: p.objective_title || p.name,
       sub: p.objective_title ? `Projeto: ${p.name}${p.kr_title ? ` · KR: ${p.kr_title}` : ''}` : 'Projeto', link: `/projetos/${p.id}`, items: [] }), t);
     else addTo(t.objective_title ? `o${t.objective_id}` : `t${t.business_id}`, () => ({ key: t.objective_title ? `o${t.objective_id}` : `t${t.business_id}`, bid: t.business_id, bname: t.business_name, color: t.business_color,
-      title: t.objective_title || 'Tarefas avulsas', sub: t.objective_title ? 'Objetivo (OKR)' : 'Tarefas com prazo deste cliente', items: [] }), t);
+      title: t.objective_title || 'Tarefas avulsas', sub: t.objective_title ? 'Objetivo' : 'Tarefas com prazo deste cliente', items: [] }), t);
   }
   groups.sort((a, b) => a.bname.localeCompare(b.bname) || a.title.localeCompare(b.title));
   for (const g of groups) g.items.sort((a, b) => (a.due ?? 1e9) - (b.due ?? 1e9) || a.start - b.start);

@@ -150,11 +150,10 @@ export const pctColor = (p, target = 90) => (p >= target ? '#00c875' : p >= targ
 
 // Abas que o administrador pode liberar para cada colaborador
 export const TABS = [
-  ['anuncios', 'Anúncios (planilha de anúncios)'], ['contas', 'Gestão de Contas (Claude + Grok)'], ['projetos', 'Projetos'], ['okrs', 'OKRs'], ['volume', 'Volume de trabalho (vê só o próprio)'],
-  ['dashboard', 'Meu painel (dashboard)'], ['tarefas', 'Tarefas (diárias, semanais, pontuais e em grupo)'], ['acompanhamento', 'Acompanhamento de clientes (quadro)'], ['clientes', 'Clientes (comentários e reuniões)'],
-  ['linha-do-tempo', 'Linha do tempo'], ['metas', 'Metas e atingimento'], ['relatorios', 'Relatórios'], ['historico', 'Histórico'],
+  ['anuncios', 'Anúncios e Produtos por canal'], ['contas', 'Agentes'], ['projetos', 'Projetos'],
+  ['tarefas', 'Tarefas'], ['clientes', 'Clientes (comentários e reuniões)'],
 ];
-export const CLIENT_TABS = [['resumo', 'Resumo'], ['anuncios', 'Anúncios e Produtos por canal'], ['projetos', 'Projetos'], ['okrs', 'OKRs']];
+export const CLIENT_TABS = [['resumo', 'Resumo'], ['anuncios', 'Anúncios e Produtos por canal'], ['projetos', 'Projetos']];
 export const canTab = (me, tab) => {
   if (me.role === 'admin') return true;
   if (me.role === 'client') return (me.allowed_tabs || CLIENT_TABS.map(([k]) => k)).includes(tab);
