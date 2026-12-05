@@ -21,7 +21,7 @@ const STAGE = {
   analisar: ['Grok achando a causa', 'orange'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
-const KIND = { criar: 'Criar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
+const KIND = { criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
 
 export default function Contas() {
   const { businesses } = useApp();

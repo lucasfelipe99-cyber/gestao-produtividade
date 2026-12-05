@@ -12,6 +12,10 @@ export const PILLARS = {
 };
 export const CHECKS = [
   ['anuncio', 'No ar', 'Anúncio no ar', 'estrutura'],
+  ['titulo', 'Título', 'Título', 'estrutura'],
+  ['descricao', 'Descrição', 'Descrição', 'estrutura'],
+  ['ficha', 'Ficha téc.', 'Ficha técnica', 'estrutura'],
+  ['categoria', 'Categoria', 'Categoria', 'estrutura'],
   ['capa', 'Capa', 'Foto de capa', 'estrutura'],
   ['ambientada', 'Ambient.', 'Foto ambientada', 'estrutura'],
   ['beneficios', 'Benef.', 'Foto de benefícios', 'estrutura'],
@@ -60,7 +64,8 @@ export function curveOf(rows, keyFn, abc) {
 export function weightsFor(data, channelId, cls) {
   const cfg = data.config || [];
   const pick = (ch, c) => cfg.find((x) => (x.channel_id || null) === ch && (x.classification || null) === c)?.weights;
-  return pick(channelId, cls) || pick(channelId, null) || pick(null, cls) || pick(null, null) || data.default_weights;
+  // itens novos do checklist entram com o peso padrão até alguém ajustar
+  return { ...data.default_weights, ...(pick(channelId, cls) || pick(channelId, null) || pick(null, cls) || pick(null, null) || {}) };
 }
 export function scoreOf(ad, w) {
   let max = 0, got = 0, pending = 0;

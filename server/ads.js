@@ -4,8 +4,8 @@ import ExcelJS from 'exceljs';
 import { one, many, q, tx, broadcast } from './db.js';
 import { dashboardTenants, dashboardSalesRows, dashboardEnabled } from './dashboard.js';
 
-export const CHECK_KEYS = ['anuncio', 'capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra', 'video', 'ads', 'afiliados', 'promocao', 'cupom', 'relampago'];
-export const DEFAULT_WEIGHTS = { anuncio: 5, capa: 15, ambientada: 10, beneficios: 8, objecao: 5, como_usar: 5, extra: 4, video: 8, ads: 10, afiliados: 10, promocao: 7, cupom: 7, relampago: 6 };
+export const CHECK_KEYS = ['anuncio', 'titulo', 'descricao', 'ficha', 'categoria', 'capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra', 'video', 'ads', 'afiliados', 'promocao', 'cupom', 'relampago'];
+export const DEFAULT_WEIGHTS = { anuncio: 5, titulo: 6, descricao: 5, ficha: 5, categoria: 4, capa: 15, ambientada: 10, beneficios: 8, objecao: 5, como_usar: 5, extra: 4, video: 8, ads: 10, afiliados: 10, promocao: 7, cupom: 7, relampago: 6 };
 const CLASSES = ['alta', 'estrategico', 'geral'];
 
 // código do anúncio a partir do link (ou o próprio texto, se já for o código)

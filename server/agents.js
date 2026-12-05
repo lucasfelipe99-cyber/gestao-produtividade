@@ -67,6 +67,9 @@ export async function scanCompany(companyId) {
   for (const a of ads) {
     // anúncio sem ID (ou "no ar" pendente no checklist) → criar o anúncio
     if (!a.ad_code) await add('anuncio', 'criar', a, 'a_escrever', {}, null);
+    // título, descrição, ficha técnica ou categoria pendentes → o Claude reescreve o anúncio
+    const texto = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica'], ['categoria', 'Categoria']].filter(([k]) => pending(a, k));
+    if (a.ad_code && texto.length) await add('anuncio', 'melhorar', a, 'a_escrever', { faltam: texto.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${texto.map(([, l]) => l).join(', ')}` }, null);
     // fotos que faltam na trilha
     const faltam = PHOTO.filter(([k]) => pending(a, k)).map(([k, l]) => ({ k, l }));
     if (a.ad_code && faltam.length) await add('foto', 'fotos', a, 'roteiro', { faltam }, null);
