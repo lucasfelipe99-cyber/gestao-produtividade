@@ -173,7 +173,7 @@ export async function processCompany(companyId, budget) {
   const STEP_FUNC = { lacunas: 'anuncios', anuncios: 'anuncios', 'fotos-roteiro': 'fotos', 'fotos-imagens': 'fotos', 'clips-pesquisa': 'clips', 'clips-videos': 'clips' };
   const TAB_FUNC = { promo: 'promocoes', ads: 'ads', oportunidade: 'funil' };
   const skip = (f) => ext.has('todas') || ext.has(f);
-  // título e descrição: quem escreve é sempre o Claude do agente Criar anúncio, com a JoomPulse (o app não escreve texto de anúncio)
+  // título, descrição, palavras-chave e ficha técnica: quem faz é sempre o Claude do agente Criar anúncio, com a JoomPulse (o app não escreve texto de anúncio)
   const SO_AGENTE = new Set(['anuncios']);
   const step = async (name, fn) => { if (SO_AGENTE.has(name) || (STEP_FUNC[name] && skip(STEP_FUNC[name]))) return; try { await fn(); } catch (e) { log.push(`${name}: ${e.message}`); } };
   await step('lacunas', async () => {

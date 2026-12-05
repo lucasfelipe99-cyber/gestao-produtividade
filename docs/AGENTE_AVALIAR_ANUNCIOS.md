@@ -85,10 +85,10 @@ Para **cada M** (e para pendências importantes que dá para resolver), mande um
 - `item`: a chave do checklist (tabela acima).
 - `o_que_melhorar`: o que está errado e o que fazer, numa frase objetiva.
 - `prioridade`: `alta` (curva A ou item que derruba a conversão), `media` ou `baixa`.
-- `palavras_chave` (opcional): termos que o Claude deve validar na JoomPulse.
+- `palavras_chave` (opcional): só uma pista. Quem define as palavras-chave, o título, a descrição e a ficha técnica é o **Claude, com a JoomPulse**. Você aponta o problema; não escreva o texto novo.
 
 Cada ponto de melhoria vira uma **demanda sugerida**. Ela **só vai para o outro agente depois que o gestor aprovar**, uma por uma ou várias de uma vez, em Agentes → Avaliar anúncios → Demandas sugeridas. Depois de aprovada, vai para a fila do agente certo:
-- **Título, descrição, ficha, categoria e No ar** → Criar anúncio. O Claude reescreve usando a JoomPulse: palavras mais buscadas, concorrentes e atributos da categoria.
+- **Título, descrição, ficha técnica, categoria e No ar** → Criar anúncio. O Claude refaz usando a JoomPulse: pesquisa as palavras-chave, os concorrentes e os atributos da categoria e escreve título, descrição e ficha técnica.
 - **Fotos** → Fotos.
 - **Vídeo** → Clips.
 - **ADS e Afiliados** → Ads.
