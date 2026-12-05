@@ -32,7 +32,7 @@ export default function AiSettings() {
         <h3 style={{ marginTop: 0 }}>Como funciona</h3>
         <p className="small" style={{ margin: 0 }}>
           O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Cada <b>agente</b> (Avaliar anúncios, Criar anúncio, Promoções, Ads, Fotos, Clips, Pesquisa + Funil) se conecta com a sua chave,
-          pega o trabalho dele e devolve o resultado, usando o Claude pela chave única. Você só <b>aprova ou reprova</b>. Função que ainda não tem agente conectado continua sendo feita pelo app com as chaves do Render.
+          pega o trabalho dele e devolve o resultado, usando o Claude pela chave única. Você só <b>aprova ou reprova</b>. Título e descrição são sempre feitos pelo Claude do agente Criar anúncio, usando a JoomPulse.
         </p>
       </div>
 

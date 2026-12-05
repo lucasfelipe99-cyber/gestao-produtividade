@@ -12,7 +12,7 @@ const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currenc
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const DONE = ['aprovado', 'no_ar', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido', 'descartado'];
 const STAGE = {
-  verificar: ['Grok conferindo se falta mesmo', 'orange'], a_escrever: ['Claude escrevendo', 'orange'], double_check: ['Grok no double check', 'orange'],
+  verificar: ['Grok conferindo se falta mesmo', 'orange'], a_escrever: ['Com o Claude (JoomPulse)', 'orange'], double_check: ['Grok no double check', 'orange'],
   aguardando_aprovacao: ['Aguardando sua aprovação', 'purple'], aprovar_capa: ['Aprove a capa', 'purple'], aprovar_fotos: ['Aprove as fotos', 'purple'],
   aprovado: ['Aprovado', 'green'], no_ar: ['No ar', 'blue'], roteiro: ['Claude fazendo o roteiro', 'orange'], capa: ['Grok gerando a capa', 'orange'], outras: ['Grok gerando as fotos', 'orange'],
   pesquisa: ['Claude pesquisando', 'orange'], buscar_videos: ['Grok buscando vídeos', 'orange'], calcular: ['App calculando a margem', 'gray'], escolher: ['Grok escolhendo', 'orange'],
