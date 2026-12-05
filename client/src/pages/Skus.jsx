@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { api, toast, emitLocal, fmtDateFull } from '../lib.js';
+import { api, toast, emitLocal, fmtDateFull , setActiveClient} from '../lib.js';
 import { Icon, Empty, Loading } from '../ui.jsx';
 import { useData } from '../lib.js';
 import { useApp } from '../App.jsx';
@@ -132,7 +132,7 @@ export function ProductsPage() {
 
   const skuSet = (id) => new Set(data.ads.filter((a) => a.business_id === id && a.sku?.trim()).map((a) => a.sku.trim().toLowerCase()));
   const counts = new Map(businesses.map((x) => [x.id, skuSet(x.id).size]));
-  const b = bSel && businesses.some((x) => String(x.id) === bSel) ? bSel : String((businesses.find((x) => counts.get(x.id)) || businesses[0])?.id || '');
+  const b = businesses.length === 1 ? String(businesses[0].id) : ''; // cliente vem do seletor do topo
   const pick = (v) => { setB(v); setOnly(''); try { localStorage.setItem('prod.biz', v); } catch { /* */ } };
   const bid = Number(b);
   const ads = data.ads.filter((a) => a.business_id === bid && a.sku?.trim());
@@ -189,14 +189,18 @@ export function ProductsPage() {
     <div>
       <div className="page-head">
         <div><h1>Produtos por canal</h1><p className="muted">Vem da planilha de Anúncios: o que está no ar num canal e falta em outro, por cliente</p></div>
-        <button className="btn sm ro-hide" onClick={() => setCat(!cat)}>{cat ? 'Fechar' : 'Planilha de SKUs do cliente'}</button>
       </div>
       <div className="card pad">
-        <div className="biz-chips" style={{ marginBottom: 10 }}>
-          {businesses.map((x) => <button key={x.id} className={b === String(x.id) ? 'on' : ''} style={{ '--c': x.color }} onClick={() => pick(String(x.id))}><i />{x.name} <small>{counts.get(x.id)} SKU(s)</small></button>)}
-        </div>
-        {cat && <div className="card pad" style={{ marginBottom: 12, background: '#fafbfc' }}><SkuCatalog data={data} fixedBiz={bid} /></div>}
+        {businesses.length > 1 ? (
+          <div className="pick-client">
+            <b>Escolha o cliente no seletor do topo</b> — esta tela compara os canais de um cliente por vez.
+            <div className="biz-chips" style={{ marginTop: 8 }}>
+              {businesses.map((x) => <button key={x.id} style={{ '--c': x.color }} onClick={() => setActiveClient(x.id)}><i />{x.name} <small>{counts.get(x.id)} SKU(s)</small></button>)}
+            </div>
+          </div>
+        ) : businesses[0] && <h3 style={{ margin: '0 0 10px' }}><span className="dot-c" style={{ background: businesses[0].color }} /> {businesses[0].name}</h3>}
 
+        {bid > 0 && (<>
         <div className="ads-kpis" style={{ marginBottom: 10 }}>
           <div className="kp click" onClick={() => { setShow('all'); setOnly(''); }}><small>SKUs nos anúncios</small><b>{list0.length}</b><span>{full} em todos os canais</span></div>
           {cols.map((c) => (
@@ -247,6 +251,7 @@ export function ProductsPage() {
           {list.length > 1500 && <p className="muted small">Mostrando 1.500 de {list.length} — use a busca para achar os demais.</p>}
         </div>
         <p className="muted small legend"><span className="cov-ok">✓</span> no ar (tem ID do anúncio — clique para abrir) · <span className="cov-noid">sem ID</span> cadastrado em Anúncios, mas ainda sem ID · <span className="cov-miss">Falta +</span> não existe anúncio nesse canal. "Só o que falta" mostra os SKUs que estão no ar em pelo menos um canal e faltam em outro.</p>
+        </>)}
       </div>
     </div>
   );

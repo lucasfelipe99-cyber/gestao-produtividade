@@ -851,3 +851,81 @@ DO $$ BEGIN
     INSERT INTO app_meta (key) VALUES ('v42_datas_tarefas');
   END IF;
 END $$;
+
+-- v43: Gestão de Contas (Claude + App + Grok). Só tabelas novas; nada existente é alterado.
+CREATE TABLE IF NOT EXISTS ai_settings (
+  company_id INT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  anthropic_key TEXT,                 -- criptografada (AES-256-GCM); nunca volta para a tela
+  xai_key TEXT,                       -- criptografada
+  claude_model TEXT NOT NULL DEFAULT 'claude-sonnet-5-5',
+  grok_model TEXT NOT NULL DEFAULT 'grok-4',
+  grok_image_model TEXT NOT NULL DEFAULT 'grok-2-image',
+  prices JSONB NOT NULL DEFAULT '{"claude_in":3,"claude_out":15,"grok_in":3,"grok_out":15,"grok_image":0.07}',
+  upload_enabled BOOLEAN NOT NULL DEFAULT FALSE,   -- piloto: não mexe em anúncio real
+  monthly_limit_usd NUMERIC(10,2),
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS ai_prompts (
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  func TEXT NOT NULL,
+  content TEXT NOT NULL,
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, func)
+);
+CREATE TABLE IF NOT EXISTS ai_calls (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL, func TEXT NOT NULL, model TEXT,
+  input_tokens INT NOT NULL DEFAULT 0, output_tokens INT NOT NULL DEFAULT 0, cached_tokens INT NOT NULL DEFAULT 0, images INT NOT NULL DEFAULT 0,
+  cost_usd NUMERIC(12,6) NOT NULL DEFAULT 0, ok BOOLEAN NOT NULL DEFAULT TRUE, error TEXT, items INT NOT NULL DEFAULT 1,
+  business_id INT REFERENCES businesses(id) ON DELETE SET NULL,
+  user_id INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ai_calls_company ON ai_calls (company_id, created_at);
+-- fila única das abas (anúncio, foto, clip, promoção, ads, oportunidade, palavra-chave)
+CREATE TABLE IF NOT EXISTS gc_items (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  tab TEXT NOT NULL,
+  business_id INT REFERENCES businesses(id) ON DELETE CASCADE,
+  channel_id INT REFERENCES channels(id) ON DELETE SET NULL,
+  ad_id INT REFERENCES ads(id) ON DELETE SET NULL,
+  sku TEXT, title TEXT NOT NULL DEFAULT '',
+  stage TEXT NOT NULL,
+  data JSONB NOT NULL DEFAULT '{}',
+  note TEXT,
+  attempts INT NOT NULL DEFAULT 0,
+  locked_until DATE,
+  history JSONB NOT NULL DEFAULT '[]',
+  created_by INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS gc_items_tab ON gc_items (company_id, tab, stage);
+CREATE TABLE IF NOT EXISTS gc_files (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  item_id INT NOT NULL REFERENCES gc_items(id) ON DELETE CASCADE,
+  slot TEXT, mime TEXT NOT NULL, data BYTEA NOT NULL, status TEXT NOT NULL DEFAULT 'gerada',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS gc_files_item ON gc_files (item_id);
+CREATE TABLE IF NOT EXISTS gc_targets (
+  business_id INT PRIMARY KEY REFERENCES businesses(id) ON DELETE CASCADE,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  acos_max NUMERIC(6,2), tacos_max NUMERIC(6,2), roas_min NUMERIC(6,2), margem_min NUMERIC(6,2),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS gc_coupons (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  channel_id INT REFERENCES channels(id) ON DELETE SET NULL,
+  account_id INT REFERENCES mkt_accounts(id) ON DELETE SET NULL,
+  percent NUMERIC(5,2) NOT NULL, renew TEXT NOT NULL DEFAULT 'diario', run_time TEXT NOT NULL DEFAULT '00:05',
+  active BOOLEAN NOT NULL DEFAULT TRUE, last_run TIMESTAMPTZ, last_result TEXT,
+  created_by INT REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

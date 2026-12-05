@@ -93,9 +93,6 @@ export default function RoutineView({ date, person, embedded }) {
         <select className="sm" value={by} onChange={(e) => { setBy(e.target.value); save('rot.by', e.target.value); }}>
           <option value="routine">Agrupar por rotina</option><option value="client">Agrupar por cliente</option>
         </select>
-        <select className="sm" value={biz} onChange={(e) => setBiz(e.target.value)}>
-          <option value="">Todos os clientes</option>{data.clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
         <span className="grow" />
         <button className="btn sm" onClick={() => setHist(true)}><Icon name="history" size={14} /> Histórico de apontamentos</button>
         <button className="btn sm" onClick={() => setManage(true)}><Icon name="filter" size={14} /> {isAdmin ? 'Gerenciar rotinas' : 'Minhas rotinas'}</button>

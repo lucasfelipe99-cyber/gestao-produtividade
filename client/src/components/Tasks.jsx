@@ -306,10 +306,8 @@ export function TaskFilters({ filters, setFilters, extra, hideStatus }) {
           {activeUsers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
         </select>
       )}
-      {businesses.length > 0 && (
+      {false && (
         <select value={filters.business || ''} onChange={set('business')}>
-          <option value="">Todas as empresas</option>
-          {businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           <option value="none">Sem empresa</option>
         </select>
       )}

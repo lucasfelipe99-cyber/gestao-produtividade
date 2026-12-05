@@ -55,6 +55,8 @@ const BY_ID = [
   [/^\/api\/client-board\/(\d+)/, 'SELECT $1::int AS business_id'],
   [/^\/api\/groups\/(\d+)/, 'SELECT business_id FROM group_tasks WHERE id=$1'],
   [/^\/api\/group-items\/(\d+)/, 'SELECT g.business_id FROM group_items i JOIN group_tasks g ON g.id=i.group_id WHERE i.id=$1'],
+  [/^\/api\/gc\/items\/(\d+)/, 'SELECT business_id FROM gc_items WHERE id=$1'],
+  [/^\/api\/gc\/targets\/(\d+)/, 'SELECT $1::int AS business_id'],
   [/^\/api\/client-posts\/(\d+)/, 'SELECT business_id FROM client_posts WHERE id=$1'],
 ];
 const NO = () => new HttpError(403, 'Você não tem acesso a este cliente.');

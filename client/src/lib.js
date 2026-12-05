@@ -150,7 +150,7 @@ export const pctColor = (p, target = 90) => (p >= target ? '#00c875' : p >= targ
 
 // Abas que o administrador pode liberar para cada colaborador
 export const TABS = [
-  ['anuncios', 'Anúncios (planilha de anúncios)'], ['projetos', 'Projetos'], ['okrs', 'OKRs'], ['volume', 'Volume de trabalho (vê só o próprio)'],
+  ['anuncios', 'Anúncios (planilha de anúncios)'], ['contas', 'Gestão de Contas (Claude + Grok)'], ['projetos', 'Projetos'], ['okrs', 'OKRs'], ['volume', 'Volume de trabalho (vê só o próprio)'],
   ['dashboard', 'Meu painel (dashboard)'], ['tarefas', 'Tarefas (diárias, semanais, pontuais e em grupo)'], ['acompanhamento', 'Acompanhamento de clientes (quadro)'], ['clientes', 'Clientes (comentários e reuniões)'],
   ['linha-do-tempo', 'Linha do tempo'], ['metas', 'Metas e atingimento'], ['relatorios', 'Relatórios'], ['historico', 'Histórico'],
 ];

@@ -49,7 +49,7 @@ export default function Okrs() {
       </div>
       <div className="row gap wrap" style={{ marginBottom: 12 }}>
         <select value={period} onChange={(e) => setPeriod(e.target.value)}>{periodOptions(data?.periods || []).map((p) => <option key={p} value={p}>{periodLabel(p)}</option>)}</select>
-        <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos</option><option value="geral">Gerais (sem cliente)</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os objetivos</option><option value="geral">Só os gerais (sem cliente)</option></select>
       </div>
       {!data ? <Loading /> : (<>
         <div className="ads-kpis" style={{ marginBottom: 12 }}>

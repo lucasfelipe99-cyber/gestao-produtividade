@@ -20,6 +20,7 @@ import { registerProjects } from './projects.js';
 import { registerOkrs } from './okrs.js';
 import { registerRoutines } from './routines.js';
 import { registerPanel } from './panel.js';
+import { registerGestao, runCoupons } from './gestao.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -77,7 +78,7 @@ async function auth(req, _res, next) {
 }
 const adminOnly = (req, _res, next) => (isAdmin(req.user) ? next() : next(new HttpError(403, 'Apenas administradores')));
 // Abas do sistema que o administrador pode liberar/bloquear por colaborador
-export const TABS = ['anuncios', 'projetos', 'okrs', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
+export const TABS = ['anuncios', 'contas', 'projetos', 'okrs', 'volume', 'dashboard', 'tarefas', 'acompanhamento', 'clientes', 'linha-do-tempo', 'metas', 'relatorios', 'historico'];
 const canTab = (u, tab) => isAdmin(u) || (u.role === 'client' ? (u.allowed_tabs || CLIENT_TABS).includes(tab) : !u.allowed_tabs || u.allowed_tabs.includes(tab));
 const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next() : next(new HttpError(403, 'Você não tem acesso a esta área')));
 
@@ -2341,6 +2342,7 @@ async function autoSummarize() {
   } finally { autoBusy = false; }
 }
 setInterval(autoSummarize, 10 * 60 * 1000);
+setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
 setTimeout(autoSummarize, 30000);
 
 // ---------- alertas ----------
@@ -2495,6 +2497,7 @@ registerProjects(app, { requireTab });
 registerOkrs(app, { requireTab });
 registerRoutines(app, { requireTab });
 registerPanel(app);
+registerGestao(app, { requireTab });
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {

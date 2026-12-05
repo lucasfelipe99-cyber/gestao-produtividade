@@ -59,7 +59,6 @@ export default function Projects() {
       </div>
       {tab === 'gantt' ? <Gantt /> : tab === 'minhas' ? <MyTasks me={me} people={people} /> : (<>
         <div className="ads-filters" style={{ marginBottom: 12 }}>
-          <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
           <select value={st} onChange={(e) => setSt(e.target.value)}>
             <option value="ativos">Ativos</option><option value="todos">Todos</option>{Object.entries(PSTATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}
           </select>
@@ -483,7 +482,6 @@ function WhatsCobranca({ onClose, people, project, business }) {
         <a className="btn primary wa-solid" href={`https://wa.me/?text=${encodeURIComponent(msg)}`} target="_blank" rel="noreferrer"><WaIcon /> Abrir no WhatsApp</a></>}>
       <p className="muted small" style={{ marginTop: 0 }}>O sistema monta a cobrança com as tarefas de cada pessoa. Clique em <b>Abrir no WhatsApp</b> e escolha o grupo do time (ou copie e cole). Dá para editar o texto antes.</p>
       <div className="row gap wrap" style={{ marginBottom: 8 }}>
-        {!project && <select value={biz} onChange={(e) => { setBiz(e.target.value); setEdited(null); }}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
         <div className="mini-seg">{[[0, 'Atrasadas e hoje'], [3, '+ próximos 3 dias'], [7, '+ próximos 7 dias']].map(([d, l]) => <button key={d} className={days === d ? 'on' : ''} onClick={() => { setDays(d); setEdited(null); }}>{l}</button>)}</div>
         {edited != null && <button className="link small" onClick={() => setEdited(null)}>Desfazer edições</button>}
       </div>
@@ -646,7 +644,6 @@ function Gantt() {
   return (
     <div className="gx">
       <div className="row gap wrap" style={{ marginBottom: 10 }}>
-        <select value={biz} onChange={(e) => setBiz(e.target.value)}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
         <select value={who} onChange={(e) => setWho(e.target.value)}><option value="">Todas as pessoas</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <div className="mini-seg">{[['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês']].map(([k, l]) => <button key={k} className={zoom === k ? 'on' : ''} onClick={() => setZ(k)}>{l}</button>)}</div>
         <label className="check small"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> incluir concluídos</label>

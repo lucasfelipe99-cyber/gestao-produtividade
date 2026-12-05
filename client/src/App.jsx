@@ -5,6 +5,7 @@ import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Panel from './pages/Panel.jsx';
+import Contas from './pages/Contas.jsx';
 import AllTasks from './pages/AllTasks.jsx';
 import Clients, { Acompanhamento } from './pages/Clients.jsx';
 import NotDone from './pages/NotDone.jsx';
@@ -80,6 +81,7 @@ function Shell({ me, onLogout }) {
   const ALL = [
     ['/resumo', 'dashboard', 'Resumo', 'resumo', <Panel />],
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
+    ['/contas', 'share', 'Gestão de Contas', 'contas', <Contas />],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
     ['/okrs', 'key', 'OKRs', 'okrs', <Okrs />],

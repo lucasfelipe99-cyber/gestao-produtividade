@@ -103,7 +103,7 @@ export default function Ads() {
   const [scope, setScope] = useState(() => LS(`ads.scope.${me.id}`, 'client'));
   useEffect(() => saveLS(`ads.scope.${me.id}`, scope), [scope, me.id]);
   const sales = useData(`/sales/summary${month ? `?month=${month}` : ''}`);
-  const [biz, setBiz] = useState(() => LS('ads.biz', 'all'));
+  const biz = 'all'; // o cliente vem do seletor do topo
   const [f, setF] = useState({ channel: '', account: '', resp: '', cls: '', level: '', prio: '', q: '', pending: false, missing: '', curva: '' });
   const [sort, setSort] = useState({ k: 'prio', dir: 1 });
   const [page, setPage] = useState(0);
@@ -262,15 +262,8 @@ export default function Ads() {
         <h1 className="grow">Anúncios</h1>
         <div className="ads-actions">
           <button className="btn primary" onClick={() => setModal({ t: 'new' })}><Icon name="plus" size={15} /> Anúncio</button>
-          <button className="btn" onClick={() => setModal({ t: 'import' })}><Icon name="download" size={15} /> Importar anúncios</button>
-          <button className="btn" onClick={() => setModal({ t: 'sales' })}><Icon name="chart" size={15} /> Importar vendas</button>
-          <button className="btn" disabled title="Parte 2: importação do planejamento comercial (Forecast)">Importar Forecast <small className="soon">em breve</small></button>
           <MoreMenu isAdmin={isAdmin} onPick={(t) => setModal({ t })} />
         </div>
-      </div>
-      <div className="biz-chips">
-            <button className={biz === 'all' ? 'on' : ''} onClick={() => setBiz('all')}>Todos os clientes <small>{ctx.rows.length}</small></button>
-            {businesses.map((b) => <button key={b.id} className={String(biz) === String(b.id) ? 'on' : ''} style={{ '--c': b.color }} onClick={() => { setBiz(b.id); setF({ ...f, channel: '', account: '' }); }}><i />{b.name} <small>{bizCounts(b.id)}</small></button>)}
       </div>
 
       <div className="ads-kpis">
@@ -757,7 +750,7 @@ export function WeightsPanel({ data }) {
   );
 }
 
-function ImportsLog({ onClose }) {
+export function ImportsLog({ onClose }) {
   const { data } = useData('/ads/imports');
   return (
     <Modal title="Histórico de importações" onClose={onClose} wide>
@@ -775,7 +768,7 @@ function ImportsLog({ onClose }) {
 }
 
 const FIELD_LABEL = { ad_code: 'ID do anúncio *', link: 'Link do anúncio', sku: 'SKU', title: 'Produto / título', status: 'Status', price: 'Preço', stock: 'Estoque' };
-function ImportAds({ onClose, biz, accounts }) {
+export function ImportAds({ onClose, biz, accounts }) {
   const { businesses, channels, isAdmin } = useApp();
   const [f, setF] = useState({ business_id: biz !== 'all' ? String(biz) : '', channel_id: '', account_id: '' });
   const [file, setFile] = useState(null);
@@ -861,7 +854,7 @@ function ImportAds({ onClose, biz, accounts }) {
 const normName = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const yesterdayMonth = () => new Date(Date.now() - 3 * 3600 * 1000 - 86400000).toISOString().slice(0, 7);
 
-function ImportSales({ onClose, biz }) {
+export function ImportSales({ onClose, biz }) {
   const { businesses, channels } = useApp();
   const [b, setB] = useState(biz !== 'all' ? String(biz) : '');
   const [file, setFile] = useState(null);
