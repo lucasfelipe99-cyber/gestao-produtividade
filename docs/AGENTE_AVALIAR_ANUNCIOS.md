@@ -106,6 +106,9 @@ Cabeçalho em todas as chamadas: `Authorization: Bearer SUA_CHAVE` (a chave do a
 ### 5.1 `GET /eu`
 Confere se a chave funciona. Resposta: `{ "nome", "funcao": "avaliacao" }`.
 
+### 5.1b `GET /guia`
+Este guia, sempre na versão mais nova, do jeito que o gestor deixou no sistema (Markdown). Leia no começo de cada rodada: se o gestor mudou alguma regra, vale a versão do sistema.
+
 ### 5.2 `GET /clientes`
 Os clientes que têm anúncios para você avaliar, com a quantidade de cada um. Use para escolher **um cliente de cada vez**.
 ```json

@@ -23,6 +23,7 @@ const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span 
 const KIND = { criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
 
 export default function Contas() {
+  const [guia, setGuia] = useState(false);
   const { businesses } = useApp();
   const { aba } = useParams();
   const st = useData('/agents/status');
@@ -34,7 +35,7 @@ export default function Contas() {
   return (
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1]}</h1>
-        <p className="muted">Cada agente faz a sua parte usando o Claude. Você só aprova ou reprova.</p></div></div>
+        <p className="muted">Cada agente faz a sua parte usando o Claude. Você só aprova ou reprova.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -44,6 +45,7 @@ export default function Contas() {
           {s.my_channels === 0 && <span className="gc-warn-i"> · Você ainda não é responsável por nenhum canal (Configurações → Canais dos clientes)</span>}
         </div>
       )}
+      {guia && <GuiaModal func={ABA_FUNC[aba]} onClose={() => setGuia(false)} />}
       {aba === 'avaliar' && <Avaliacoes />}
       {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
       {aba === 'promocoes' && <TabPromo one={one} />}
@@ -515,5 +517,27 @@ function DemandasSugeridas() {
         </div>
       ))}
     </div>
+  );
+}
+
+const ABA_FUNC = { avaliar: 'avaliacao', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
+export function GuiaModal({ func, onClose }) {
+  const { isAdmin } = useApp();
+  const { data } = useData(`/agent-guides/${func}`);
+  const [txt, setTxt] = useState(null);
+  const v = txt ?? data?.conteudo ?? '';
+  const save = async (body) => { try { await api(`/agent-guides/${func}`, { method: 'PUT', body }); emitLocal(); toast(body.voltar_padrao ? 'Voltou ao guia padrão' : 'Guia salvo — a IA já lê a versão nova', 'success'); setTxt(null); } catch (e) { toast(e.message, 'error'); } };
+  return (
+    <Modal title={`Guia do agente · ${data?.nome || ''}`} wide onClose={onClose} footer={<>
+      {isAdmin && data?.origem === 'editado' && data?.tem_padrao && <button className="btn" onClick={() => confirm('Voltar ao guia padrão do sistema? A versão editada é descartada.') && save({ voltar_padrao: true })}>Voltar ao padrão</button>}
+      <span className="grow" /><button className="btn" onClick={onClose}>Fechar</button>
+      {isAdmin && <button className="btn primary" disabled={txt == null} onClick={() => save({ conteudo: v })}>Salvar</button>}
+    </>}>
+      {!data ? <Loading /> : (<>
+        <p className="small muted" style={{ marginTop: 0 }}>O agente lê este guia pela API (<code>GET /api/agente/guia</code>) sempre que quiser conferir o que fazer.
+          {data.origem === 'editado' ? ` Editado por ${data.atualizado_por || '—'} em ${fmtDateTime(data.atualizado_em)}.` : data.origem === 'padrao' ? ' Versão padrão do sistema.' : ' Esta função ainda não tem guia.'}</p>
+        <textarea value={v} readOnly={!isAdmin} onChange={(e) => setTxt(e.target.value)} rows={26} style={{ width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }} placeholder="Ainda sem guia para este agente." />
+      </>)}
+    </Modal>
   );
 }

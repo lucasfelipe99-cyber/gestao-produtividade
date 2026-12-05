@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Loading, Modal } from '../ui.jsx';
 import { useApp } from '../App.jsx';
+import { GuiaModal } from './Contas.jsx';
 
 const usd = (v) => `US$ ${(Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 
@@ -109,6 +110,7 @@ function AgentKeys() {
   const hooks = useData('/agent-webhooks');
   const [shown, setShown] = useState(null);
   const [hook, setHook] = useState(null);
+  const [guia, setGuia] = useState(null);
   const keys = data?.keys || [];
   const actives = (func) => keys.filter((k) => !k.revoked_at && k.func === func);
   const gen = async (func) => {
@@ -134,7 +136,7 @@ function AgentKeys() {
       <table className="simple">
         <thead><tr><th>Agente</th><th>Chave</th><th /><th>Aviso ao agente (webhook)</th></tr></thead>
         <tbody>{FUNC_OPTS.map(([f, l]) => { const w = (hooks.data || []).find((x) => x.func === f); return (
-          <tr key={f}><td><b>{l}</b></td><Cell func={f} /><td className="nowrap"><button className="btn sm" onClick={() => gen(f)}>{actives(f).length ? 'Trocar chave' : 'Gerar chave'}</button></td>
+          <tr key={f}><td><b>{l}</b><div><button className="link small" onClick={() => setGuia(f)}>guia (.md)</button></div></td><Cell func={f} /><td className="nowrap"><button className="btn sm" onClick={() => gen(f)}>{actives(f).length ? 'Trocar chave' : 'Gerar chave'}</button></td>
             <td className="small">{w ? <><span className={'gc-st ' + (!w.active ? 'gray' : w.last_error ? 'orange' : 'green')}>{!w.active ? 'Desligado' : 'Ligado'}</span> <span className="muted">{w.last_at ? `último aviso ${fmtDateTime(w.last_at)} ${w.last_error ? '— erro: ' + w.last_error : '— ok'}` : 'nenhum aviso ainda'}</span><br /></> : <span className="muted">sem aviso — o agente só trabalha quando consultar a fila </span>}
               <button className="link small" onClick={() => setHook({ func: f, label: l, url: w?.url || '', chave: '', tem_chave: !!w?.tem_chave, active: w ? w.active : true, existe: !!w })}>{w ? 'configurar' : 'cadastrar aviso'}</button></td>
           </tr>); })}</tbody>
@@ -154,6 +156,7 @@ function AgentKeys() {
         <p className="muted">O agente nunca aprova nada e só enxerga a função da chave dele. Limite de 120 chamadas por minuto por chave.</p>
       </details>
       {hook && <HookModal h={hook} onClose={() => setHook(null)} />}
+      {guia && <GuiaModal func={guia} onClose={() => setGuia(null)} />}
       {shown && (
         <Modal title="Chave gerada — copie agora" onClose={() => setShown(null)} footer={<><span className="grow" /><button className="btn primary" onClick={() => setShown(null)}>Já copiei</button></>}>
           <p className="small">Agente <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>

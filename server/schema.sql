@@ -1032,3 +1032,11 @@ CREATE TABLE IF NOT EXISTS demand_suggestions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS demand_suggestions_company ON demand_suggestions (company_id, status);
+
+-- v51: guia (.md) de cada agente, dentro do sistema: a IA lê pela API e o gestor vê/edita na tela
+CREATE TABLE IF NOT EXISTS agent_guides (
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  func TEXT NOT NULL, content TEXT NOT NULL,
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, func)
+);
