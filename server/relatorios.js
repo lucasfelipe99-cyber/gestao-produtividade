@@ -99,6 +99,27 @@ export async function syncCompany(companyId, accountId) {
   return out;
 }
 
+// um anúncio ao vivo na plataforma (só leitura): título, fotos, vídeo, preço, status, descrição, ficha técnica e categoria
+export async function detalheAnuncio(ad) {
+  const acc = await one('SELECT m.*, c.name AS channel_name FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id WHERE m.id=$1', [ad.account_id]);
+  if (!acc) return { ok: false, erro: 'Anúncio sem conta' };
+  const canal = acc.rv_canal || rvCanal(acc.channel_name);
+  if (!COM_API.includes(canal)) return { ok: false, sem_api: true, erro: `${acc.channel_name} ainda não tem API de anúncios` };
+  if (!acc.rv_conta) return { ok: false, erro: `A conta "${acc.name}" (${acc.channel_name}) ainda não está ligada ao Relatório de Vendas — Configurações → Integrações` };
+  if (!ad.ad_code) return { ok: false, erro: 'Anúncio sem ID na planilha' };
+  const r = await rv('POST', '/anuncios/detalhe', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal, item_id: ad.ad_code }, 120000);
+  if (r.ok) {
+    await pool.query(`INSERT INTO platform_listings (company_id, account_id, business_id, channel_id, item_id, sku, title, price, status, photos, photo_urls, has_video, link, data, avaliacao, last_seen, removed_at)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),NULL)
+      ON CONFLICT (account_id, item_id) DO UPDATE SET sku=EXCLUDED.sku, title=EXCLUDED.title, price=EXCLUDED.price, status=EXCLUDED.status, photos=EXCLUDED.photos,
+        photo_urls=EXCLUDED.photo_urls, has_video=EXCLUDED.has_video, link=EXCLUDED.link, data=platform_listings.data || EXCLUDED.data, avaliacao=EXCLUDED.avaliacao, last_seen=now(), removed_at=NULL`,
+    [acc.company_id, acc.id, acc.business_id, acc.channel_id, String(r.id || ad.ad_code), r.sku || null, r.titulo || null, Number.isFinite(Number(r.preco)) ? Number(r.preco) : null, r.status || null,
+      (r.fotos || []).length, JSON.stringify((r.fotos || []).slice(0, 20)), !!r.video, r.link || null,
+      JSON.stringify({ categoria: r.categoria, ficha_qtd: (r.ficha || []).length, descricao_tamanho: (r.descricao || '').length, vendidos: r.vendidos, estoque: r.estoque }), JSON.stringify(avaliar(r, canal))]);
+  }
+  return r;
+}
+
 // modo teste: o que mudaria na plataforma com o que foi aprovado
 export async function simulateItem(itemId) {
   const it = await one(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [itemId]);

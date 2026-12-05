@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { pool, broadcast } from './db.js';
 import { CHECK_KEYS } from './ads.js';
 import { enc, dec } from './gestao.js';
+import { detalheAnuncio } from './relatorios.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -196,12 +197,21 @@ export function registerAgentApi(app) {
     const rows = await Q(`SELECT a.id, a.business_id, a.business_id AS cliente_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
         (SELECT json_build_object('qtd', sum(sd.qty), 'faturamento', sum(sd.gross + sd.cancel), 'visitas', sum(sd.visits), 'investimento_ads', -sum(sd.ads_cost), 'faturamento_ads', sum(sd.ads_rev),
            'comissao_afiliados', -sum(sd.affiliate_fee), 'rebate_desconto', sum(sd.rebate), 'dias_com_venda', count(DISTINCT sd.day)) FROM sales_daily sd WHERE sd.ad_id=a.id AND sd.day > now()::date - 30) AS vendas_30d,
-        l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.last_seen AS plat_lido_em
+        l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.data AS plat_dados, l.last_seen AS plat_lido_em
       FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
-      LEFT JOIN platform_listings l ON l.account_id=a.account_id AND lower(l.item_id)=lower(a.ad_code) AND l.removed_at IS NULL
+      LEFT JOIN LATERAL (SELECT * FROM platform_listings l WHERE l.account_id=a.account_id AND l.removed_at IS NULL AND (lower(regexp_replace(l.item_id,'[^A-Za-z0-9]','','g')) = lower(regexp_replace(a.ad_code,'[^A-Za-z0-9]','','g'))
+        OR (regexp_replace(a.ad_code,'\\D','','g') <> '' AND regexp_replace(l.item_id,'\\D','','g') = regexp_replace(a.ad_code,'\\D','','g'))) ORDER BY l.last_seen DESC LIMIT 1) l ON TRUE
       WHERE a.company_id=$1 AND NOT a.archived ${bid ? 'AND a.business_id=$4' : ''} ${ids.length ? `AND a.id = ANY($${bid ? 5 : 4}::int[])` : ''} ORDER BY a.id LIMIT $2 OFFSET $3`,
       [req.agent.company_id, lim, off, ...(bid ? [bid] : []), ...(ids.length ? [ids] : [])]);
     res.json({ itens_do_checklist: CHECK_KEYS, estados: { ok: 'feito', m: 'tem, mas precisa melhorar', na: 'não se aplica', pendente: 'falta' }, anuncios: rows });
+  }));
+  // um anúncio ao vivo na plataforma (só leitura): descrição, ficha técnica, categoria, fotos, vídeo, preço e status
+  app.get(`${r}/anuncios/:id/plataforma`, wrap(async (req, res) => {
+    if (!['avaliacao', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê anúncios da plataforma');
+    const ad = await one('SELECT * FROM ads WHERE id=$1 AND company_id=$2 AND NOT archived', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
+    if (!ad) throw new HttpError(404, 'Anúncio não encontrado');
+    const d = await detalheAnuncio(ad);
+    res.json({ ...d, anuncio_id: ad.id, cliente_id: ad.business_id });
   }));
   app.post(`${r}/anuncios/:id/avaliacao`, wrap(async (req, res) => {
     soAvaliacao(req);
