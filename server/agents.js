@@ -147,6 +147,13 @@ async function loadOpen(companyId, tab, stage, limit) {
     LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id WHERE i.company_id=$1 AND i.tab=$2 AND i.stage=$3 ORDER BY i.updated_at LIMIT $4`, [companyId, tab, stage, limit]);
 }
 
+// lotes sempre de UM cliente só: a IA nunca vê dois clientes na mesma chamada
+function porCliente(list, n) {
+  const g = {}; for (const x of list) (g[x.business_id] = g[x.business_id] || []).push(x);
+  const out = []; for (const items of Object.values(g)) for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n));
+  return out;
+}
+
 export async function processCompany(companyId, budget) {
   const s = await settings(companyId);
   const u = { company_id: companyId, id: null, name: 'Agentes', role: 'admin', scope: null };
@@ -195,8 +202,7 @@ export async function processCompany(companyId, budget) {
         await push(it.id, 'Claude', `Escreveu (${tries}x) e passou nas regras fixas`, { stage: 'double_check', data, attempts: it.attempts + tries });
         ready.push({ ...it, data });
       }
-      if (hasGrok) for (let i = 0; i < ready.length; i += 10) {
-        const batch = ready.slice(i, i + 10);
+      if (hasGrok) for (const batch of porCliente(ready, 10)) {
         const fichas = batch.map((x) => ({ id: x.id, marketplace: x.channel_name, titulo: x.data.draft.titulo, ficha: x.data.draft.ficha, descricao: String(x.data.draft.descricao || '').slice(0, 1800) }));
         const r = parseJSON(await callGrok(u, 'grok_double_check', JSON.stringify(fichas), { items: batch.length, business_id: batch[0].business_id }));
         for (const x of batch) {
@@ -270,8 +276,7 @@ export async function processCompany(companyId, budget) {
       if (!hasGrok || left() <= 0) break;
       if (skip(TAB_FUNC[tab])) continue;
       const list = await loadOpen(companyId, tab, stage, Math.min(30, left() * 10));
-      for (let i = 0; i < list.length; i += 15) {
-        const batch = list.slice(i, i + 15);
+      for (const batch of porCliente(list, 15)) {
         const r = parseJSON(await callGrok(u, func, JSON.stringify(batch.map((x) => ({ id: x.id, cliente: x.business_name, canal: x.channel_name, sku: x.sku, titulo: x.title, ...x.data }))).slice(0, 60000), { items: batch.length, business_id: batch[0].business_id }));
         used += Math.ceil(batch.length / 10);
         for (const x of batch) {

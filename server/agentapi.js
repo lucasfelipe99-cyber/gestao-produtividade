@@ -26,7 +26,7 @@ const reqScope = (e) => ({ sql: `a.company_id=$1 AND NOT a.archived ${e.business
 // anúncios do pedido que ainda não foram avaliados depois que o pedido foi feito
 async function pendentesDoPedido(e, lim = 500) {
   const { sql, p } = reqScope(e);
-  return Q(`SELECT a.id FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}
+  return Q(`SELECT a.id, a.business_id, b.name AS cliente FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}
     AND NOT EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL) ORDER BY a.id LIMIT ${lim}`, [...p, e.created_at]);
 }
 async function progresso(e) {
@@ -64,12 +64,19 @@ async function agentAuth(req, _res, next) {
     next();
   } catch (e) { next(e); }
 }
-async function loadItem(req) {
+// cada cliente é um: toda escrita precisa dizer de qual cliente é, e tem que bater com o item (trava contra misturar clientes)
+function confereCliente(req, businessId) {
+  const c = parseInt(req.body?.cliente_id, 10);
+  if (!c) throw new HttpError(400, 'Informe cliente_id (o id do cliente do item) — é a trava para não misturar clientes');
+  if (c !== Number(businessId)) throw new HttpError(409, `cliente_id ${c} não é o cliente deste item (${businessId}). Nada foi gravado: confira se não misturou clientes.`);
+}
+async function loadItem(req, escrita = false) {
   const it = await one('SELECT * FROM gc_items WHERE id=$1 AND company_id=$2', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
   if (!it || !req.agent.tabs.includes(it.tab)) throw new HttpError(404, 'Item não encontrado para esta função');
+  if (escrita) confereCliente(req, it.business_id);
   return it;
 }
-const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.sku, i.title, i.data, i.business_id, b.name AS cliente, i.channel_id, c.name AS canal,
+const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.sku, i.title, i.data, i.business_id, i.business_id AS cliente_id, b.name AS cliente, i.channel_id, c.name AS canal,
     a.ad_code, a.title AS anuncio_titulo, a.checks AS checklist, i.locked_until, i.decided_at, i.updated_at
   FROM gc_items i LEFT JOIN businesses b ON b.id=i.business_id LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id`;
 
@@ -82,14 +89,27 @@ export function registerAgentApi(app) {
     if (req.agent.func === 'avaliacao') { // a fila do avaliador são os anúncios dos pedidos em aberto
       const out = [];
       for (const e of await Q(`SELECT * FROM eval_requests WHERE company_id=$1 AND status IN ('pendente','em_andamento') ORDER BY id`, [req.agent.company_id])) {
-        const ids = (await pendentesDoPedido(e)).map((x) => x.id);
-        if (ids.length) out.push({ pedido: e.id, cliente: e.business_id, anuncios: ids });
+        const porCli = {};
+        for (const x of await pendentesDoPedido(e)) (porCli[x.business_id] = porCli[x.business_id] || { pedido: e.id, cliente_id: x.business_id, cliente: x.cliente, anuncios: [] }).anuncios.push(x.id);
+        out.push(...Object.values(porCli).filter((g) => !req.query.cliente || g.cliente_id === Number(req.query.cliente)));
       }
-      return res.json({ pedidos: out, como: `Para cada id: GET ${r}/anuncios?ids=1,2,3 e depois POST ${r}/anuncios/:id/avaliacao` });
+      return res.json({ pedidos: out, como: `Um cliente de cada vez: GET ${r}/anuncios?ids=… e POST ${r}/anuncios/:id/avaliacao com cliente_id` });
     }
     const lim = Math.min(200, parseInt(req.query.limite, 10) || 50);
-    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ORDER BY i.id LIMIT $5`,
-      [req.agent.company_id, req.agent.tabs, WAIT, FINAL, lim]));
+    const cli = parseInt(req.query.cliente, 10) || null;
+    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ${cli ? 'AND i.business_id=$6' : ''} ORDER BY i.business_id, i.id LIMIT $5`,
+      [req.agent.company_id, req.agent.tabs, WAIT, FINAL, lim, ...(cli ? [cli] : [])]));
+  }));
+  // clientes com trabalho para este agente (para trabalhar um de cada vez)
+  app.get(`${r}/clientes`, wrap(async (req, res) => {
+    if (req.agent.func === 'avaliacao') {
+      const cont = {};
+      for (const e of await Q(`SELECT * FROM eval_requests WHERE company_id=$1 AND status IN ('pendente','em_andamento')`, [req.agent.company_id]))
+        for (const x of await pendentesDoPedido(e, 20000)) (cont[x.business_id] = cont[x.business_id] || { cliente_id: x.business_id, cliente: x.cliente, ids: new Set() }).ids.add(x.id);
+      return res.json(Object.values(cont).map(({ ids, ...c }) => ({ ...c, pendentes: ids.size })));
+    }
+    res.json(await Q(`SELECT i.business_id AS cliente_id, b.name AS cliente, count(*)::int AS pendentes FROM gc_items i JOIN businesses b ON b.id=i.business_id
+      WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, req.agent.tabs, WAIT, FINAL]));
   }));
   // aprovados pelo gestor e ainda não colocados no ar: o agente executa e avisa em /no-ar
   app.get(`${r}/aprovados`, wrap(async (req, res) => {
@@ -102,7 +122,7 @@ export function registerAgentApi(app) {
   }));
   // resultado do trabalho: vai para a aprovação do gestor
   app.post(`${r}/itens/:id/resultado`, wrap(async (req, res) => {
-    const it = await loadItem(req); const b = req.body || {};
+    const it = await loadItem(req, true); const b = req.body || {};
     if (WAIT.includes(it.stage) || FINAL.includes(it.stage)) throw new HttpError(409, 'Este item não está esperando o agente');
     const data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = b.draft;
@@ -121,7 +141,7 @@ export function registerAgentApi(app) {
   }));
   // quando o item não precisa ser feito (ex.: o produto já existe no canal)
   app.post(`${r}/itens/:id/descartar`, wrap(async (req, res) => {
-    const it = await loadItem(req);
+    const it = await loadItem(req, true);
     if (FINAL.includes(it.stage)) throw new HttpError(409, 'Item já finalizado');
     await pool.query("UPDATE gc_items SET stage='descartado', history = history || $2::jsonb, updated_at=now() WHERE id=$1", [it.id, hist(req.agent.who, 'Descartou: ' + String(req.body?.motivo || '').slice(0, 500))]);
     broadcast(it.company_id, { type: 'gc' });
@@ -129,7 +149,7 @@ export function registerAgentApi(app) {
   }));
   // depois de aprovado, o agente coloca no ar e avisa
   app.post(`${r}/itens/:id/no-ar`, wrap(async (req, res) => {
-    const it = await loadItem(req);
+    const it = await loadItem(req, true);
     if (!APPROVED.includes(it.stage)) throw new HttpError(409, 'Só dá para colocar no ar o que o gestor aprovou');
     const data = { ...(it.data || {}), no_ar: { em: new Date().toISOString(), por: req.agent.who, detalhe: String(req.body?.detalhe || '').slice(0, 1000) } };
     await pool.query("UPDATE gc_items SET stage='no_ar', live_at=now(), data=$2, history = history || $3::jsonb, updated_at=now() WHERE id=$1", [it.id, JSON.stringify(data), hist(req.agent.who, 'Colocou no ar' + (req.body?.detalhe ? ': ' + String(req.body.detalhe).slice(0, 300) : ''))]);
@@ -139,7 +159,7 @@ export function registerAgentApi(app) {
   // sugestão nova (ex.: oportunidade de produto achada na pesquisa) — entra direto para o gestor aprovar
   app.post(`${r}/sugestoes`, wrap(async (req, res) => {
     const b = req.body || {}; const tab = req.agent.tabs.includes(b.aba) ? b.aba : req.agent.tabs[0];
-    const bid = parseInt(b.business_id, 10);
+    const bid = parseInt(b.cliente_id ?? b.business_id, 10);
     if (!bid || !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, req.agent.company_id]))) throw new HttpError(400, 'Informe um business_id válido');
     const cid = parseInt(b.channel_id, 10) || null;
     if (cid && !(await one('SELECT 1 FROM channels WHERE id=$1 AND company_id=$2', [cid, req.agent.company_id]))) throw new HttpError(400, 'channel_id inválido');
@@ -156,7 +176,7 @@ export function registerAgentApi(app) {
     const lim = Math.min(500, parseInt(req.query.limite, 10) || 100), off = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const bid = parseInt(req.query.cliente, 10) || null;
     const ids = String(req.query.ids || '').split(',').map((x) => parseInt(x, 10)).filter(Boolean).slice(0, 500);
-    const rows = await Q(`SELECT a.id, a.business_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
+    const rows = await Q(`SELECT a.id, a.business_id, a.business_id AS cliente_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
         (SELECT json_build_object('qtd', sum(sd.qty), 'faturamento', sum(sd.gross + sd.cancel), 'visitas', sum(sd.visits), 'investimento_ads', -sum(sd.ads_cost), 'faturamento_ads', sum(sd.ads_rev),
            'comissao_afiliados', -sum(sd.affiliate_fee), 'rebate_desconto', sum(sd.rebate), 'dias_com_venda', count(DISTINCT sd.day)) FROM sales_daily sd WHERE sd.ad_id=a.id AND sd.day > now()::date - 30) AS vendas_30d,
         l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.last_seen AS plat_lido_em
@@ -170,6 +190,7 @@ export function registerAgentApi(app) {
     soAvaliacao(req);
     const ad = await one('SELECT * FROM ads WHERE id=$1 AND company_id=$2 AND NOT archived', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
     if (!ad) throw new HttpError(404, 'Anúncio não encontrado');
+    confereCliente(req, ad.business_id);
     const pedido = req.body?.checks && typeof req.body.checks === 'object' ? req.body.checks : {};
     const checks = { ...(ad.checks || {}) }, changes = [], skipped = [];
     for (const [k, v] of Object.entries(pedido)) {
