@@ -31,8 +31,8 @@ export default function AiSettings() {
       <div className="card pad">
         <h3 style={{ marginTop: 0 }}>Como funciona</h3>
         <p className="small" style={{ margin: 0 }}>
-          O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Os <b>agentes</b> (Claude e Grok, já treinados para cada função) se conectam com a chave que você gera aqui,
-          pegam a fila da função deles e devolvem o resultado. Você só <b>aprova ou reprova</b>. Função que ainda não tem agente conectado continua sendo feita pelo app com as chaves do Render.
+          O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Cada <b>agente</b> (Avaliar anúncios, Criar anúncio, Promoções, Ads, Fotos, Clips, Pesquisa + Funil) se conecta com a sua chave,
+          pega o trabalho dele e devolve o resultado, usando o Claude pela chave única. Você só <b>aprova ou reprova</b>. Função que ainda não tem agente conectado continua sendo feita pelo app com as chaves do Render.
         </p>
       </div>
 
@@ -103,38 +103,35 @@ export default function AiSettings() {
   );
 }
 
-const FUNC_OPTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
-const WHO = [['claude', 'Claude'], ['grok', 'Grok']];
+const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 function AgentKeys() {
   const { data } = useData('/agent-keys');
   const [shown, setShown] = useState(null);
   const keys = data?.keys || [];
-  const active = (prov, func) => keys.find((k) => !k.revoked_at && k.provider === prov && k.func === func);
-  const gen = async (provider, func) => {
-    const old = active(provider, func);
-    if (old && !confirm(`Gerar uma chave nova para ${provider === 'grok' ? 'o Grok' : 'o Claude'} em ${FUNC_OPTS.find((x) => x[0] === func)[1]}? A chave atual para de funcionar na hora.`)) return;
-    try { const r = await api('/agent-keys', { method: 'POST', body: { provider, func } }); setShown({ provider, func, key: r.key }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  const actives = (func) => keys.filter((k) => !k.revoked_at && k.func === func);
+  const gen = async (func) => {
+    if (actives(func).length && !confirm(`Gerar uma chave nova para o agente ${FUNC_OPTS.find((x) => x[0] === func)[1]}? A chave atual para de funcionar na hora.`)) return;
+    try { const r = await api('/agent-keys', { method: 'POST', body: { func } }); setShown({ func, key: r.key }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
   };
   const revoke = async (k) => { if (!confirm(`Revogar a chave "${k.name}"? O agente para de conseguir entrar na hora.`)) return; await api(`/agent-keys/${k.id}`, { method: 'DELETE' }); emitLocal(); };
-  const outras = keys.filter((k) => !k.revoked_at && (!FUNC_OPTS.some(([f]) => f === k.func) || !WHO.some(([p]) => p === k.provider)));
+  const outras = keys.filter((k) => !k.revoked_at && !FUNC_OPTS.some(([f]) => f === k.func));
   const base = `${window.location.origin}/api/agente`;
-  const Cell = ({ prov, func }) => {
-    const k = active(prov, func);
+  const Cell = ({ func }) => {
+    const ks = actives(func);
     return (
       <td className="small">
-        {k ? <><span className="mono">{k.key_prefix}</span><div className="muted">{k.last_used_at ? `usada ${fmtDateTime(k.last_used_at)} · ${k.uses} chamadas` : 'ainda não conectou'}</div>
-          <button className="link small" onClick={() => gen(prov, func)}>trocar</button> · <button className="link small" onClick={() => revoke(k)}>revogar</button></>
-          : <button className="btn sm" onClick={() => gen(prov, func)}>Gerar chave</button>}
+        {ks.length ? ks.map((k) => <div key={k.id}><span className="mono">{k.key_prefix}</span> <span className="muted">{k.last_used_at ? `usada ${fmtDateTime(k.last_used_at)} · ${k.uses} chamadas` : 'ainda não conectou'}</span> <button className="link small" onClick={() => revoke(k)}>revogar</button></div>) : <span className="muted">sem chave</span>}
       </td>
     );
   };
   return (
     <div className="card pad">
-      <h3 style={{ marginTop: 0 }}>Chaves dos agentes por função</h3>
-      <p className="small" style={{ marginTop: 0 }}>Cada função tem a sua chave: uma para o Claude e uma para o Grok. Cole a chave no agente que cuida daquela função; ele só enxerga a fila dela. A chave aparece <b>uma única vez</b> e o app guarda só uma impressão digital (hash). Gerar de novo troca a chave e a anterior para de funcionar.</p>
+      <h3 style={{ marginTop: 0 }}>Chaves dos agentes</h3>
+      <p className="small" style={{ marginTop: 0 }}>Cada agente tem a sua chave e só enxerga o trabalho dele. O <b>Claude</b> tem uma chave única (no Render) e quem usa são os agentes.
+        Cole a chave na configuração do agente. A chave aparece <b>uma única vez</b> e o app guarda só uma impressão digital (hash). Gerar de novo troca a chave e a anterior para de funcionar.</p>
       <table className="simple">
-        <thead><tr><th>Função</th>{WHO.map(([p, l]) => <th key={p}><span className={'ai-who ' + p}>{l}</span></th>)}</tr></thead>
-        <tbody>{FUNC_OPTS.map(([f, l]) => <tr key={f}><td><b>{l}</b></td>{WHO.map(([p]) => <Cell key={p} prov={p} func={f} />)}</tr>)}</tbody>
+        <thead><tr><th>Agente</th><th>Chave</th><th /></tr></thead>
+        <tbody>{FUNC_OPTS.map(([f, l]) => <tr key={f}><td><b>{l}</b></td><Cell func={f} /><td className="nowrap"><button className="btn sm" onClick={() => gen(f)}>{actives(f).length ? 'Trocar chave' : 'Gerar chave'}</button></td></tr>)}</tbody>
       </table>
       {outras.length > 0 && <p className="small muted">Chaves antigas ainda ativas: {outras.map((k) => <span key={k.id}>{k.name} ({k.key_prefix}) <button className="link small" onClick={() => revoke(k)}>revogar</button> </span>)}</p>}
       <details className="small" style={{ marginTop: 10 }}><summary>Como o agente usa a chave</summary>
@@ -145,12 +142,13 @@ function AgentKeys() {
           <li><code>POST /itens/:id/descartar</code> — quando não precisa fazer (ex.: o produto já existe no canal).</li>
           <li><code>GET /aprovados</code> e <code>POST /itens/:id/no-ar</code> — depois que você aprova, o agente coloca no ar e avisa.</li>
           <li><code>POST /sugestoes</code> — sugere algo novo (ex.: oportunidade da pesquisa) para você aprovar.</li>
+          <li>Agente <b>Avaliar anúncios</b>: <code>GET /anuncios</code> (planilha com o checklist e o que está na plataforma, <code>?limite=&offset=&cliente=</code>) e <code>POST /anuncios/:id/avaliacao</code> com <code>{'{ checks: { capa: "ok" | "m" | "na" | "pendente" }, notas }'}</code>. Ele nunca troca o que uma pessoa marcou.</li>
         </ul>
         <p className="muted">O agente nunca aprova nada e só enxerga a função da chave dele. Limite de 120 chamadas por minuto por chave.</p>
       </details>
       {shown && (
         <Modal title="Chave gerada — copie agora" onClose={() => setShown(null)} footer={<><span className="grow" /><button className="btn primary" onClick={() => setShown(null)}>Já copiei</button></>}>
-          <p className="small"><b>{shown.provider === 'grok' ? 'Grok' : 'Claude'}</b> · função <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
+          <p className="small">Agente <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
           <div className="gc-ro mono" style={{ wordBreak: 'break-all' }}>{shown.key}</div>
           <p className="small"><button className="btn sm" onClick={async () => { try { await navigator.clipboard.writeText(shown.key); toast('Chave copiada', 'success'); } catch { toast('Selecione e copie a chave', 'error'); } }}>Copiar chave</button></p>
           <p className="small muted">Cole direto na configuração segura do agente (variável secreta ou campo de chave). Não mande por WhatsApp nem cole em conversa — se acontecer, troque a chave.</p>

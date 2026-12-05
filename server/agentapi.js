@@ -4,6 +4,7 @@
 // nunca aprova nada — a aprovação continua sendo do gestor.
 import crypto from 'node:crypto';
 import { pool, broadcast } from './db.js';
+import { CHECK_KEYS } from './ads.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -13,8 +14,8 @@ const PEPPER = () => process.env.JWT_SECRET || 'dev';
 const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).digest('hex');
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
-export const FUNCS = { anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
-export const FUNC_LABEL = { anuncios: 'Anúncios', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+export const FUNCS = { avaliacao: [], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
+export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
@@ -36,7 +37,7 @@ async function agentAuth(req, _res, next) {
     if (!row || row.revoked_at) throw new HttpError(401, 'Chave inválida ou revogada');
     rate(row.id);
     pool.query('UPDATE agent_keys SET last_used_at=now(), uses=uses+1 WHERE id=$1', [row.id]).catch(() => {});
-    req.agent = { ...row, tabs: FUNCS[row.func] || [], who: `${row.name} (${row.provider === 'grok' ? 'Grok' : row.provider === 'claude' ? 'Claude' : 'agente'})` };
+    req.agent = { ...row, tabs: FUNCS[row.func] || [], who: row.name };
     next();
   } catch (e) { next(e); }
 }
@@ -117,6 +118,41 @@ export function registerAgentApi(app) {
     broadcast(req.agent.company_id, { type: 'gc' });
     res.json({ ok: true, id: row.id });
   }));
+  // ---- agente "Avaliar anúncios": lê a planilha de anúncios (com o que está na plataforma) e marca o checklist ----
+  const soAvaliacao = (req) => { if (!['avaliacao', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não é do agente Avaliar anúncios'); };
+  app.get(`${r}/anuncios`, wrap(async (req, res) => {
+    soAvaliacao(req);
+    const lim = Math.min(500, parseInt(req.query.limite, 10) || 100), off = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    const bid = parseInt(req.query.cliente, 10) || null;
+    const rows = await Q(`SELECT a.id, a.business_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
+        l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.last_seen AS plat_lido_em
+      FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
+      LEFT JOIN platform_listings l ON l.account_id=a.account_id AND lower(l.item_id)=lower(a.ad_code) AND l.removed_at IS NULL
+      WHERE a.company_id=$1 AND NOT a.archived ${bid ? 'AND a.business_id=$4' : ''} ORDER BY a.id LIMIT $2 OFFSET $3`, bid ? [req.agent.company_id, lim, off, bid] : [req.agent.company_id, lim, off]);
+    res.json({ itens_do_checklist: CHECK_KEYS, estados: { ok: 'feito', m: 'tem, mas precisa melhorar', na: 'não se aplica', pendente: 'falta' }, anuncios: rows });
+  }));
+  app.post(`${r}/anuncios/:id/avaliacao`, wrap(async (req, res) => {
+    soAvaliacao(req);
+    const ad = await one('SELECT * FROM ads WHERE id=$1 AND company_id=$2 AND NOT archived', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
+    if (!ad) throw new HttpError(404, 'Anúncio não encontrado');
+    const pedido = req.body?.checks && typeof req.body.checks === 'object' ? req.body.checks : {};
+    const checks = { ...(ad.checks || {}) }, changes = [], skipped = [];
+    for (const [k, v] of Object.entries(pedido)) {
+      if (!CHECK_KEYS.includes(k)) continue;
+      const st = v === 'pendente' || v === null ? null : ['ok', 'm', 'na'].includes(v) ? v : undefined;
+      if (st === undefined) continue;
+      const cur = checks[k];
+      if (cur && !cur.agent) { skipped.push({ k, motivo: 'marcado por uma pessoa' }); continue; } // marcação de gente nunca é trocada
+      if ((cur?.s || null) === st) continue;
+      changes.push({ k, de: cur || null, para: st });
+      if (st) checks[k] = { s: st, by: null, name: req.agent.name, agent: true, at: new Date().toISOString() }; else delete checks[k];
+    }
+    if (changes.length) await pool.query('UPDATE ads SET checks=$2, updated_at=now() WHERE id=$1', [ad.id, JSON.stringify(checks)]);
+    const ev = await one('INSERT INTO ad_evaluations (company_id, ad_id, key_id, agent_name, changes, notes, skipped) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
+      [ad.company_id, ad.id, req.agent.id, req.agent.name, JSON.stringify(changes), req.body?.notas ? String(req.body.notas).slice(0, 2000) : null, JSON.stringify(skipped)]);
+    if (changes.length) broadcast(ad.company_id, { type: 'ads' });
+    res.json({ ok: true, avaliacao: ev.id, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
+  }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
 }
 
@@ -129,14 +165,39 @@ export function registerAgentKeys(app, { adminOnly }) {
   app.post('/api/agent-keys', adminOnly, wrap(async (req, res) => {
     const b = req.body || {};
     const func = FUNCS[b.func] ? b.func : null; if (!func) throw new HttpError(400, 'Escolha a função do agente');
-    const provider = ['claude', 'grok', 'outro'].includes(b.provider) ? b.provider : 'claude';
-    const name = String(b.name || '').trim().slice(0, 80) || `${provider === 'grok' ? 'Grok' : 'Claude'} · ${FUNC_LABEL[func]}`;
+    const provider = ['claude', 'grok', 'outro', 'agente'].includes(b.provider) ? b.provider : 'agente';
+    const name = String(b.name || '').trim().slice(0, 80) || `Agente ${FUNC_LABEL[func]}`;
     const key = 'gd_' + crypto.randomBytes(32).toString('base64url');
-    // cada função tem uma chave por agente: a nova substitui a anterior (que para de funcionar na hora)
-    await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$4 WHERE company_id=$1 AND provider=$2 AND func=$3 AND revoked_at IS NULL', [req.user.company_id, provider, func, req.user.id]);
+    // cada agente (função) tem uma chave só: a nova substitui a anterior (que para de funcionar na hora)
+    await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$3 WHERE company_id=$1 AND func=$2 AND revoked_at IS NULL', [req.user.company_id, func, req.user.id]);
     await pool.query('INSERT INTO agent_keys (company_id, name, provider, func, key_prefix, key_hash, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [req.user.company_id, name, provider, func, key.slice(0, 9) + '…' + key.slice(-4), hashKey(key), req.user.id]);
     res.json({ key }); // única vez em que a chave aparece
+  }));
+  app.get('/api/ad-evaluations', wrap(async (req, res) => {
+    const u = req.user;
+    const rows = await Q(`SELECT e.id, e.ad_id, e.agent_name, e.changes, e.notes, e.skipped, e.created_at, e.undone_at, a.sku, a.ad_code, a.title, a.business_id, b.name AS business_name, c.name AS channel_name, c.color AS channel_color
+      FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id
+      WHERE e.company_id=$1 ORDER BY e.id DESC LIMIT 500`, [u.company_id]);
+    res.json(rows.filter((r) => !u.scope || u.scope.includes(r.business_id)));
+  }));
+  // desfazer uma avaliação: volta cada item ao que era, se ninguém mexeu nele depois
+  app.post('/api/ad-evaluations/:id/undo', adminOnly, wrap(async (req, res) => {
+    const e = await one('SELECT * FROM ad_evaluations WHERE id=$1 AND company_id=$2', [parseInt(req.params.id, 10) || 0, req.user.company_id]);
+    if (!e || e.undone_at) throw new HttpError(404, 'Avaliação não encontrada ou já desfeita');
+    const ad = await one('SELECT * FROM ads WHERE id=$1', [e.ad_id]);
+    const checks = { ...(ad.checks || {}) };
+    let n = 0;
+    for (const c of e.changes || []) {
+      const cur = checks[c.k];
+      if ((cur?.s || null) !== (c.para || null) || (cur && !cur.agent)) continue;
+      if (c.de) checks[c.k] = c.de; else delete checks[c.k];
+      n++;
+    }
+    await pool.query('UPDATE ads SET checks=$2, updated_at=now() WHERE id=$1', [ad.id, JSON.stringify(checks)]);
+    await pool.query('UPDATE ad_evaluations SET undone_at=now(), undone_by=$2 WHERE id=$1', [e.id, req.user.id]);
+    broadcast(req.user.company_id, { type: 'ads' });
+    res.json({ ok: true, desfeitos: n });
   }));
   app.delete('/api/agent-keys/:id', adminOnly, wrap(async (req, res) => {
     await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND company_id=$2 AND revoked_at IS NULL', [parseInt(req.params.id, 10) || 0, req.user.company_id, req.user.id]);

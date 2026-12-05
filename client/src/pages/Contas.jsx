@@ -6,7 +6,7 @@ import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 
-export const AGENTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+export const AGENTS = [['avaliar', 'Avaliar anúncios'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
@@ -34,7 +34,7 @@ export default function Contas() {
   return (
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1]}</h1>
-        <p className="muted">O sistema acha o que precisa ser feito, o Claude produz e o Grok confere. Você só aprova ou reprova.</p></div></div>
+        <p className="muted">Cada agente faz a sua parte usando o Claude. Você só aprova ou reprova.</p></div></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -44,6 +44,7 @@ export default function Contas() {
           {s.my_channels === 0 && <span className="gc-warn-i"> · Você ainda não é responsável por nenhum canal (Configurações → Canais dos clientes)</span>}
         </div>
       )}
+      {aba === 'avaliar' && <Avaliacoes />}
       {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
       {aba === 'promocoes' && <TabPromo one={one} />}
       {aba === 'ads' && <TabAds />}
@@ -347,6 +348,39 @@ function TabFunil({ one }) {
         </div>
       ) : <p className="gc-warn">Escolha o cliente no seletor do topo para mandar oportunidades.</p>}
       <AgentList tab="oportunidade" cols={COLS.oportunidade} Detail={GenericDetail} />
+    </div>
+  );
+}
+
+// ---------- Avaliar anúncios: o que o agente marcou no checklist da página Anúncios ----------
+const CK_LABEL = { anuncio: 'No ar', titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica', categoria: 'Categoria', capa: 'Capa', ambientada: 'Ambientada', beneficios: 'Benefícios', objecao: 'Objeções', como_usar: 'Como usar', extra: 'Img. extra', video: 'Vídeo', ads: 'ADS', afiliados: 'Afiliados', promocao: 'Promoção', cupom: 'Cupom', relampago: 'Relâmpago' };
+const ST_LABEL = { ok: '✓', m: 'M', na: 'N/A' };
+function Avaliacoes() {
+  const { isAdmin } = useApp();
+  const { data } = useData('/ad-evaluations');
+  if (!data) return <Loading />;
+  const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou neste anúncio? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
+  const comMud = data.filter((e) => (e.changes || []).length);
+  return (
+    <div>
+      <div className="gc-rules small">O agente <b>Avaliar anúncios</b> olha cada anúncio (a planilha e o que está na plataforma) e marca o checklist da página Anúncios: <b>✓</b> feito, <b>M</b> precisa melhorar, <b>N/A</b> não se aplica. Ele <b>nunca troca</b> o que uma pessoa marcou. Se não concordar, desfaça a avaliação.</div>
+      {!comMud.length ? <Empty>O agente ainda não avaliou nenhum anúncio. Gere a chave dele em Configurações → IA e chaves.</Empty> : (
+        <div className="card table-wrap">
+          <table className="simple">
+            <thead><tr><th>Quando</th><th>Cliente · canal</th><th>Anúncio</th><th>O que marcou</th><th>Observação do agente</th><th /></tr></thead>
+            <tbody>{comMud.map((e) => (
+              <tr key={e.id} style={e.undone_at ? { opacity: 0.5 } : null}>
+                <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.agent_name}</div></td>
+                <td className="small"><b>{e.business_name}</b> <span className="chan" style={{ background: e.channel_color }}>{e.channel_name}</span></td>
+                <td className="small"><span className="mono">{e.sku || '—'}</span> {e.ad_code && <span className="mono muted">{e.ad_code}</span>}<div className="ellip">{e.title}</div></td>
+                <td className="small">{e.changes.map((c) => <div key={c.k}>{CK_LABEL[c.k] || c.k}: {c.de?.s ? ST_LABEL[c.de.s] : 'pendente'} → <b>{c.para ? ST_LABEL[c.para] : 'pendente'}</b></div>)}</td>
+                <td className="small muted">{e.notes}</td>
+                <td className="nowrap">{e.undone_at ? <span className="small muted">desfeita</span> : isAdmin && <button className="btn sm" onClick={() => undo(e)}>Desfazer</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

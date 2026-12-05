@@ -985,3 +985,14 @@ CREATE TABLE IF NOT EXISTS platform_listings (
 );
 CREATE INDEX IF NOT EXISTS platform_listings_biz ON platform_listings (company_id, business_id, channel_id);
 CREATE INDEX IF NOT EXISTS platform_listings_sku ON platform_listings (business_id, lower(sku));
+
+-- v47: avaliações feitas pelo agente "Avaliar anúncios" (o que ele marcou no checklist, para conferir e desfazer)
+CREATE TABLE IF NOT EXISTS ad_evaluations (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  ad_id INT NOT NULL REFERENCES ads(id) ON DELETE CASCADE,
+  key_id INT REFERENCES agent_keys(id) ON DELETE SET NULL, agent_name TEXT,
+  changes JSONB NOT NULL DEFAULT '[]', notes TEXT, skipped JSONB NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), undone_at TIMESTAMPTZ, undone_by INT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS ad_evaluations_company ON ad_evaluations (company_id, created_at DESC);
