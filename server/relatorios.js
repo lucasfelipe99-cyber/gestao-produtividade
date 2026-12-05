@@ -62,7 +62,7 @@ async function catalogo(force) {
 }
 
 export async function syncAccount(acc) {
-  const j = await rv('POST', '/anuncios', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, atualizar: true });
+  const j = await rv('POST', '/anuncios', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, atualizar: true }, 20 * 60000); // conta grande demora
   if (!j.ok) {
     await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=$2 WHERE id=$1', [acc.id, String(j.erro || 'erro').slice(0, 500)]);
     return { ok: false, erro: j.erro };
