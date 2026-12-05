@@ -142,7 +142,7 @@ function AgentKeys() {
           <li><code>POST /itens/:id/descartar</code> — quando não precisa fazer (ex.: o produto já existe no canal).</li>
           <li><code>GET /aprovados</code> e <code>POST /itens/:id/no-ar</code> — depois que você aprova, o agente coloca no ar e avisa.</li>
           <li><code>POST /sugestoes</code> — sugere algo novo (ex.: oportunidade da pesquisa) para você aprovar.</li>
-          <li>Agente <b>Avaliar anúncios</b>: <code>GET /anuncios</code> (planilha com o checklist e o que está na plataforma, <code>?limite=&offset=&cliente=</code>) e <code>POST /anuncios/:id/avaliacao</code> com <code>{'{ checks: { capa: "ok" | "m" | "na" | "pendente" }, notas }'}</code>. Ele nunca troca o que uma pessoa marcou.</li>
+          <li>Agente <b>Avaliar anúncios</b>: <code>GET /fila</code> traz os pedidos que você fez (só avalia o que foi pedido), <code>GET /anuncios?ids=</code> (planilha com o checklist e o que está na plataforma, <code>?limite=&offset=&cliente=</code>) e <code>POST /anuncios/:id/avaliacao</code> com <code>{'{ checks: { capa: "ok" | "m" | "na" | "pendente" }, notas }'}</code>. Ele nunca troca o que uma pessoa marcou.</li>
         </ul>
         <p className="muted">O agente nunca aprova nada e só enxerga a função da chave dele. Limite de 120 chamadas por minuto por chave.</p>
       </details>

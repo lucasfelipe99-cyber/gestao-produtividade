@@ -331,7 +331,10 @@ export default function Ads() {
         <ColumnsMenu hidden={hidden} setHidden={setHidden} />
       </div>
 
-      {sel.size > 0 && <BulkBar n={sel.size} people={people} isAdmin={isAdmin} total={sorted.length} onAll={() => setSel(new Set(sorted.map((r) => r.id)))} onClear={() => setSel(new Set())} bulk={bulk} />}
+      {sel.size > 0 && <BulkBar n={sel.size} people={people} isAdmin={isAdmin} total={sorted.length} onAll={() => setSel(new Set(sorted.map((r) => r.id)))} onClear={() => setSel(new Set())} bulk={bulk} onAvaliar={async () => {
+        if (!confirm(`Pedir ao agente Avaliar anúncios para avaliar ${sel.size} anúncio(s)?`)) return;
+        try { const r = await api('/eval-requests', { method: 'POST', body: { ad_ids: [...sel] } }); toast(`${r.total} anúncio(s) na fila do agente — acompanhe em Agentes → Avaliar anúncios`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+      }} />}
 
       {!sorted.length ? <Empty>Nenhum anúncio {inBiz.length ? 'com esses filtros' : 'cadastrado ainda — use "+ Anúncio" ou "Importar anúncios"'}.</Empty> : (
         <div className="sheet-wrap">
@@ -512,7 +515,7 @@ function AdCell({ r, patch }) {
   );
 }
 
-function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk }) {
+function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk, onAvaliar }) {
   const [key, setKey] = useState('');
   return (
     <div className="bulk-bar">
@@ -531,6 +534,7 @@ function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk }) {
         <button className="btn xs" onClick={() => bulk({ check: { key, state: 'na' } }, 'marcados como N/A')}>N/A</button>
         <button className="btn xs" onClick={() => bulk({ check: { key, state: null } }, 'voltaram para pendente')}>Pendente</button>
       </>}
+      {isAdmin && <button className="btn xs" onClick={() => onAvaliar()}>Pedir avaliação ao agente</button>}
       {isAdmin && <button className="btn xs danger" onClick={() => confirm(`Arquivar ${n} anúncio(s)? Eles saem da planilha, mas continuam guardados.`) && bulk({ archived: true }, 'arquivados')}>Arquivar</button>}
       <span className="grow" />
       <button className="link small" onClick={onClear}>Limpar seleção</button>

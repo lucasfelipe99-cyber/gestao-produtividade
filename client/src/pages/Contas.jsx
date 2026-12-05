@@ -363,8 +363,10 @@ function Avaliacoes() {
   const comMud = data.filter((e) => (e.changes || []).length);
   return (
     <div>
+      <PedirAvaliacao />
+      <h3>O que o agente marcou</h3>
       <div className="gc-rules small">O agente <b>Avaliar anúncios</b> olha cada anúncio (a planilha e o que está na plataforma) e marca o checklist da página Anúncios: <b>✓</b> feito, <b>M</b> precisa melhorar, <b>N/A</b> não se aplica. Ele <b>nunca troca</b> o que uma pessoa marcou. Se não concordar, desfaça a avaliação.</div>
-      {!comMud.length ? <Empty>O agente ainda não avaliou nenhum anúncio. Gere a chave dele em Configurações → IA e chaves.</Empty> : (
+      {!comMud.length ? <Empty>O agente ainda não marcou nada.</Empty> : (
         <div className="card table-wrap">
           <table className="simple">
             <thead><tr><th>Quando</th><th>Cliente · canal</th><th>Anúncio</th><th>O que marcou</th><th>Observação do agente</th><th /></tr></thead>
@@ -379,6 +381,68 @@ function Avaliacoes() {
               </tr>
             ))}</tbody>
           </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const REQ_ST = { pendente: ['Na fila do agente', 'purple'], em_andamento: ['Avaliando', 'orange'], concluido: ['Concluído', 'green'], cancelado: ['Cancelado', 'gray'] };
+function PedirAvaliacao() {
+  const { isAdmin, businesses, channels } = useApp();
+  const reqs = useData('/eval-requests');
+  const ads = useData('/ads');
+  const [f, setF] = useState({ business_id: '', modo: 'todos', q: '', sel: [] });
+  const bid = Number(f.business_id) || null;
+  const lista = (ads.data?.ads || []).filter((a) => !bid || a.business_id === bid);
+  const achados = f.q.trim().length < 2 ? [] : lista.filter((a) => `${a.sku} ${a.ad_code} ${a.title}`.toLowerCase().includes(f.q.trim().toLowerCase())).slice(0, 30);
+  const chName = (id) => (channels || []).find((c) => c.id === id)?.name || '';
+  const total = f.modo === 'escolher' ? f.sel.length : lista.length;
+  const pedir = async () => {
+    if (!total) return toast('Nenhum anúncio escolhido', 'error');
+    if (!confirm(`Pedir ao agente para avaliar ${total} anúncio(s)?`)) return;
+    try { const r = await api('/eval-requests', { method: 'POST', body: { business_id: bid, ad_ids: f.modo === 'escolher' ? f.sel : null } }); toast(`Pedido feito: ${r.total} anúncio(s) na fila do agente`, 'success'); setF({ ...f, sel: [], q: '' }); emitLocal(); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  const d = reqs.data;
+  return (
+    <div>
+      {isAdmin && (
+        <div className="card pad">
+          <h3 style={{ marginTop: 0 }}>Pedir avaliação</h3>
+          <p className="small muted" style={{ marginTop: 0 }}>O agente só avalia o que você pedir aqui (ou nos selecionados da página Anúncios).</p>
+          <div className="row gap wrap">
+            <select value={f.business_id} onChange={(e) => setF({ ...f, business_id: e.target.value, sel: [] })}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+            <div className="mini-seg"><button className={f.modo === 'todos' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'todos' })}>Todos os anúncios</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
+            <button className="btn primary" onClick={pedir}>Avaliar {total} anúncio(s)</button>
+          </div>
+          {f.modo === 'escolher' && (
+            <div style={{ marginTop: 8 }}>
+              <input placeholder="Buscar por SKU, ID ou título…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ width: 360 }} />
+              {achados.length > 0 && <div className="gc-ro small" style={{ marginTop: 6 }}>{achados.map((a) => (
+                <label key={a.id} className="check" style={{ display: 'flex' }}><input type="checkbox" checked={f.sel.includes(a.id)} onChange={() => setF({ ...f, sel: f.sel.includes(a.id) ? f.sel.filter((x) => x !== a.id) : [...f.sel, a.id] })} />
+                  <span className="mono">{a.sku || '—'}</span>&nbsp;<span className="muted">{chName(a.channel_id)} · {a.ad_code || 'sem ID'}</span>&nbsp;{a.title}</label>
+              ))}</div>}
+              {f.sel.length > 0 && <p className="small">{f.sel.length} escolhido(s) · <button className="link small" onClick={() => setF({ ...f, sel: [] })}>limpar</button></p>}
+            </div>
+          )}
+        </div>
+      )}
+      {d && d.pedidos.length > 0 && (
+        <div className="card table-wrap">
+          <table className="simple">
+            <thead><tr><th>Pedido</th><th>O quê</th><th>Andamento</th><th>Situação</th><th /></tr></thead>
+            <tbody>{d.pedidos.map((e) => (
+              <tr key={e.id}>
+                <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.requested_name}</div></td>
+                <td className="small">{e.business_name || 'Todos os clientes'} · {e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
+                <td className="small" style={{ minWidth: 160 }}><div className="progress" style={{ height: 6, background: '#eef0f4', borderRadius: 4 }}><div style={{ width: `${e.total ? Math.round((e.feitos / e.total) * 100) : 0}%`, height: 6, background: '#00c875', borderRadius: 4 }} /></div>{e.feitos} de {e.total}</td>
+                <td><span className={`gc-st ${REQ_ST[e.status]?.[1] || 'gray'}`}>{REQ_ST[e.status]?.[0] || e.status}</span></td>
+                <td>{isAdmin && ['pendente', 'em_andamento'].includes(e.status) && <button className="btn sm" onClick={async () => { await api(`/eval-requests/${e.id}/cancel`, { method: 'POST' }); emitLocal(); }}>Cancelar</button>}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          <p className="small muted" style={{ margin: '6px 12px' }}>{d.agente_ultimo_contato ? `O agente falou com o sistema pela última vez em ${fmtDateTime(d.agente_ultimo_contato)}.` : 'O agente ainda não se conectou — gere a chave dele em Configurações → IA e chaves.'}</p>
         </div>
       )}
     </div>

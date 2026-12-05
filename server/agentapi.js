@@ -20,6 +20,29 @@ const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
 
+// ---- pedidos de avaliação: o gestor escolhe cliente/anúncios (ou todos); o agente só avalia o que foi pedido ----
+const reqScope = (e) => ({ sql: `a.company_id=$1 AND NOT a.archived ${e.business_id ? 'AND a.business_id=$2' : ''} ${e.ad_ids?.length ? `AND a.id = ANY($${e.business_id ? 3 : 2}::int[])` : ''}`,
+  p: [e.company_id, ...(e.business_id ? [e.business_id] : []), ...(e.ad_ids?.length ? [e.ad_ids] : [])] });
+// anúncios do pedido que ainda não foram avaliados depois que o pedido foi feito
+async function pendentesDoPedido(e, lim = 500) {
+  const { sql, p } = reqScope(e);
+  return Q(`SELECT a.id FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}
+    AND NOT EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL) ORDER BY a.id LIMIT ${lim}`, [...p, e.created_at]);
+}
+async function progresso(e) {
+  const { sql, p } = reqScope(e);
+  const r = await one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL))::int AS feitos
+    FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}`, [...p, e.created_at]);
+  return r;
+}
+async function fecharPedidos(companyId) {
+  for (const e of await Q(`SELECT * FROM eval_requests WHERE company_id=$1 AND status IN ('pendente','em_andamento')`, [companyId])) {
+    const pr = await progresso(e);
+    const st = pr.feitos >= pr.total ? 'concluido' : pr.feitos > 0 ? 'em_andamento' : 'pendente';
+    if (st !== e.status) await pool.query(`UPDATE eval_requests SET status=$2, finished_at=${st === 'concluido' ? 'now()' : 'NULL'} WHERE id=$1`, [e.id, st]);
+  }
+}
+
 // limite simples por chave: 120 chamadas por minuto
 const hits = new Map();
 function rate(id) {
@@ -56,6 +79,14 @@ export function registerAgentApi(app) {
   app.get(`${r}/eu`, (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs }));
   // fila: o que está esperando o agente trabalhar (não inclui o que já está com o gestor ou terminado)
   app.get(`${r}/fila`, wrap(async (req, res) => {
+    if (req.agent.func === 'avaliacao') { // a fila do avaliador são os anúncios dos pedidos em aberto
+      const out = [];
+      for (const e of await Q(`SELECT * FROM eval_requests WHERE company_id=$1 AND status IN ('pendente','em_andamento') ORDER BY id`, [req.agent.company_id])) {
+        const ids = (await pendentesDoPedido(e)).map((x) => x.id);
+        if (ids.length) out.push({ pedido: e.id, cliente: e.business_id, anuncios: ids });
+      }
+      return res.json({ pedidos: out, como: `Para cada id: GET ${r}/anuncios?ids=1,2,3 e depois POST ${r}/anuncios/:id/avaliacao` });
+    }
     const lim = Math.min(200, parseInt(req.query.limite, 10) || 50);
     res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ORDER BY i.id LIMIT $5`,
       [req.agent.company_id, req.agent.tabs, WAIT, FINAL, lim]));
@@ -124,11 +155,13 @@ export function registerAgentApi(app) {
     soAvaliacao(req);
     const lim = Math.min(500, parseInt(req.query.limite, 10) || 100), off = Math.max(0, parseInt(req.query.offset, 10) || 0);
     const bid = parseInt(req.query.cliente, 10) || null;
+    const ids = String(req.query.ids || '').split(',').map((x) => parseInt(x, 10)).filter(Boolean).slice(0, 500);
     const rows = await Q(`SELECT a.id, a.business_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
         l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.last_seen AS plat_lido_em
       FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
       LEFT JOIN platform_listings l ON l.account_id=a.account_id AND lower(l.item_id)=lower(a.ad_code) AND l.removed_at IS NULL
-      WHERE a.company_id=$1 AND NOT a.archived ${bid ? 'AND a.business_id=$4' : ''} ORDER BY a.id LIMIT $2 OFFSET $3`, bid ? [req.agent.company_id, lim, off, bid] : [req.agent.company_id, lim, off]);
+      WHERE a.company_id=$1 AND NOT a.archived ${bid ? 'AND a.business_id=$4' : ''} ${ids.length ? `AND a.id = ANY($${bid ? 5 : 4}::int[])` : ''} ORDER BY a.id LIMIT $2 OFFSET $3`,
+      [req.agent.company_id, lim, off, ...(bid ? [bid] : []), ...(ids.length ? [ids] : [])]);
     res.json({ itens_do_checklist: CHECK_KEYS, estados: { ok: 'feito', m: 'tem, mas precisa melhorar', na: 'não se aplica', pendente: 'falta' }, anuncios: rows });
   }));
   app.post(`${r}/anuncios/:id/avaliacao`, wrap(async (req, res) => {
@@ -150,7 +183,8 @@ export function registerAgentApi(app) {
     if (changes.length) await pool.query('UPDATE ads SET checks=$2, updated_at=now() WHERE id=$1', [ad.id, JSON.stringify(checks)]);
     const ev = await one('INSERT INTO ad_evaluations (company_id, ad_id, key_id, agent_name, changes, notes, skipped) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
       [ad.company_id, ad.id, req.agent.id, req.agent.name, JSON.stringify(changes), req.body?.notas ? String(req.body.notas).slice(0, 2000) : null, JSON.stringify(skipped)]);
-    if (changes.length) broadcast(ad.company_id, { type: 'ads' });
+    await fecharPedidos(ad.company_id);
+    broadcast(ad.company_id, { type: changes.length ? 'ads' : 'gc' });
     res.json({ ok: true, avaliacao: ev.id, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
   }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
@@ -173,6 +207,35 @@ export function registerAgentKeys(app, { adminOnly }) {
     await pool.query('INSERT INTO agent_keys (company_id, name, provider, func, key_prefix, key_hash, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7)',
       [req.user.company_id, name, provider, func, key.slice(0, 9) + '…' + key.slice(-4), hashKey(key), req.user.id]);
     res.json({ key }); // única vez em que a chave aparece
+  }));
+  app.get('/api/eval-requests', wrap(async (req, res) => {
+    const u = req.user;
+    await fecharPedidos(u.company_id);
+    const rows = await Q(`SELECT e.*, b.name AS business_name, us.name AS requested_name FROM eval_requests e LEFT JOIN businesses b ON b.id=e.business_id
+      LEFT JOIN users us ON us.id=e.requested_by WHERE e.company_id=$1 ORDER BY e.id DESC LIMIT 100`, [u.company_id]);
+    const vis = rows.filter((r) => !u.scope || (r.business_id && u.scope.includes(r.business_id)));
+    for (const e of vis) Object.assign(e, await progresso(e));
+    const k = await one(`SELECT max(last_used_at) AS last FROM agent_keys WHERE company_id=$1 AND func IN ('avaliacao','todas') AND revoked_at IS NULL`, [u.company_id]);
+    res.json({ pedidos: vis, agente_ultimo_contato: k?.last || null });
+  }));
+  app.post('/api/eval-requests', adminOnly, wrap(async (req, res) => {
+    const u = req.user; const b = req.body || {};
+    const bid = parseInt(b.business_id, 10) || null;
+    if (bid && !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, u.company_id]))) throw new HttpError(400, 'Cliente inválido');
+    const ids = Array.isArray(b.ad_ids) ? [...new Set(b.ad_ids.map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 20000) : [];
+    const e = { company_id: u.company_id, business_id: bid, ad_ids: ids.length ? ids : null, created_at: new Date() };
+    const { total } = await progresso(e);
+    if (!total) throw new HttpError(400, 'Nenhum anúncio para avaliar com essa escolha');
+    const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+      [u.company_id, bid, e.ad_ids, total, u.id]);
+    broadcast(u.company_id, { type: 'gc' });
+    res.json({ ok: true, id: row.id, total });
+  }));
+  app.post('/api/eval-requests/:id/cancel', adminOnly, wrap(async (req, res) => {
+    await pool.query(`UPDATE eval_requests SET status='cancelado', cancelled_by=$3, finished_at=now() WHERE id=$1 AND company_id=$2 AND status IN ('pendente','em_andamento')`,
+      [parseInt(req.params.id, 10) || 0, req.user.company_id, req.user.id]);
+    broadcast(req.user.company_id, { type: 'gc' });
+    res.json({ ok: true });
   }));
   app.get('/api/ad-evaluations', wrap(async (req, res) => {
     const u = req.user;

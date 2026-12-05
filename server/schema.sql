@@ -996,3 +996,15 @@ CREATE TABLE IF NOT EXISTS ad_evaluations (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(), undone_at TIMESTAMPTZ, undone_by INT REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS ad_evaluations_company ON ad_evaluations (company_id, created_at DESC);
+
+-- v48: pedidos de avaliação feitos pelo gestor (o agente Avaliar anúncios só trabalha no que foi pedido)
+CREATE TABLE IF NOT EXISTS eval_requests (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT REFERENCES businesses(id) ON DELETE CASCADE,       -- vazio = todos os clientes
+  ad_ids INT[],                                                       -- vazio = todos os anúncios do escopo
+  total INT NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'pendente',
+  requested_by INT REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  finished_at TIMESTAMPTZ, cancelled_by INT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS eval_requests_company ON eval_requests (company_id, status);
