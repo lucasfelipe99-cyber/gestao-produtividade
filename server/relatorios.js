@@ -7,7 +7,7 @@ class HttpError extends Error { constructor(status, msg) { super(msg); this.stat
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const Q = async (sql, p) => (await pool.query(sql, p)).rows;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
-const BASE = () => (process.env.RELATORIOS_URL || 'https://relatorios-vendas.onrender.com').replace(/\/+$/, '');
+const BASE = () => (process.env.RELATORIOS_URL || 'https://relatorios-vendas-np0v.onrender.com').replace(/\/+$/, '');
 export const rvEnabled = () => (process.env.RELATORIOS_TOKEN || '').trim().length >= 32;
 const norm = (t) => String(t || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
