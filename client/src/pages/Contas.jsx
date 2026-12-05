@@ -105,7 +105,7 @@ function AgentList({ tab, cols, Detail, title }) {
                 <td className="small"><b>{i.business_name}</b></td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
                 <td><Stage s={i.stage} />{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
-                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
+                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab === 'anuncio' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
                 {view === 'feitos' && <td className="small muted">{i.decided_name ? `${i.decided_name} · ${fmtDateTime(i.decided_at)}` : 'Agentes'}</td>}
               </tr>
             ))}</tbody>
@@ -143,19 +143,46 @@ function DecideBar({ it, onClose }) {
   return (<><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
     <button className="btn primary" onClick={async () => { if (await decide(it.id, true)) onClose(); }}>Aprovar {label}</button></>);
 }
+const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica', categoria: 'Categoria', variacoes: 'Variações' };
+function ParteValor({ k, v }) {
+  if (v == null || v === '') return <span className="muted">—</span>;
+  if (k === 'titulo') return <b>{v} <span className="muted small">({String(v).length}/60)</span></b>;
+  if (k === 'ficha' && typeof v === 'object') return <div className="small">{(Array.isArray(v) ? v.map((x) => [x.nome || x.id, x.valor]) : Object.entries(v)).map(([a, b]) => <div key={a}><b>{a}:</b> {String(b)}</div>)}</div>;
+  if (typeof v === 'object') return <pre className="gc-json">{JSON.stringify(v, null, 1)}</pre>;
+  return <div style={{ whiteSpace: 'pre-wrap' }}>{String(v)}</div>;
+}
 function AnuncioDetail({ it, onClose }) {
   const d = it.data || {};
+  const sit = it.partes_sit || { propostas: [], aguardando: [] };
+  const aguardando = it.stage === 'aguardando_aprovacao';
+  const decidirParte = async (k, ok) => {
+    let motivo = null;
+    if (!ok) { motivo = window.prompt(`Por que reprovar ${PARTE_NOME[k]}? (o agente refaz só essa parte)`); if (motivo === null) return; }
+    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, parte: k } }); emitLocal(); toast(`${PARTE_NOME[k]} ${ok ? 'aprovado' : 'reprovado'}`, 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
   return (
-    <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
-      <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>}</p>
+    <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
+      <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
       {it.kind === 'lacuna' && <p className="small">Está no ar em outro canal ({d.titulo_origem}) e não existe no {it.channel_name}. {d.grok?.motivo && <>Grok: {d.grok.motivo}</>}</p>}
+      {(d.melhorias || []).length > 0 && <div className="gc-live small"><b>Pontos de melhoria:</b> {d.melhorias.map((m) => `${PARTE_NOME[m.item] || m.item}: ${m.o_que_melhorar}`).join(' · ')}</div>}
       {d.draft ? (<>
-        <Field label={`Título (${(d.draft.titulo || '').length}/60)`}><div className="gc-ro"><b>{d.draft.titulo}</b></div></Field>
-        <Field label="Descrição"><div className="gc-ro" style={{ whiteSpace: 'pre-wrap' }}>{d.draft.descricao}</div></Field>
-        <Field label="Ficha técnica"><div className="gc-ro small">{Object.entries(d.draft.ficha || {}).map(([k, v]) => <div key={k}><b>{k}:</b> {String(v)}</div>)}</div></Field>
-        {d.draft.variacoes?.length > 0 && <p className="small"><b>Variações:</b> {JSON.stringify(d.draft.variacoes)}</p>}
+        <p className="small muted">Cada parte é aprovada separadamente. Parte aprovada fica travada; parte reprovada volta para o agente refazer só ela.</p>
+        {sit.propostas.map((k) => {
+          const p = d.partes?.[k];
+          return (
+            <div key={k} className={'gc-parte ' + (p?.s || 'pend')}>
+              <div className="gc-parte-h"><b>{PARTE_NOME[k] || k}</b>
+                {p?.s === 'aprovado' ? <span className="gc-st green">Aprovado · {p.by}</span> : p?.s === 'reprovado' ? <span className="gc-st gray">Reprovado · {p.motivo || 'sem motivo'}</span> : <span className="gc-st purple">Aguardando você</span>}
+                <span className="grow" />
+                {aguardando && !p && <><button className="btn sm" onClick={() => decidirParte(k, false)}>Reprovar</button> <button className="btn sm primary" onClick={() => decidirParte(k, true)}>Aprovar {PARTE_NOME[k]?.toLowerCase()}</button></>}
+              </div>
+              <div className="gc-ro"><ParteValor k={k} v={p?.s === 'aprovado' ? p.valor : d.draft[k]} /></div>
+            </div>
+          );
+        })}
         {d.regras?.length > 0 && <p className="small" style={{ color: '#c4273f' }}>Regras: {d.regras.join('; ')}</p>}
-      </>) : <p className="muted small">O Claude ainda não escreveu este anúncio.</p>}
+      </>) : <p className="muted small">O agente ainda não escreveu este anúncio.</p>}
       <EnvioTeste it={it} />
       <History h={it.history} />
     </Modal>

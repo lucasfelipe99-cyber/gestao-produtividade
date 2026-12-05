@@ -1,0 +1,40 @@
+// Aprovação por parte do anúncio: título, descrição, ficha técnica, categoria e variações são aprovados um a um.
+// Parte aprovada fica travada (o agente não muda mais); parte reprovada volta sozinha para o agente refazer.
+export const PARTES = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica'], ['categoria', 'Categoria'], ['variacoes', 'Variações']];
+const KEYS = PARTES.map(([k]) => k);
+const temValor = (v) => v != null && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+
+// quais partes este item está propondo (melhorar: só as que foram pedidas; criar: todas que vieram no rascunho)
+export function partesPropostas(it) {
+  const d = it.data || {}, draft = d.draft || {};
+  const pedidas = [...(d.faltam || []).map((x) => x.k), ...(d.melhorias || []).map((m) => m.item)].filter((k) => KEYS.includes(k));
+  const base = it.kind !== 'criar' && pedidas.length ? [...new Set(pedidas)] : KEYS;
+  const out = base.filter((k) => temValor(draft[k]) || d.partes?.[k]?.s === 'aprovado');
+  return out.length ? out : KEYS.filter((k) => temValor(draft[k]));
+}
+
+// o agente entregou um rascunho novo: partes já aprovadas voltam ao valor aprovado; reprovadas voltam a aguardar
+export function aplicarTravas(data) {
+  const d = { ...(data || {}) };
+  const partes = { ...(d.partes || {}) };
+  const draft = { ...(d.draft || {}) };
+  for (const [k, p] of Object.entries(partes)) {
+    if (p.s === 'aprovado') draft[k] = p.valor;
+    else delete partes[k];
+  }
+  d.partes = partes; d.draft = draft; delete d.refazer;
+  return d;
+}
+
+// situação das partes: o que falta decidir, o que foi aprovado e o que foi reprovado
+export function situacao(it) {
+  const props = partesPropostas(it);
+  const partes = it.data?.partes || {};
+  return {
+    propostas: props,
+    aguardando: props.filter((k) => !partes[k]),
+    aprovadas: props.filter((k) => partes[k]?.s === 'aprovado'),
+    reprovadas: props.filter((k) => partes[k]?.s === 'reprovado'),
+  };
+}
+export const nomeParte = (k) => (PARTES.find((p) => p[0] === k) || [k, k])[1];

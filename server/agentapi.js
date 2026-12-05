@@ -7,6 +7,7 @@ import { pool, broadcast } from './db.js';
 import { CHECK_KEYS } from './ads.js';
 import { enc, dec } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
+import { aplicarTravas, situacao } from './partes.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -94,7 +95,7 @@ async function loadItem(req, escrita = false) {
   if (escrita) confereCliente(req, it.business_id);
   return it;
 }
-const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.sku, i.title, i.data, i.business_id, i.business_id AS cliente_id, b.name AS cliente, i.channel_id, c.name AS canal,
+const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.data->'refazer' AS refazer_so, i.sku, i.title, i.data, i.business_id, i.business_id AS cliente_id, b.name AS cliente, i.channel_id, c.name AS canal,
     a.ad_code, a.title AS anuncio_titulo, a.checks AS checklist, i.locked_until, i.decided_at, i.updated_at
   FROM gc_items i LEFT JOIN businesses b ON b.id=i.business_id LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id`;
 
@@ -142,8 +143,9 @@ export function registerAgentApi(app) {
   app.post(`${r}/itens/:id/resultado`, wrap(async (req, res) => {
     const it = await loadItem(req, true); const b = req.body || {};
     if (WAIT.includes(it.stage) || FINAL.includes(it.stage)) throw new HttpError(409, 'Este item não está esperando o agente');
-    const data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
-    if (b.draft && typeof b.draft === 'object') data.draft = b.draft;
+    let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
+    if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
+    if (it.tab === 'anuncio') data = aplicarTravas(data); // partes já aprovadas não mudam; reprovadas voltam a aguardar
     const imgs = Array.isArray(b.imagens) ? b.imagens.slice(0, 12) : [];
     for (const [k, im] of imgs.entries()) {
       const raw = String(im.base64 || im || '').replace(/^data:[^,]+,/, '');

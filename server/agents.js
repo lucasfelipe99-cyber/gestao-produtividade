@@ -6,6 +6,7 @@ import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSO
 import { channelPairs, seesPair } from './scope.js';
 import { simulateItem } from './relatorios.js';
 import { avisarAgente } from './agentapi.js';
+import { partesPropostas, aplicarTravas, situacao, nomeParte } from './partes.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -202,7 +203,7 @@ export async function processCompany(companyId, budget) {
         let fix = it.data?.motivo_reprova || '';
         do { draft = await claudeWrite(u, { ...it, data: { ...it.data, draft: draft || it.data?.draft } }, fix); errs = checkRules(draft); tries++; fix = errs.join('; '); } while (errs.length && tries < 3);
         used++;
-        const data = { ...it.data, draft, regras: errs, motivo_reprova: '' };
+        const data = aplicarTravas({ ...it.data, draft, regras: errs, motivo_reprova: '' }); // o que já foi aprovado não muda
         if (errs.length) { await push(it.id, 'App', `Furou regra fixa depois de ${tries} tentativas: ${errs.join('; ')} — vai para o gestor decidir`, { stage: 'aguardando_aprovacao', data: { ...data, alerta: 'Não passou nas regras fixas' }, attempts: it.attempts + tries }); continue; }
         await push(it.id, 'Claude', `Escreveu (${tries}x) e passou nas regras fixas`, { stage: 'double_check', data, attempts: it.attempts + tries });
         ready.push({ ...it, data });
@@ -327,7 +328,8 @@ export function registerAgents(app, { requireTab }) {
         d.name AS decided_name, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
-    res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id))));
+    res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
+      .map((r) => (r.tab === 'anuncio' ? { ...r, partes_sit: situacao(r) } : r)));
   }));
 
   const loadVisible = async (u, id) => {
@@ -347,8 +349,22 @@ export function registerAgents(app, { requireTab }) {
     let set = { decided_by: u.id, decided_at: new Date() }, what;
     if (it.tab === 'anuncio') {
       if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Este item não está aguardando aprovação');
-      if (ok) { set.stage = live; what = 'Aprovado pelo gestor'; }
-      else { set.stage = 'a_escrever'; set.data = { ...it.data, motivo_reprova: `Gestor reprovou: ${motivo || 'sem motivo'}` }; what = `Reprovado pelo gestor: ${motivo || '—'} — voltou para o Claude`; }
+      // cada parte (título, descrição, ficha, categoria, variações) é aprovada separadamente
+      const parte = String(req.body?.parte || '');
+      const props = partesPropostas(it);
+      if (!props.includes(parte)) throw new HttpError(400, `Aprove cada parte separadamente (${props.map(nomeParte).join(', ') || 'nenhuma parte'})`);
+      if (it.data?.partes?.[parte]) throw new HttpError(400, `${nomeParte(parte)} já foi decidido`);
+      const data = { ...it.data, partes: { ...(it.data.partes || {}), [parte]: { s: ok ? 'aprovado' : 'reprovado', valor: ok ? it.data.draft?.[parte] : undefined, motivo: ok ? null : motivo || null, by: u.name, at: new Date().toISOString() } } };
+      const st = situacao({ ...it, data });
+      set.data = data;
+      what = ok ? `${nomeParte(parte)} aprovado pelo gestor` : `${nomeParte(parte)} reprovado: ${motivo || '—'}`;
+      if (!st.aguardando.length) {
+        if (st.reprovadas.length) {
+          set.stage = 'a_escrever';
+          set.data = { ...data, refazer: st.reprovadas, motivo_reprova: `Refazer só: ${st.reprovadas.map((k) => `${nomeParte(k)} (${data.partes[k].motivo || 'sem motivo'})`).join('; ')}. Não mexa em: ${st.aprovadas.map(nomeParte).join(', ') || '—'}` };
+          what += ` — ${st.reprovadas.map(nomeParte).join(', ')} volta(m) para o agente; o resto fica aprovado`;
+        } else if (st.aprovadas.length) { set.stage = live; what += ' — todas as partes aprovadas'; }
+      }
     } else if (it.tab === 'foto') {
       if (it.stage === 'aprovar_capa') {
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
@@ -380,7 +396,7 @@ export function registerAgents(app, { requireTab }) {
     } else throw new HttpError(400, 'Item inválido');
     await push(it.id, u.name, what, set);
     // aprovado → teste de envio pelo Relatório de Vendas (modo teste: nada muda na plataforma)
-    if (ok && set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
+    if (set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
     done(u); res.json({ ok: true });
   }));
 

@@ -1370,3 +1370,8 @@ input.bad { border-color: #e2445c; }
 .gc-ch { margin-bottom: 12px; } .gc-ch-h { padding: 10px 12px 2px; display: flex; gap: 8px; align-items: center; }
 .gc-ro { background: #fafbfc; border: 1px solid #eef0f4; border-radius: 6px; padding: 8px 10px; font-size: 13px; max-height: 260px; overflow: auto; }
 .gc-trow td { background: #fafbfc; }
+
+.gc-parte { border: 1px solid #e6e9ef; border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; }
+.gc-parte.aprovado { border-color: #b7ebcf; background: #f6fdf9; }
+.gc-parte.reprovado { border-color: #e6e9ef; background: #fafafa; opacity: .85; }
+.gc-parte-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }

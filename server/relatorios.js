@@ -134,8 +134,10 @@ export async function simulateItem(itemId) {
   else {
     const d = it.data || {};
     const dados = {};
-    if (d.draft?.titulo) dados.titulo = d.draft.titulo;
-    if (d.draft?.descricao) dados.descricao = d.draft.descricao;
+    // só o que foi aprovado parte por parte
+    for (const [k, p] of Object.entries(d.partes || {})) if (p.s === 'aprovado' && p.valor != null) dados[k] = p.valor;
+    if (!d.partes && d.draft?.titulo) dados.titulo = d.draft.titulo;
+    if (!d.partes && d.draft?.descricao) dados.descricao = d.draft.descricao;
     const files = await Q(`SELECT id FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id]);
     if (files.length) dados.fotos = files.map((f) => `gestao://foto/${f.id}`);
     try {
