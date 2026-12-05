@@ -1,11 +1,12 @@
 // Gestão de Contas — Claude + App + Grok (as 5 alavancas de crescimento nos marketplaces)
 import React, { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useParams, Navigate } from 'react-router-dom';
+import AiSettings from './AiSettings.jsx';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Icon, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 
-const TABS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+export const AGENTS = [['anuncios', 'Anúncios'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil'], ['ia', 'Chaves e custos da IA']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const STAGE = {
@@ -19,44 +20,30 @@ const STAGE = {
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
 
-// faixa do fluxo: laranja = gasta token (IA), cinza = grátis (app), roxo = pessoa aprova
-function Flow({ steps }) {
-  return (
-    <div className="gc-flow">
-      {steps.map(([who, title, sub], i) => (
-        <React.Fragment key={i}>
-          {i > 0 && <span className="gc-arrow">→</span>}
-          <div className={'gc-step ' + who}><b>{i + 1}. {title}</b><small>{sub}</small></div>
-        </React.Fragment>
-      ))}
-    </div>
-  );
-}
-const Legend = () => <div className="gc-legend small muted"><span><i className="ia" /> gasta token (IA)</span><span><i className="app" /> grátis (código do app)</span><span><i className="pessoa" /> pessoa aprova</span></div>;
 
 export default function Contas() {
   const { businesses } = useApp();
-  const [tab, setTab] = useState(() => { try { return localStorage.getItem('gc.tab') || 'anuncios'; } catch { return 'anuncios'; } });
+  const { aba } = useParams();
   const ai = useData('/ai/settings');
-  const pick = (t) => { setTab(t); try { localStorage.setItem('gc.tab', t); } catch { /* */ } };
   const one = businesses.length === 1 ? businesses[0] : null;
+  const cur = AGENTS.find(([k]) => k === aba);
+  if (!cur) return <Navigate to="/agentes/anuncios" replace />;
   return (
     <div className="page gc">
       <div className="page-head">
-        <div><h1>Gestão de Contas</h1><p className="muted">Claude produz, o app faz as contas e as regras, o Grok analisa e decide, e você aprova o que mexe em dinheiro.</p></div>
-        <Link className="btn sm" to="/configuracoes?aba=ia">Chaves e custos da IA</Link>
+        <div><h1>Agentes · {cur[1]}</h1><p className="muted">Claude produz, o app faz as contas e as regras, o Grok analisa e decide, e você aprova o que mexe em dinheiro.</p></div>
       </div>
-      {ai.data && (!ai.data.anthropic || !ai.data.xai) && (
-        <div className="gc-warn">Falta cadastrar {[!ai.data.anthropic && 'a chave do Claude', !ai.data.xai && 'a chave do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA</Link>. As etapas do app (regras, contas, alertas) já funcionam sem chave.</div>
+      {aba !== 'ia' && ai.data && (!ai.data.anthropic || !ai.data.xai) && (
+        <div className="gc-warn">Falta cadastrar {[!ai.data.anthropic && 'a chave do Claude', !ai.data.xai && 'a chave do Grok'].filter(Boolean).join(' e ')} — <Link to="/agentes/ia">Chaves e custos da IA</Link>. As etapas do app (regras, contas, alertas) já funcionam sem chave.</div>
       )}
-      {ai.data && !ai.data.upload_enabled && <div className="gc-pilot">Modo piloto: nada sobe nem muda nos marketplaces. Os aprovados ficam prontos e você marca como “no ar” com o ID.</div>}
-      <div className="mini-seg gc-tabs">{TABS.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => pick(k)}>{l}</button>)}</div>
-      {tab === 'anuncios' && <TabAnuncios one={one} />}
-      {tab === 'promocoes' && <TabPromo one={one} />}
-      {tab === 'ads' && <TabAds />}
-      {tab === 'fotos' && <TabFotos one={one} />}
-      {tab === 'clips' && <TabClips one={one} />}
-      {tab === 'funil' && <TabFunil one={one} />}
+      {aba !== 'ia' && ai.data && !ai.data.upload_enabled && <div className="gc-pilot">Modo piloto: nada sobe nem muda nos marketplaces. Os aprovados ficam prontos e você marca como “no ar” com o ID.</div>}
+      {aba === 'anuncios' && <TabAnuncios one={one} />}
+      {aba === 'promocoes' && <TabPromo one={one} />}
+      {aba === 'ads' && <TabAds />}
+      {aba === 'fotos' && <TabFotos one={one} />}
+      {aba === 'clips' && <TabClips one={one} />}
+      {aba === 'funil' && <TabFunil one={one} />}
+      {aba === 'ia' && <AiSettings />}
     </div>
   );
 }
@@ -151,8 +138,6 @@ function TabAnuncios({ one }) {
   };
   return (
     <div>
-      <Flow steps={[['ia', 'Claude escreve', 'título, descrição em 5 blocos, ficha e variações com as palavras da JoomPulse'], ['app', 'App checa o básico', 'título ≤ 60, sem palavra proibida, ficha com Marca/Modelo — furou, volta pro Claude'], ['ia', 'Grok faz o double check', 'só a ficha + padrões, 10 por vez: aprovado ou reprovado + motivo'], ['app', 'App sobe na API', 'só os aprovados, em lote (desligado no piloto)'], ['app', 'Anúncio no ar', 'ID gravado na planilha de Anúncios']]} />
-      <Legend />
       <div className="row gap wrap gc-bar">
         <button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Colocar anúncios na fila</button>
         <button className="btn" disabled={!sel.length || busy} onClick={go}>{busy ? 'Rodando… (pode levar alguns minutos)' : `Rodar Claude → regras → Grok (${sel.length})`}</button>
@@ -226,7 +211,6 @@ function Reanalise({ one, onClose }) {
   };
   return (
     <Modal title="Reanálise das palavras-chave (JoomPulse)" wide onClose={onClose} footer={<><span className="grow muted small">{changes.length} anúncio(s) com mudança</span><button className="btn" onClick={onClose}>Fechar</button><button className="btn primary" disabled={!one || !changes.length || busy} onClick={send}>Mandar para o Grok decidir</button></>}>
-      <Flow steps={[['ia', 'Claude puxa da JoomPulse', 'lista enxuta: palavra, volume e tendência'], ['app', 'App cruza com os títulos', 'o que subiu e não está no anúncio, e o que caiu'], ['ia', 'Grok decide', 'aprova ou reprova cada troca'], ['ia', 'Claude reescreve', 'o aprovado volta pro fluxo normal']]} />
       <p className="small muted">Toda semana: curva A. Todo mês: curvas B e C. Cole a lista que o Claude puxou da JoomPulse (no chat do Claude, com o conector JoomPulse), uma palavra por linha: <code>palavra; volume; tendência (alta/baixa)</code>.</p>
       {!one ? <p className="gc-warn">Escolha o cliente no seletor do topo.</p> : (<>
         <textarea rows={8} value={raw} onChange={(e) => setRaw(e.target.value)} placeholder={'bateria moto 12v; 5400; alta\nbateria selada 5ah; 2100; alta\nbateria titan; 900; baixa'} style={{ width: '100%' }} />
@@ -283,7 +267,6 @@ function TabPromo({ one }) {
   return (
     <div>
       <h3>Cupons — sem IA</h3>
-      <Flow steps={[['app', 'Configuração do cliente', 'cupom pré-fixado (ex.: 5% renovando todo dia)'], ['app', 'App agenda e renova', 'no horário configurado'], ['app', 'App cria o cupom na API', 'Mercado Livre e Shopee · zero token']]} />
       <div className="card pad">
         {!one ? <p className="muted small">Escolha o cliente no seletor do topo para cadastrar cupons.</p> : (
           <div className="row gap wrap">
@@ -306,7 +289,6 @@ function TabPromo({ one }) {
       </div>
 
       <h3>Central de promoção — IA só na decisão</h3>
-      <Flow steps={[['app', 'App puxa as campanhas', 'abertas no Mercado Livre (API) — no piloto, informe a campanha'], ['app', 'App calcula a margem', 'de cada SKU contra a margem mínima do cliente; o que não cabe fica de fora'], ['ia', 'Grok escolhe', 'pela curva ABC e o momento do produto'], ['pessoa', 'Você aprova', 'mexe direto no caixa; recusou, volta pro Grok'], ['app', 'App ativa na API', 'só as aprovadas']]} />
       <div className="row gap wrap gc-bar">
         <input placeholder="Nome da campanha (ex.: Black Friday ML)" value={camp.campanha} onChange={(e) => setCamp({ ...camp, campanha: e.target.value })} style={{ width: 260 }} />
         <label className="small">Desconto % <input type="number" style={{ width: 60 }} value={camp.desconto} onChange={(e) => setCamp({ ...camp, desconto: e.target.value })} /></label>
@@ -350,7 +332,6 @@ function TabAds() {
   const scan = async () => { setBusy(true); try { const r = await api('/gc/ads/scan', { method: 'POST' }); emitLocal(); toast(`${r.analisados} SKU(s) analisados · ${r.created} fugiram do objetivo`, 'success'); } catch (e) { toast(e.message, 'error'); } finally { setBusy(false); } };
   return (
     <div>
-      <Flow steps={[['app', 'App puxa as métricas', 'ACOS, TACoS e ROAS contra o objetivo do cliente'], ['app', 'App monta a ficha', 'preço, estoque, conversão, qualidade, promoção, frete'], ['app', 'App marca o que fugiu', 'ACOS subindo, gasto sem venda, curva A sem verba'], ['pessoa', 'Você aprova a contenção', 'subir ROAS, cortar verba ou tirar o SKU'], ['ia', 'Grok acha a causa raiz', 'campanha ou produto → fluxo certo']]} />
       <div className="gc-rules small">O app <b>nunca</b> mexe no gasto sozinho. Depois de qualquer mudança o SKU fica <b>travado 7 dias</b>. ACOS máximo de equilíbrio = margem antes do Ads (usado quando o cliente não tem ACOS máximo definido).</div>
       <div className="card table-wrap" style={{ marginBottom: 12 }}>
         <table className="simple"><thead><tr><th>Objetivos do cliente</th><th>ACOS máx. %</th><th>TACoS máx. %</th><th>ROAS mín.</th><th>Margem mín. % (promoções)</th></tr></thead>
@@ -389,7 +370,6 @@ function TabFotos({ one }) {
   const [adding, setAdding] = useState(false);
   return (
     <div>
-      <Flow steps={[['ia', 'Claude acha os argumentos', 'avaliações 1–3★ e perguntas dos líderes → roteiro'], ['app', 'App puxa o padrão da categoria', 'modelo de fotos já aprovado'], ['ia', 'Grok gera a capa', 'fundo branco, padrão da categoria'], ['pessoa', 'Você aprova a capa', 'se errar, trava aqui e só a capa é refeita'], ['ia', 'Grok gera as outras fotos', '9 a 10 por anúncio, na trilha'], ['app', 'Drive do cliente → anúncio', 'pasta por SKU; sobe pela API']]} />
       <p className="small muted">Trilha: 1 Capa (1200×1200, fundo branco, produto ~95%) · 2 Ambientada · 3 Benefícios · 4 Quebra de objeção · 5 Detalhes/medidas · 6 Benefícios do produto · 7 Como usar · 8 Embalagem. Sem logo, marca d'água, QR code, contato ou selos. Compare o <b>custo por foto aprovada</b>.</p>
       <div className="row gap gc-bar"><button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Nova trilha de fotos</button></div>
       <Queue items={items.data} sel={[]} setSel={() => {}} onOpen={setOpen} hideDone={hide} setHideDone={setHide} doneStages={['concluido']}
@@ -457,7 +437,6 @@ function TabClips({ one }) {
   const [adding, setAdding] = useState(false);
   return (
     <div>
-      <Flow steps={[['ia', 'Claude faz a pesquisa', 'concorrentes e o que diferencia o nosso'], ['ia', 'Grok busca os vídeos', 'YouTube, TikTok, Instagram, Facebook — dá nota'], ['app', 'App guarda os links', 'dono, nota e status "pedir autorização"'], ['pessoa', 'Vocês pedem autorização', 'o app registra a resposta e o termo'], ['ia', 'Baixa e edita', 'só com autorização; padrão de clip do ML'], ['app', 'App salva e sobe', 'Drive do SKU e clip no anúncio']]} />
       <p className="small muted">Clip do ML: vertical 9:16, de 10 s a 1 min, sem preço, cupom, telefone, @ ou imagens do ML. Só vídeo próprio ou autorizado — o app só libera o download com a autorização registrada.</p>
       <div className="row gap gc-bar"><button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size={14} /> Novo clip</button></div>
       <Queue items={items.data} sel={[]} setSel={() => {}} onOpen={setOpen} hideDone={hide} setHideDone={setHide} doneStages={['concluido']}
@@ -546,7 +525,6 @@ function TabFunil({ one }) {
       </div>
 
       <h3>Pesquisa de mercado (toda semana, por categoria)</h3>
-      <Flow steps={[['ia', 'Claude puxa da JoomPulse', 'tendências, mais vendidos, segmentos com pouca concorrência'], ['app', 'App filtra pela conta', 'margem com custo real, reposição e concorrência'], ['ia', 'Grok escolhe as oportunidades', ''], ['pessoa', 'Você aprova', 'vira anúncio a subir — nunca sem aprovação']]} />
       {one ? (
         <div className="card pad">
           <p className="small muted" style={{ marginTop: 0 }}>Cole o que o Claude trouxe da JoomPulse, uma oportunidade por linha: <code>produto; categoria; faturamento da categoria; vendedores ativos x com venda; faixa de preço; margem estimada</code></p>

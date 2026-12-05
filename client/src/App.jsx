@@ -5,7 +5,7 @@ import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Panel from './pages/Panel.jsx';
-import Contas from './pages/Contas.jsx';
+import Contas, { AGENTS } from './pages/Contas.jsx';
 import AllTasks from './pages/AllTasks.jsx';
 import Clients, { Acompanhamento } from './pages/Clients.jsx';
 import NotDone from './pages/NotDone.jsx';
@@ -81,7 +81,7 @@ function Shell({ me, onLogout }) {
   const ALL = [
     ['/resumo', 'dashboard', 'Resumo', 'resumo', <Panel />],
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
-    ['/contas', 'share', 'Gestão de Contas', 'contas', <Contas />],
+    ['/agentes', 'share', 'Agentes', 'contas', <Contas />, AGENTS],
     ['/produtos', 'kanban', 'Produtos por canal', 'anuncios', <ProductsPage />],
     ['/projetos', 'target', 'Projetos', 'projetos', <Projects />],
     ['/okrs', 'key', 'OKRs', 'okrs', <Okrs />],
@@ -108,10 +108,17 @@ function Shell({ me, onLogout }) {
             <div><b>Gestão de Demandas</b><small>{readOnly ? me.business_name : me.company_name}</small></div>
           </div>
           <nav>
-            {nav.map(([to, icon, label]) => (
-              <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => (isActive ? 'active' : '')}>
-                <Icon name={icon} /> <span>{label}</span>
-              </NavLink>
+            {nav.map(([to, icon, label, , , kids]) => (
+              <React.Fragment key={to}>
+                <NavLink to={kids ? `${to}/${kids[0][0]}` : to} end={to === '/'} className={() => ((kids ? loc.pathname.startsWith(to) : loc.pathname === to || loc.pathname.startsWith(to + '/')) ? 'active' : '')}>
+                  <Icon name={icon} /> <span>{label}</span>{kids && <small className="nav-caret">{loc.pathname.startsWith(to) ? '▾' : '▸'}</small>}
+                </NavLink>
+                {kids && loc.pathname.startsWith(to) && (
+                  <div className="nav-sub">
+                    {kids.map(([k, l]) => <NavLink key={k} to={`${to}/${k}`} className={({ isActive }) => (isActive ? 'active' : '')}>{l}</NavLink>)}
+                  </div>
+                )}
+              </React.Fragment>
             ))}
           </nav>
           <div className="sidebar-foot">
@@ -132,7 +139,8 @@ function Shell({ me, onLogout }) {
           <div className="content">
             <ErrorBoundary key={loc.pathname + loc.search}>
             <Routes>
-              {nav.map(([to, , , , el]) => <Route key={to} path={to} element={el} />)}
+              {nav.map(([to, , , , el, kids]) => <Route key={to} path={kids ? `${to}/:aba?` : to} element={el} />)}
+              <Route path="/contas" element={<Navigate to="/agentes/anuncios" replace />} />
               {HIDDEN.map(([to, , el]) => <Route key={to} path={to} element={el} />)}
               <Route path="/gestor" element={<Navigate to="/resumo" replace />} />
               <Route path="/grupo" element={<Navigate to="/tarefas?tipo=group" replace />} />
