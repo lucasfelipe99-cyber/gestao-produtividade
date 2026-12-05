@@ -5,6 +5,7 @@ import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
 import { simulateItem } from './relatorios.js';
+import { avisarAgente } from './agentapi.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -57,12 +58,13 @@ export async function scanCompany(companyId) {
   for (const r of await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND tab <> 'ads' AND stage = ANY($2::text[]) AND updated_at > now() - interval '30 days'`, [companyId, FINAL]))
     open.add(r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`);
   let created = 0;
+  const novos = {};
   const add = async (tab, kind, a, stage, data, title) => {
     const key = a.id ? `${tab}:a${a.id}` : `${tab}:${a.business_id}:${a.channel_id}:${(a.sku || '').toLowerCase()}`;
     if (open.has(key)) return; open.add(key);
     await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [companyId, tab, kind, a.business_id, a.channel_id, a.id || null, a.sku || null, title || a.title || a.sku || '', stage, JSON.stringify(data || {}), hist('Sistema', 'Entrou na fila: ' + kind)]);
-    created++;
+    created++; novos[tab] = (novos[tab] || 0) + 1;
   };
   for (const a of ads) {
     // anúncio sem ID (ou "no ar" pendente no checklist) → criar o anúncio
@@ -131,6 +133,9 @@ export async function scanCompany(companyId) {
       sugestao: flags[0].startsWith('Curva A') ? 'Ligar campanha de Rentabilidade com verba de teste' : 'Subir o ROAS objetivo, cortar verba ou tirar o SKU da campanha' }, null);
   }
   await pool.query('UPDATE ai_settings SET last_scan_at=now() WHERE company_id=$1', [companyId]);
+  // avisa cada agente que tem trabalho novo (só os que têm aviso cadastrado)
+  const FUNC_DA_TAB = { anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads', oportunidade: 'funil' };
+  for (const [tab, n] of Object.entries(novos)) avisarAgente(companyId, FUNC_DA_TAB[tab], { novos_na_fila: n }).catch(() => {});
   return created;
 }
 

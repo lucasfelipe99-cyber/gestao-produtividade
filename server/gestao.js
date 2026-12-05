@@ -19,13 +19,13 @@ const secret = () => {
   if (!s) throw new HttpError(500, 'Defina AI_SECRET (ou JWT_SECRET) no servidor para guardar as chaves com segurança');
   return crypto.createHash('sha256').update('gestao-ai-keys:' + s).digest();
 };
-function enc(plain) {
+export function enc(plain) {
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', secret(), iv);
   const data = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
   return [iv, c.getAuthTag(), data].map((b) => b.toString('base64')).join('.');
 }
-function dec(v) {
+export function dec(v) {
   if (!v) return null;
   const [iv, tag, data] = v.split('.').map((x) => Buffer.from(x, 'base64'));
   const d = crypto.createDecipheriv('aes-256-gcm', secret(), iv);

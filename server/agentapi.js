@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { pool, broadcast } from './db.js';
 import { CHECK_KEYS } from './ads.js';
+import { enc, dec } from './gestao.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -41,6 +42,22 @@ async function fecharPedidos(companyId) {
     const st = pr.feitos >= pr.total ? 'concluido' : pr.feitos > 0 ? 'em_andamento' : 'pendente';
     if (st !== e.status) await pool.query(`UPDATE eval_requests SET status=$2, finished_at=${st === 'concluido' ? 'now()' : 'NULL'} WHERE id=$1`, [e.id, st]);
   }
+}
+
+// ---- aviso para o agente (webhook): quando entra trabalho, o sistema chama o endereço dele ----
+export async function avisarAgente(companyId, func, corpo) {
+  const w = await one('SELECT * FROM agent_webhooks WHERE company_id=$1 AND func=$2 AND active', [companyId, func]);
+  if (!w) return { enviado: false, motivo: 'sem aviso cadastrado' };
+  let status = 0, erro = null;
+  try {
+    const secret = w.secret_enc ? dec(w.secret_enc) : null;
+    const r = await fetch(w.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+      body: JSON.stringify({ agente: func, ...corpo, enviado_em: new Date().toISOString() }), signal: AbortSignal.timeout(15000) });
+    status = r.status; if (!r.ok) erro = (await r.text().catch(() => '')).slice(0, 300) || `HTTP ${r.status}`;
+  } catch (e) { erro = e.message.slice(0, 300); }
+  await pool.query('UPDATE agent_webhooks SET last_at=now(), last_status=$3, last_error=$4, sent=sent+1 WHERE company_id=$1 AND func=$2', [companyId, func, status || null, erro]);
+  if (erro) console.error(`[aviso ${func}]`, erro);
+  return { enviado: !erro, status, erro };
 }
 
 // limite simples por chave: 120 chamadas por minuto
@@ -274,6 +291,8 @@ export function registerAgentKeys(app, { adminOnly }) {
     const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
       [u.company_id, bid, e.ad_ids, total, u.id]);
     broadcast(u.company_id, { type: 'gc' });
+    const cli = bid ? (await one('SELECT name FROM businesses WHERE id=$1', [bid]))?.name : null;
+    avisarAgente(u.company_id, 'avaliacao', { pedido: row.id, cliente_id: bid, cliente: cli || 'Todos os clientes', anuncios: total, pedido_por: u.name }).catch(() => {});
     res.json({ ok: true, id: row.id, total });
   }));
   app.post('/api/eval-requests/:id/cancel', adminOnly, wrap(async (req, res) => {
@@ -306,6 +325,27 @@ export function registerAgentKeys(app, { adminOnly }) {
     await pool.query('UPDATE ad_evaluations SET undone_at=now(), undone_by=$2 WHERE id=$1', [e.id, req.user.id]);
     broadcast(req.user.company_id, { type: 'ads' });
     res.json({ ok: true, desfeitos: n });
+  }));
+  // aviso (webhook) de cada agente
+  app.get('/api/agent-webhooks', adminOnly, wrap(async (req, res) => {
+    res.json(await Q('SELECT func, url, active, last_at, last_status, last_error, sent, (secret_enc IS NOT NULL) AS tem_chave, updated_at FROM agent_webhooks WHERE company_id=$1', [req.user.company_id]));
+  }));
+  app.put('/api/agent-webhooks/:func', adminOnly, wrap(async (req, res) => {
+    const func = FUNCS[req.params.func] ? req.params.func : null; if (!func) throw new HttpError(400, 'Agente inválido');
+    const b = req.body || {};
+    if (b.remover) { await pool.query('DELETE FROM agent_webhooks WHERE company_id=$1 AND func=$2', [req.user.company_id, func]); return res.json({ ok: true }); }
+    const url = String(b.url || '').trim();
+    let u; try { u = new URL(url); } catch { throw new HttpError(400, 'Endereço inválido'); }
+    if (u.protocol !== 'https:') throw new HttpError(400, 'O endereço precisa começar com https://');
+    const cur = await one('SELECT secret_enc FROM agent_webhooks WHERE company_id=$1 AND func=$2', [req.user.company_id, func]);
+    const secret = b.chave === undefined || b.chave === '' ? cur?.secret_enc || null : enc(String(b.chave).trim());
+    await pool.query(`INSERT INTO agent_webhooks (company_id, func, url, secret_enc, active, updated_by, updated_at) VALUES ($1,$2,$3,$4,$5,$6,now())
+      ON CONFLICT (company_id, func) DO UPDATE SET url=EXCLUDED.url, secret_enc=EXCLUDED.secret_enc, active=EXCLUDED.active, updated_by=EXCLUDED.updated_by, updated_at=now()`,
+    [req.user.company_id, func, url.slice(0, 500), secret, b.active !== false, req.user.id]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/agent-webhooks/:func/test', adminOnly, wrap(async (req, res) => {
+    res.json(await avisarAgente(req.user.company_id, req.params.func, { teste: true, mensagem: 'Teste do Gestão de Demandas — nada para fazer' }));
   }));
   app.delete('/api/agent-keys/:id', adminOnly, wrap(async (req, res) => {
     await pool.query('UPDATE agent_keys SET revoked_at=now(), revoked_by=$3 WHERE id=$1 AND company_id=$2 AND revoked_at IS NULL', [parseInt(req.params.id, 10) || 0, req.user.company_id, req.user.id]);

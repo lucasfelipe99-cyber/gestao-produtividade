@@ -1008,3 +1008,13 @@ CREATE TABLE IF NOT EXISTS eval_requests (
   finished_at TIMESTAMPTZ, cancelled_by INT REFERENCES users(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS eval_requests_company ON eval_requests (company_id, status);
+
+-- v49: aviso (webhook) para cada agente: o sistema chama o endereço do agente quando entra trabalho na fila dele
+CREATE TABLE IF NOT EXISTS agent_webhooks (
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  func TEXT NOT NULL,
+  url TEXT NOT NULL, secret_enc TEXT, active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_at TIMESTAMPTZ, last_status INT, last_error TEXT, sent INT NOT NULL DEFAULT 0,
+  updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (company_id, func)
+);

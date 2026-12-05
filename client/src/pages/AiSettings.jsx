@@ -106,7 +106,9 @@ export default function AiSettings() {
 const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 function AgentKeys() {
   const { data } = useData('/agent-keys');
+  const hooks = useData('/agent-webhooks');
   const [shown, setShown] = useState(null);
+  const [hook, setHook] = useState(null);
   const keys = data?.keys || [];
   const actives = (func) => keys.filter((k) => !k.revoked_at && k.func === func);
   const gen = async (func) => {
@@ -130,8 +132,12 @@ function AgentKeys() {
       <p className="small" style={{ marginTop: 0 }}>Cada agente tem a sua chave e só enxerga o trabalho dele. O <b>Claude</b> tem uma chave única (no Render) e quem usa são os agentes.
         Cole a chave na configuração do agente. A chave aparece <b>uma única vez</b> e o app guarda só uma impressão digital (hash). Gerar de novo troca a chave e a anterior para de funcionar.</p>
       <table className="simple">
-        <thead><tr><th>Agente</th><th>Chave</th><th /></tr></thead>
-        <tbody>{FUNC_OPTS.map(([f, l]) => <tr key={f}><td><b>{l}</b></td><Cell func={f} /><td className="nowrap"><button className="btn sm" onClick={() => gen(f)}>{actives(f).length ? 'Trocar chave' : 'Gerar chave'}</button></td></tr>)}</tbody>
+        <thead><tr><th>Agente</th><th>Chave</th><th /><th>Aviso ao agente (webhook)</th></tr></thead>
+        <tbody>{FUNC_OPTS.map(([f, l]) => { const w = (hooks.data || []).find((x) => x.func === f); return (
+          <tr key={f}><td><b>{l}</b></td><Cell func={f} /><td className="nowrap"><button className="btn sm" onClick={() => gen(f)}>{actives(f).length ? 'Trocar chave' : 'Gerar chave'}</button></td>
+            <td className="small">{w ? <><span className={'gc-st ' + (!w.active ? 'gray' : w.last_error ? 'orange' : 'green')}>{!w.active ? 'Desligado' : 'Ligado'}</span> <span className="muted">{w.last_at ? `último aviso ${fmtDateTime(w.last_at)} ${w.last_error ? '— erro: ' + w.last_error : '— ok'}` : 'nenhum aviso ainda'}</span><br /></> : <span className="muted">sem aviso — o agente só trabalha quando consultar a fila </span>}
+              <button className="link small" onClick={() => setHook({ func: f, label: l, url: w?.url || '', chave: '', tem_chave: !!w?.tem_chave, active: w ? w.active : true, existe: !!w })}>{w ? 'configurar' : 'cadastrar aviso'}</button></td>
+          </tr>); })}</tbody>
       </table>
       {outras.length > 0 && <p className="small muted">Chaves antigas ainda ativas: {outras.map((k) => <span key={k.id}>{k.name} ({k.key_prefix}) <button className="link small" onClick={() => revoke(k)}>revogar</button> </span>)}</p>}
       <details className="small" style={{ marginTop: 10 }}><summary>Como o agente usa a chave</summary>
@@ -147,6 +153,7 @@ function AgentKeys() {
         <p className="muted"><b>Cada cliente é um:</b> o agente trabalha um cliente de cada vez (<code>GET /clientes</code> e <code>?cliente=</code> na fila), e toda gravação leva <code>cliente_id</code> — se não for o cliente do item, o sistema recusa e nada é gravado.</p>
         <p className="muted">O agente nunca aprova nada e só enxerga a função da chave dele. Limite de 120 chamadas por minuto por chave.</p>
       </details>
+      {hook && <HookModal h={hook} onClose={() => setHook(null)} />}
       {shown && (
         <Modal title="Chave gerada — copie agora" onClose={() => setShown(null)} footer={<><span className="grow" /><button className="btn primary" onClick={() => setShown(null)}>Já copiei</button></>}>
           <p className="small">Agente <b>{FUNC_OPTS.find((x) => x[0] === shown.func)?.[1]}</b>. Esta é a única vez que a chave aparece.</p>
@@ -157,5 +164,22 @@ function AgentKeys() {
         </Modal>
       )}
     </div>
+  );
+}
+
+function HookModal({ h, onClose }) {
+  const [f, setF] = useState(h);
+  const save = async () => { try { await api(`/agent-webhooks/${f.func}`, { method: 'PUT', body: { url: f.url, chave: f.chave, active: f.active } }); emitLocal(); toast('Aviso salvo', 'success'); onClose(); } catch (e) { toast(e.message, 'error'); } };
+  const test = async () => { try { await save(); const r = await api(`/agent-webhooks/${f.func}/test`, { method: 'POST' }); emitLocal(); toast(r.enviado ? `Aviso de teste entregue (HTTP ${r.status})` : `Falhou: ${r.erro || r.motivo}`, r.enviado ? 'success' : 'error'); } catch (e) { toast(e.message, 'error'); } };
+  const del = async () => { if (!confirm('Remover o aviso deste agente?')) return; await api(`/agent-webhooks/${f.func}`, { method: 'PUT', body: { remover: true } }); emitLocal(); onClose(); };
+  return (
+    <Modal title={`Aviso ao agente · ${f.label}`} onClose={onClose} footer={<>{f.existe && <button className="btn" onClick={del}>Remover</button>}<span className="grow" /><button className="btn" onClick={test}>Salvar e testar</button><button className="btn primary" onClick={save}>Salvar</button></>}>
+      <p className="small" style={{ marginTop: 0 }}>Quando entrar trabalho na fila deste agente (um pedido de avaliação, por exemplo), o sistema faz um <b>POST</b> neste endereço com o número do pedido e o cliente. Assim o agente começa na hora.</p>
+      <label className="small">Endereço (https)<input style={{ width: '100%' }} value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} placeholder="https://…" /></label>
+      <label className="small" style={{ display: 'block', marginTop: 8 }}>Chave da rotina (vai no cabeçalho Authorization: Bearer)
+        <input type="password" autoComplete="off" style={{ width: '100%' }} value={f.chave} onChange={(e) => setF({ ...f, chave: e.target.value })} placeholder={f.tem_chave ? 'chave guardada — deixe vazio para manter' : 'cole a chave da rotina'} /></label>
+      <p className="small muted">A chave fica criptografada e nunca volta para a tela.</p>
+      <label className="check small"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Aviso ligado</label>
+    </Modal>
   );
 }
