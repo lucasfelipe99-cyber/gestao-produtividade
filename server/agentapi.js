@@ -157,6 +157,8 @@ export function registerAgentApi(app) {
     const bid = parseInt(req.query.cliente, 10) || null;
     const ids = String(req.query.ids || '').split(',').map((x) => parseInt(x, 10)).filter(Boolean).slice(0, 500);
     const rows = await Q(`SELECT a.id, a.business_id, b.name AS cliente, a.channel_id, c.name AS canal, m.name AS conta, a.sku, a.ad_code, a.link, a.title, a.checks, a.updated_at,
+        (SELECT json_build_object('qtd', sum(sd.qty), 'faturamento', sum(sd.gross + sd.cancel), 'visitas', sum(sd.visits), 'investimento_ads', -sum(sd.ads_cost), 'faturamento_ads', sum(sd.ads_rev),
+           'comissao_afiliados', -sum(sd.affiliate_fee), 'rebate_desconto', sum(sd.rebate), 'dias_com_venda', count(DISTINCT sd.day)) FROM sales_daily sd WHERE sd.ad_id=a.id AND sd.day > now()::date - 30) AS vendas_30d,
         l.title AS plat_titulo, l.photos AS plat_fotos, l.photo_urls AS plat_fotos_urls, l.has_video AS plat_video, l.price AS plat_preco, l.status AS plat_status, l.link AS plat_link, l.avaliacao AS plat_avaliacao, l.last_seen AS plat_lido_em
       FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
       LEFT JOIN platform_listings l ON l.account_id=a.account_id AND lower(l.item_id)=lower(a.ad_code) AND l.removed_at IS NULL
@@ -181,11 +183,33 @@ export function registerAgentApi(app) {
       if (st) checks[k] = { s: st, by: null, name: req.agent.name, agent: true, at: new Date().toISOString() }; else delete checks[k];
     }
     if (changes.length) await pool.query('UPDATE ads SET checks=$2, updated_at=now() WHERE id=$1', [ad.id, JSON.stringify(checks)]);
+    const notas = [req.body?.notas, ...(Array.isArray(req.body?.melhorias) ? req.body.melhorias.slice(0, 30).map((m) => m?.item && (m.o_que_melhorar || m.melhoria) ? `${m.item}: ${m.o_que_melhorar || m.melhoria}` : null) : [])].filter(Boolean).join(' · ').slice(0, 4000) || null;
     const ev = await one('INSERT INTO ad_evaluations (company_id, ad_id, key_id, agent_name, changes, notes, skipped) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id',
-      [ad.company_id, ad.id, req.agent.id, req.agent.name, JSON.stringify(changes), req.body?.notas ? String(req.body.notas).slice(0, 2000) : null, JSON.stringify(skipped)]);
+      [ad.company_id, ad.id, req.agent.id, req.agent.name, JSON.stringify(changes), notas, JSON.stringify(skipped)]);
+    // pontos de melhoria: vão para a fila do agente certo (o Claude melhora usando a JoomPulse e você aprova)
+    const melhorias = Array.isArray(req.body?.melhorias) ? req.body.melhorias.slice(0, 30) : [];
+    let filas = 0;
+    const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra'].includes(k) ? 'foto' : k === 'video' ? 'clip' : ['ads', 'afiliados'].includes(k) ? 'ads'
+      : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : 'anuncio');
+    const STAGE = { anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
+    const porTab = {};
+    for (const m of melhorias) {
+      const k = String(m?.item || '').trim(); const txt = String(m?.o_que_melhorar || m?.melhoria || '').trim().slice(0, 1000);
+      if (!k || !txt) continue;
+      (porTab[TAB_DE(k)] = porTab[TAB_DE(k)] || []).push({ item: k, o_que_melhorar: txt, prioridade: ['alta', 'media', 'baixa'].includes(m.prioridade) ? m.prioridade : 'media', palavras_chave: m.palavras_chave ? String(m.palavras_chave).slice(0, 500) : null });
+    }
+    for (const [tab, list] of Object.entries(porTab)) {
+      const aberto = await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
+      const dados = { melhorias: list, fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: list.map((x) => `${x.item}: ${x.o_que_melhorar}`).join(' | ').slice(0, 1500) };
+      if (tab === 'foto') dados.faltam = list.map((x) => ({ k: x.item, l: x.item }));
+      if (aberto) await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(dados), hist(req.agent.who, `Pontos de melhoria: ${dados.contexto.slice(0, 300)}`)]);
+      else await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [ad.company_id, tab, tab === 'anuncio' ? 'melhorar' : tab === 'foto' ? 'fotos' : tab === 'clip' ? 'clip' : tab === 'promo' ? 'promocao' : 'ads', ad.business_id, ad.channel_id, ad.id, ad.sku, ad.title || ad.sku || '', STAGE[tab], JSON.stringify(dados), hist(req.agent.who, `Pontos de melhoria: ${dados.contexto.slice(0, 300)}`)]);
+      filas++;
+    }
     await fecharPedidos(ad.company_id);
     broadcast(ad.company_id, { type: changes.length ? 'ads' : 'gc' });
-    res.json({ ok: true, avaliacao: ev.id, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
+    res.json({ ok: true, avaliacao: ev.id, melhorias_na_fila: filas, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
   }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
 }
