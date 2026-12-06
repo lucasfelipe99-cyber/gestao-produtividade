@@ -513,6 +513,31 @@ export function registerAgents(app, { requireTab }) {
     return it;
   };
 
+  // tentar novamente: devolve o item ao agente para refazer do zero (o que já foi aprovado continua travado; a versão anterior fica guardada)
+  const INICIO = { texto: 'a_escrever', ficha: 'a_escrever', anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa' };
+  const FUNC_TAB = { texto: 'texto', ficha: 'ficha', anuncio: 'anuncios', foto: 'fotos', clip: 'clips' };
+  app.post('/api/agents/items/:id/refazer', T, wrap(async (req, res) => {
+    const u = req.user;
+    const it = await loadVisible(u, int(req.params.id));
+    if (!INICIO[it.tab]) throw new HttpError(400, 'Este tipo de item não tem "tentar novamente"');
+    if (['aprovado', 'no_ar', 'enviado', 'na_fila', 'aplicado'].includes(it.stage)) throw new HttpError(409, 'Este item já foi aprovado: peça um novo pelo anúncio');
+    const d = { ...(it.data || {}) };
+    const anterior = { em: new Date().toISOString(), por: u.name, stage: it.stage, draft: d.draft || null, ficha: d.ficha || null, parecer_grok: d.parecer_grok || null, execucoes_claude: (d.execucoes_claude || []).length };
+    d.tentativas = [...(d.tentativas || []), anterior].slice(-10);
+    const travadas = Object.fromEntries(Object.entries(d.partes || {}).filter(([, p]) => p.s === 'aprovado'));
+    d.partes = travadas;
+    d.draft = Object.fromEntries(Object.entries(travadas).map(([k, p]) => [k, p.valor]));
+    if (it.tab === 'ficha') delete d.ficha;
+    if (it.tab === 'texto' && it.ad_id && !travadas.ficha && !(d.faltam || []).some((x) => x.k === 'ficha')) d.faltam = [...(d.faltam || []), { k: 'ficha', l: 'Ficha técnica da plataforma' }];
+    delete d.parecer_grok; delete d.alerta; delete d.refazer; delete d.feita_por;
+    d.motivo_reprova = req.body?.motivo ? txt(req.body.motivo, 1000) : null;
+    await pool.query('UPDATE gc_items SET stage=$2, data=$3, decided_by=NULL, decided_at=NULL, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
+      [it.id, INICIO[it.tab], JSON.stringify(d), hist(u.name, 'Pediu para tentar novamente' + (d.motivo_reprova ? `: ${d.motivo_reprova}` : '') + ' — a versão anterior ficou guardada')]);
+    if (it.tab === 'foto') await pool.query("UPDATE gc_files SET status='reprovada' WHERE item_id=$1 AND status='gerada'", [it.id]).catch(() => {});
+    avisarAgente(u.company_id, FUNC_TAB[it.tab], { refazer: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+    done(u); res.json({ ok: true, etapa: INICIO[it.tab] });
+  }));
+
   // aprovar ou reprovar (com motivo). Reprovou o que a IA fez → volta para ela refazer.
   app.post('/api/agents/items/:id/decide', T, wrap(async (req, res) => {
     const u = req.user;
