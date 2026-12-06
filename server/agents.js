@@ -6,7 +6,7 @@ import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSO
 import { channelPairs, seesPair } from './scope.js';
 import { simulateItem } from './relatorios.js';
 import { avisarAgente } from './agentapi.js';
-import { partesPropostas, aplicarTravas, situacao, nomeParte } from './partes.js';
+import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -64,8 +64,11 @@ export async function scanCompany(companyId) {
     // anúncio sem ID (ou "no ar" pendente no checklist) → criar o anúncio
     if (!a.ad_code) await add('anuncio', 'criar', a, 'a_escrever', {}, null);
     // título, descrição, ficha técnica ou categoria pendentes → o Claude reescreve o anúncio
-    const texto = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica'], ['categoria', 'Categoria']].filter(([k]) => pending(a, k));
-    if (a.ad_code && texto.length) await add('anuncio', 'melhorar', a, 'a_escrever', { faltam: texto.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${texto.map(([, l]) => l).join(', ')}` }, null);
+    // título e descrição → agente Título e descrição; ficha e categoria → Criar anúncio
+    const texto = [['titulo', 'Título'], ['descricao', 'Descrição']].filter(([k]) => pending(a, k));
+    if (a.ad_code && texto.length) await add('texto', 'texto', a, 'a_escrever', { faltam: texto.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${texto.map(([, l]) => l).join(', ')}` }, null);
+    const ficha = [['ficha', 'Ficha técnica'], ['categoria', 'Categoria']].filter(([k]) => pending(a, k));
+    if (a.ad_code && ficha.length) await add('anuncio', 'melhorar', a, 'a_escrever', { faltam: ficha.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${ficha.map(([, l]) => l).join(', ')}` }, null);
     // fotos que faltam na trilha
     const faltam = PHOTO.filter(([k]) => pending(a, k)).map(([k, l]) => ({ k, l }));
     if (a.ad_code && faltam.length) await add('foto', 'fotos', a, 'roteiro', { faltam }, null);
@@ -128,7 +131,7 @@ export async function scanCompany(companyId) {
   }
   await pool.query('UPDATE ai_settings SET last_scan_at=now() WHERE company_id=$1', [companyId]);
   // avisa cada agente que tem trabalho novo (só os que têm aviso cadastrado)
-  const FUNC_DA_TAB = { anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads', oportunidade: 'funil' };
+  const FUNC_DA_TAB = { texto: 'texto', anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads', oportunidade: 'funil' };
   for (const [tab, n] of Object.entries(novos)) avisarAgente(companyId, FUNC_DA_TAB[tab], { novos_na_fila: n }).catch(() => {});
   return created;
 }
@@ -153,13 +156,39 @@ function porCliente(list, n) {
   return out;
 }
 
+export async function passarParaCriarAnuncio(it, quem) {
+  const partes = {}, draft = {};
+  for (const [k, p] of Object.entries(it.data?.partes || {})) if (p.s === 'aprovado') { partes[k] = p; draft[k] = p.valor; }
+  if (!Object.keys(partes).length) return;
+  const h = hist(quem, `Recebeu do agente Título e descrição: ${Object.keys(partes).map(nomeParte).join(' e ')} aprovado(s)`);
+  const aberto = it.ad_id && (await Q(`SELECT * FROM gc_items WHERE ad_id=$1 AND tab='anuncio' AND stage <> ALL($2::text[]) ORDER BY id DESC LIMIT 1`, [it.ad_id, FINAL]))[0];
+  if (aberto) {
+    const d = aberto.data || {};
+    const novo = { ...d, draft: { ...(d.draft || {}), ...draft }, partes: { ...(d.partes || {}), ...partes } };
+    await pool.query('UPDATE gc_items SET data=$2, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(novo), h]);
+    // se com isso tudo o que ele propôs ficou aprovado, já segue para subir
+    const st = situacao({ ...aberto, data: novo });
+    if (aberto.stage === 'aguardando_aprovacao' && !st.aguardando.length && !st.reprovadas.length && st.aprovadas.length) {
+      await push(aberto.id, quem, 'Todas as partes aprovadas', { stage: 'aprovado', decided_at: new Date() });
+      simulateItem(aberto.id).catch((e) => console.error('[teste de envio]', e.message));
+    }
+    return aberto.id;
+  }
+  // nada mais aberto: já entra aprovado no Criar anúncio para subir
+  const r = (await Q(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history, decided_at) VALUES ($1,'anuncio','subir',$2,$3,$4,$5,$6,'aprovado',$7,$8,now()) RETURNING id`,
+    [it.company_id, it.business_id, it.channel_id, it.ad_id, it.sku, it.title, JSON.stringify({ draft, partes, fonte: 'Título e descrição', faltam: Object.keys(partes).map((k) => ({ k, l: nomeParte(k) })) }), h]))[0];
+  simulateItem(r.id).catch((e) => console.error('[teste de envio]', e.message));
+  avisarAgente(it.company_id, 'anuncios', { aprovados_para_subir: 1, cliente_id: it.business_id, item: r.id }).catch(() => {});
+  return r.id;
+}
+
 // decisão de um item (pelo gestor ou automática pela curva). u = { id, name, company_id, timezone }
 export async function decidir(it, u, { ok, motivo = null, parte = '', video } = {}) {
     const req = { body: { parte, video } };
     const s = await settings(u.company_id);
     const live = 'aprovado';
     let set = { decided_by: u.id || null, decided_at: new Date() }, what;
-    if (it.tab === 'anuncio') {
+    if (temPartes(it.tab)) {
       if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Este item não está aguardando aprovação');
       // cada parte (título, descrição, ficha, categoria, variações) é aprovada separadamente
       const parte = String(req.body?.parte || '');
@@ -210,6 +239,8 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
     await push(it.id, u.name, what, set);
     // aprovado → teste de envio pelo Relatório de Vendas (modo teste: nada muda na plataforma)
     if (set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
+    // título e descrição aprovados → passam para o Criar anúncio subir (junto com o que ele já tiver aberto desse anúncio)
+    if (set.stage === 'aprovado' && it.tab === 'texto') await passarParaCriarAnuncio({ ...it, data: set.data || it.data }, u.name);
 }
 
 export async function processCompany(companyId, budget) {
@@ -371,7 +402,7 @@ export async function autoAprovar(companyId) {
       const c = curvaDoItem(cv, it);
       if (precisaAprovar(c)) continue;
       try {
-        if (it.tab === 'anuncio') {
+        if (temPartes(it.tab)) {
           for (const p of situacao(it).aguardando) {
             const cur = (await Q('SELECT * FROM gc_items WHERE id=$1', [it.id]))[0];
             if (cur.stage !== 'aguardando_aprovacao') break;
@@ -436,7 +467,7 @@ export function registerAgents(app, { requireTab }) {
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
-      .map((r) => ({ ...r, curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(r.tab === 'anuncio' ? { partes_sit: situacao(r) } : {}) })));
+      .map((r) => ({ ...r, curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}) })));
   }));
 
   const loadVisible = async (u, id) => {

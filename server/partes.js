@@ -1,12 +1,15 @@
 // Aprovação por parte do anúncio: título, descrição, ficha técnica, categoria e variações são aprovados um a um.
 // Parte aprovada fica travada (o agente não muda mais); parte reprovada volta sozinha para o agente refazer.
 export const PARTES = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica'], ['categoria', 'Categoria'], ['variacoes', 'Variações']];
-const KEYS = PARTES.map(([k]) => k);
 const temValor = (v) => v != null && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 
 // quais partes este item está propondo (melhorar: só as que foram pedidas; criar: todas que vieram no rascunho)
+// o agente Título e descrição só propõe essas duas partes; o Criar anúncio cuida do resto (ficha, categoria, variações)
+export const PARTES_TEXTO = ['titulo', 'descricao'];
+export const temPartes = (tab) => tab === 'anuncio' || tab === 'texto';
 export function partesPropostas(it) {
   const d = it.data || {}, draft = d.draft || {};
+  const KEYS = it.tab === 'texto' ? PARTES_TEXTO : PARTES.map(([k]) => k);
   const pedidas = [...(d.faltam || []).map((x) => x.k), ...(d.melhorias || []).map((m) => m.item)].filter((k) => KEYS.includes(k));
   const base = it.kind !== 'criar' && pedidas.length ? [...new Set(pedidas)] : KEYS;
   const out = base.filter((k) => temValor(draft[k]) || d.partes?.[k]?.s === 'aprovado');

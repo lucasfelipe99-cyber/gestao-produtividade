@@ -6,7 +6,7 @@ import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 
-export const AGENTS = [['avaliar', 'Avaliar anúncios'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+export const AGENTS = [['avaliar', 'Avaliar anúncios'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
@@ -20,7 +20,7 @@ const STAGE = {
   analisar: ['Grok achando a causa', 'orange'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
-const KIND = { criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
+const KIND = { texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
 
 export default function Contas() {
   const [guia, setGuia] = useState(false);
@@ -54,6 +54,7 @@ export default function Contas() {
       ) : (<div key={one.id}>
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
+        {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
         {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
@@ -115,7 +116,7 @@ function AgentList({ tab, cols, Detail, title }) {
                 <td className="small"><b>{i.business_name}</b></td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
                 <td><Stage s={i.stage} />{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: '#00a35c' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
-                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab === 'anuncio' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
+                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
                 {view === 'feitos' && <td className="small muted">{i.decided_name ? `${i.decided_name} · ${fmtDateTime(i.decided_at)}` : 'Agentes'}</td>}
               </tr>
             ))}</tbody>
@@ -505,7 +506,7 @@ function PedirAvaliacao({ one }) {
 
 const PRIO = { alta: ['Alta', 'danger'], media: ['Média', ''], baixa: ['Baixa', ''] };
 
-const ABA_FUNC = { avaliar: 'avaliacao', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
+const ABA_FUNC = { avaliar: 'avaliacao', texto: 'texto', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
 export function GuiaModal({ func, onClose }) {
   const { isAdmin } = useApp();
   const { data } = useData(`/agent-guides/${func}`);

@@ -32,8 +32,8 @@ export default function AiSettings() {
       <div className="card pad">
         <h3 style={{ marginTop: 0 }}>Como funciona</h3>
         <p className="small" style={{ margin: 0 }}>
-          O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Cada <b>agente</b> (Avaliar anúncios, Criar anúncio, Promoções, Ads, Fotos, Clips, Pesquisa + Funil) se conecta com a sua chave,
-          pega o trabalho dele e devolve o resultado, usando o Claude pela chave única. Você só <b>aprova ou reprova</b>. Título, descrição, palavras-chave e ficha técnica são sempre feitos pelo Claude do agente Criar anúncio, usando a JoomPulse.
+          O <b>app</b> é o centro: lê as contas, monta a fila de cada função e guarda tudo o que acontece. Cada <b>agente</b> (Avaliar anúncios, Título e descrição, Criar anúncio, Promoções, Ads, Fotos, Clips, Pesquisa + Funil) se conecta com a sua chave,
+          pega o trabalho dele e devolve o resultado, usando o Claude pela chave única. Você só <b>aprova ou reprova</b>. Título e descrição (com as palavras-chave) são feitos pelo agente Título e descrição, com o Claude e a JoomPulse; aprovados, passam para o Criar anúncio subir.
         </p>
       </div>
 
@@ -104,7 +104,7 @@ export default function AiSettings() {
   );
 }
 
-const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 function AgentKeys() {
   const { data } = useData('/agent-keys');
   const hooks = useData('/agent-webhooks');
