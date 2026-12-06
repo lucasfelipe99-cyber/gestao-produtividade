@@ -236,10 +236,13 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
       if (it.stage === 'aprovar_capa') {
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
         set.stage = ok ? 'outras' : 'capa'; what = ok ? 'Capa aprovada — o Grok segue com as outras fotos' : `Capa reprovada: ${motivo || '—'} — o Grok gera só a capa de novo`;
-        if (!ok) set.data = { ...it.data, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
+        avisarAgente(it.company_id, 'fotos', { [ok ? 'capa_aprovada' : 'capa_reprovada']: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+        if (!ok) set.data = { ...it.data, motivo_reprova: `Capa reprovada: ${motivo || 'sem motivo'}. Refaça só a capa.`, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
       } else if (it.stage === 'aprovar_fotos') {
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
         set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
+        if (!ok) avisarAgente(it.company_id, 'fotos', { fotos_reprovadas: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+        set.data = { ...it.data, motivo_reprova: ok ? null : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
       } else throw new HttpError(400, 'Este item não está aguardando aprovação');
     } else if (it.tab === 'clip') {
       const k = Number(req.body?.video);

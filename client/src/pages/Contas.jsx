@@ -257,12 +257,14 @@ function FotoDetail({ it, onClose }) {
   return (
     <Modal title={`Fotos · ${it.sku || ''} · ${it.ad_title || it.title}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
       <p><Stage s={it.stage} /> <span className="small muted">Faltam: {(d.faltam || []).map((x) => x.l).join(', ')}</span></p>
-      {d.roteiro && <div className="small gc-live"><b>Argumentos do Claude:</b> {(d.roteiro.argumentos || []).join(' · ')}<ol>{(d.roteiro.fotos || []).map((f) => <li key={f.slot}><b>{f.titulo}</b> — {f.prompt}</li>)}</ol></div>}
+      <ClaudeGrok it={it} />
+      {it.sku && <FichaBase it={it} />}
+      {d.roteiro && <div className="small gc-live"><b>Roteiro:</b> {(d.roteiro.argumentos || []).join(' · ')}<ol>{(d.roteiro.fotos || []).map((f) => <li key={f.slot}><b>{f.titulo}</b> — {f.prompt}</li>)}</ol></div>}
       <div className="gc-photos">
         {(it.files || []).map((f) => (
           <div key={f.id} className={'gc-photo ' + f.status}>
             <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={`Foto ${f.slot}`} /></a>
-            <div className="small">Foto {f.slot} · {f.status} · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
+            <div className="small">{f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`} · {f.status} · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
           </div>
         ))}
       </div>
