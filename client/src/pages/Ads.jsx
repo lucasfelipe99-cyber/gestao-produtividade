@@ -1034,8 +1034,19 @@ function AbcSettings() {
   );
 }
 
-// ficha do produto: uma por SKU do cliente, a mesma para todos os anúncios desse SKU
-const valorFicha = (v) => (v == null || v === '' ? null : Array.isArray(v) ? v.map((x) => (typeof x === 'object' ? Object.values(x).join(' — ') : String(x))).join('\n') : typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a}: ${typeof b === 'object' ? JSON.stringify(b) : b}`).join('\n') : String(v));
+// ficha do produto: uma por SKU do cliente, a mesma para todos os anúncios desse SKU. Pode ser longa e ter seções.
+const vazio = (v) => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+export function FichaValor({ v, nivel = 0 }) {
+  if (vazio(v)) return <span className="muted">—</span>;
+  if (Array.isArray(v)) {
+    if (v.every((x) => typeof x !== 'object' || x == null)) return <ul className="ficha-ul">{v.map((x, i) => <li key={i}>{String(x)}</li>)}</ul>;
+    return <div>{v.map((x, i) => <div key={i} className="ficha-item">{typeof x === 'object' ? <FichaValor v={x} nivel={nivel + 1} /> : String(x)}</div>)}</div>;
+  }
+  if (typeof v === 'object') return (
+    <table className="ficha-sub"><tbody>{Object.entries(v).filter(([, x]) => !vazio(x)).map(([k, x]) => <tr key={k}><th>{k.replace(/_/g, ' ')}</th><td><FichaValor v={x} nivel={nivel + 1} /></td></tr>)}</tbody></table>
+  );
+  return <span style={{ whiteSpace: 'pre-wrap' }}>{String(v)}</span>;
+}
 export function FichaModal({ r, onClose }) {
   const { data } = useData(`/product-sheets/${r.business_id}/${encodeURIComponent(String(r.sku || '').trim())}`);
   const pedir = async () => { try { const x = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [r.id] } }); toast(x.criados ? 'Pedido ao agente Criar anúncio' : 'Já está em produção', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
@@ -1052,7 +1063,7 @@ export function FichaModal({ r, onClose }) {
           <>
             <p className="small">Versão {f.versao} · aprovada por {f.aprovada_por || '—'} em {fmtDateTime(f.aprovada_em)} · feita por {f.feita_por || '—'}</p>
             <table className="simple ficha-tab"><tbody>
-              {[...campos.filter(([k]) => valorFicha(c[k]) != null), ...extras.map((k) => [k, k])].map(([k, l]) => <tr key={k}><th style={{ width: 210 }}>{l}</th><td style={{ whiteSpace: 'pre-wrap' }}>{valorFicha(c[k])}</td></tr>)}
+              {[...campos.filter(([k]) => !vazio(c[k])), ...extras.map((k) => [k, k.replace(/_/g, ' ')])].map(([k, l]) => <tr key={k}><th style={{ width: 210 }}>{l}</th><td><FichaValor v={c[k]} /></td></tr>)}
             </tbody></table>
           </>
         )}

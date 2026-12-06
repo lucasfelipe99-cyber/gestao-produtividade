@@ -5,6 +5,7 @@ import { Link, useParams, Navigate } from 'react-router-dom';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
+import { FichaValor } from './Ads.jsx';
 
 export const AGENTS = [['avaliar', 'Avaliar anúncios'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
@@ -251,11 +252,10 @@ function ClipDetail({ it, onClose }) {
 function FichaDetail({ it, onClose }) {
   const f = it.data?.ficha || {};
   const lab = Object.fromEntries((it.data?.campos || []).map((x) => [x.k, x.l]));
-  const val = (v) => (Array.isArray(v) ? v.map((x) => (typeof x === 'object' ? Object.values(x).join(' — ') : String(x))).join('\n') : typeof v === 'object' && v ? Object.entries(v).map(([a, b]) => `${a}: ${b}`).join('\n') : String(v ?? ''));
   return (
     <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
       <p><Stage s={it.stage} /> <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
-      {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k}</th><td style={{ whiteSpace: 'pre-wrap' }}>{val(v)}</td></tr>)}</tbody></table>
+      {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k.replace(/_/g, ' ')}</th><td><FichaValor v={v} /></td></tr>)}</tbody></table>
         : <p className="muted small">O agente ainda não entregou a ficha.</p>}
       <History h={it.history} />
     </Modal>

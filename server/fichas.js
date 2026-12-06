@@ -12,11 +12,11 @@ const ABERTO = ['a_escrever', 'aguardando_aprovacao'];
 
 // campos sugeridos (o agente pode mandar outros; a tela mostra todos)
 export const CAMPOS_FICHA = [
-  ['marca', 'Marca'], ['modelo', 'Modelo'], ['ean', 'EAN / GTIN'], ['categoria', 'Categoria sugerida'], ['tipo', 'O que é'],
+  ['resumo', 'Resumo do produto'], ['marca', 'Marca'], ['modelo', 'Modelo'], ['ean', 'EAN / GTIN'], ['categoria', 'Categoria sugerida'], ['tipo', 'O que é'],
   ['dimensoes_produto', 'Dimensões do produto'], ['peso_produto', 'Peso do produto'], ['dimensoes_embalagem', 'Dimensões da embalagem'], ['peso_embalagem', 'Peso da embalagem'],
-  ['material', 'Material / composição'], ['cor', 'Cor'], ['voltagem', 'Voltagem'], ['conteudo_embalagem', 'Conteúdo da embalagem'], ['garantia', 'Garantia'], ['origem', 'Origem'],
+  ['material', 'Material / composição'], ['cor', 'Cor'], ['voltagem', 'Voltagem'], ['conteudo_embalagem', 'Conteúdo da embalagem'], ['garantia', 'Garantia'], ['origem', 'Origem'], ['certificacoes', 'Certificações e registros'], ['compatibilidade', 'Compatibilidade'], ['variacoes', 'Variações (cor, tamanho, kit)'],
   ['especificacoes', 'Especificações técnicas'], ['diferenciais', 'Diferenciais'], ['publico', 'Para quem é'], ['usos', 'Como e onde usar'],
-  ['objecoes', 'Dúvidas e objeções (com respostas)'], ['palavras_chave', 'Palavras-chave (JoomPulse)'], ['concorrentes', 'Concorrentes de referência'], ['fontes', 'Fontes dos dados'], ['pendencias', 'O que não foi possível confirmar'],
+  ['cuidados', 'Cuidados, segurança e restrições'], ['argumentos_venda', 'Argumentos de venda'], ['objecoes', 'Dúvidas e objeções (com respostas)'], ['perguntas_frequentes', 'Perguntas frequentes'], ['regras_marketplace', 'Atenções por marketplace'], ['palavras_chave', 'Palavras-chave (JoomPulse)'], ['concorrentes', 'Concorrentes de referência'], ['fontes', 'Fontes dos dados'], ['pendencias', 'O que não foi possível confirmar'],
 ];
 
 export async function fichaDoSku(businessId, sku) {
