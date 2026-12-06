@@ -37,10 +37,33 @@ Ordem dos agentes:
 
 ## 2. As fotos (pilares 4 e 5 do padrão de alta performance)
 
-> **Base:** os **pilares 4 (capa) e 5 (galeria)** do padrão iComm de anúncio de alta performance (`GET /padrao`). Segundo o Mercado Livre, quem melhorou as fotos teve **de 15% a 30% a mais de faturamento**. Os produtos que mais vendem têm em média **7,7 fotos**, contra 5,8 dos que vendem pouco.
+Este agente segue o **padrão iComm de anúncio de alta performance**. A parte de fotos está inteira aqui; o documento completo dos 8 pilares fica em `GET /padrao`.
+
+### 2.0 Por que as fotos pesam tanto
+
+- **Na posição da busca:** o Mercado Livre diz que anúncio com **fotos fora dos requisitos não fica entre os primeiros** da busca.
+- **No faturamento:** segundo o Mercado Livre, quem melhorou as fotos teve **de 15% a 30% a mais de faturamento**.
+- **Nos mais vendidos:** os produtos que vendem mais de 1.000 unidades por mês têm em média **7,7 fotos**, contra **5,8** dos que vendem de 1 a 50 (**+33%**).
+- **O papel de cada pilar:**
+  - **Pilar 4, a capa, serve para ser clicado.** É a única imagem que aparece na busca.
+  - **Pilar 5, a galeria, serve para convencer e decidir.** Atrai na busca, convence na visita e dá segurança para comprar.
+- **Fotos e clips são a prova visual do que o texto promete.** O título e a descrição dizem; a foto mostra. Tudo que aparece na foto precisa bater com o título, a ficha técnica e a descrição.
+
+**Checklist do padrão para fotos (do checklist de 24 itens):**
+1. Capa com fundo branco, 1200 px.
+2. De 8 a 12 fotos, cada uma com uma função.
+3. Benefícios, quebra de objeção e medidas.
+4. Sem selos do ML nem contato.
+5. Clip 9:16 na galeria (feito pelo agente Clips, na posição 2).
 
 ### 2.1 Regras de todas as fotos
-- **Faça:** quadrada 1:1, **1200 × 1200 px ou mais** (de preferência 2K), focada e bem iluminada. Use fotos próprias ou geradas a partir da foto real.
+- **Faça:**
+  - fundo branco digital na capa;
+  - produto centralizado;
+  - quadrada 1:1, **1200 × 1200 px ou mais** (de preferência 2K);
+  - bem focada e iluminada.
+- **Ângulos, contexto e embalagem só a partir da 2ª foto.** A capa é só o produto.
+- **Origem da foto:** fotos próprias do cliente, com autorização, ou geradas a partir da foto real do produto. Nunca foto de outro vendedor ou de banco de imagens com o produto de outra marca.
 - **Não faça:**
   - selos do Mercado Livre ("Mais vendido", "Full", "MercadoLíder", "Oferta relâmpago");
   - marca d'água ou logo da loja;
@@ -56,10 +79,10 @@ Ordem dos mais vendidos: atrair → convencer → decidir. A posição 2 fica pa
 
 | Pos. | Slot | Foto | Função e como fazer |
 |---|---|---|---|
-| 1 | `capa` | **Capa** | A única imagem que aparece na busca: transforma impressão em clique. **Fundo branco puro** (#FFFFFF), produto **inteiro**, de frente ou em ¾, centralizado, ocupando **cerca de 95%** da imagem, mostrando o que diferencia (copo cheio, cor, volume). **Sem texto, selo, logo, marca d'água ou borda.** Faça o **teste da miniatura**: reduzida ao tamanho de um polegar, ainda dá para saber o que é? Em moda, a peça vai sozinha na capa. |
+| 1 | `capa` | **Capa** | A única imagem que aparece na busca: transforma impressão em clique. **Fundo branco puro** (#FFFFFF), produto **inteiro**, de frente ou em ¾, centralizado, ocupando **cerca de 95%** da imagem, mostrando o que diferencia (copo cheio, cor, volume). **Sem texto, selo, logo, marca d'água ou borda.** Faça o **teste da miniatura**: reduzida ao tamanho de um polegar, ainda dá para saber o que é? Compare lado a lado com as **10 primeiras da busca**: a sua precisa se destacar. Em moda, a peça vai sozinha na capa e a pessoa vestindo aparece a partir da 2ª foto. |
 | 3 | `beneficios` | **Benefícios** | Responde "o que eu ganho com isso?". De **3 a 5 benefícios** com ícones, letra grande para o celular, transformando característica em benefício (550W → tritura gelo rápido). Um número grande por imagem também funciona. Só o que a ficha prova. |
 | 4 | `diferenciais` | **Diferenciais e detalhes** | Close no detalhe que o concorrente não tem, com **seta, nome curto e 1 linha de benefício**: encaixes, acabamento, material, botões, costuras, acessórios. |
-| 5 | `medidas` | **Medidas** | Evita a devolução por "é menor do que eu pensava". Altura, largura e profundidade com cotas, peso e capacidade em destaque, tudo da ficha. Em moda, tabela por tamanho e como medir. |
+| 5 | `medidas` | **Medidas** | Evita a devolução por "é menor do que eu pensava". Altura, largura e profundidade com cotas, peso e capacidade em destaque, tudo da ficha. Em moda, tabela por tamanho e como medir. Use as mesmas medidas da ficha, que o ML também usa para calcular o frete. |
 | 6 | `objecao` | **Quebra de objeção** | A dúvida que faria desistir, antes que perguntem: **objeção real** (da ficha: `objecoes`) → **resposta curta** → **prova**. Exemplos: eletro (é bivolt? faz barulho?), moda (veste grande? desbota?), suplemento (é puro? engorda?), casa (cabe? precisa montar?). |
 | 7 | `como_usar` | **Técnica / modo de uso** | Modo de uso em 3 ou 4 passos numerados com ícones, tabela ou composição. Informação como imagem limpa, nunca foto torta do rótulo. O texto bate com a ficha. |
 | 8 | `ambientada` | **Ambientada / pessoa usando** | O produto onde é usado (cozinha, academia, piscina), uma pessoa usando e um objeto ao lado para dar escala. O cliente precisa se imaginar com o produto. |
