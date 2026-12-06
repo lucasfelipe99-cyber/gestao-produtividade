@@ -17,7 +17,7 @@ const STAGE = {
   verificar: ['Grok conferindo se falta mesmo', 'orange'], a_escrever: ['Com o Claude (JoomPulse)', 'orange'], double_check: ['Grok no double check', 'orange'],
   aguardando_aprovacao: ['Aguardando sua aprovação', 'purple'], aprovar_capa: ['Aprove a capa', 'purple'], aprovar_fotos: ['Aprove as fotos', 'purple'],
   aprovado: ['Aprovado', 'green'], no_ar: ['No ar', 'blue'], roteiro: ['Claude fazendo o roteiro', 'orange'], capa: ['Grok gerando a capa', 'orange'], outras: ['Grok gerando as fotos', 'orange'],
-  pesquisa: ['Claude pesquisando', 'orange'], buscar_videos: ['Grok buscando vídeos', 'orange'], calcular: ['App calculando a margem', 'gray'], escolher: ['Grok escolhendo', 'orange'],
+  pesquisa: ['Grok pesquisando vídeos', 'orange'], buscar_videos: ['Grok buscando vídeos', 'orange'], calcular: ['App calculando a margem', 'gray'], escolher: ['Grok escolhendo', 'orange'],
   fora_margem: ['Não cabe na margem', 'gray'], nao_escolhida: ['Grok não escolheu', 'gray'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'],
   analisar: ['Grok achando a causa', 'orange'], revisao_grok: ['Grok revisando', 'orange'], na_fila: ['Na fila de envio', 'purple'], enviado: ['Enviado (teste)', 'blue'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
