@@ -122,7 +122,7 @@ function AgentList({ tab, cols, Detail, title }) {
                 <td className="small"><b>{i.business_name}</b></td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
                 <td><Stage s={i.stage} />{['texto', 'anuncio', 'foto', 'clip'].includes(i.tab) && i.tem_ficha === false && !['aprovado', 'no_ar', 'descartado', 'enviado', 'na_fila', 'aplicado'].includes(i.stage) && <div className="small" style={{ color: '#d97706' }} title="Sem a ficha do produto aprovada, nada é gerado para este SKU. A ficha já foi pedida ao agente.">⏳ aguardando a ficha do produto</div>}{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: '#00a35c' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
-                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
+                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}><RetryButton it={i} sm />{' '}{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
                 {view === 'feitos' && <td className="small muted">{i.decided_name ? `${i.decided_name} · ${fmtDateTime(i.decided_at)}` : 'Agentes'}</td>}
               </tr>
             ))}</tbody>
@@ -154,10 +154,23 @@ function EnvioTeste({ it }) {
 function History({ h }) {
   return <details className="small gc-hist" open><summary>O que aconteceu ({(h || []).length})</summary>{[...(h || [])].reverse().map((x, k) => <div key={k}><span className="muted">{fmtDateTime(x.at)} · {x.by}</span> — {x.what}</div>)}</details>;
 }
+const PODE_REFAZER = ['texto', 'ficha', 'anuncio', 'foto', 'clip'];
+const NAO_REFAZ = ['aprovado', 'no_ar', 'enviado', 'na_fila', 'aplicado', 'descartado'];
+function RetryButton({ it, onDone, sm }) {
+  if (!PODE_REFAZER.includes(it.tab) || NAO_REFAZ.includes(it.stage)) return null;
+  const go = async (e) => {
+    e?.stopPropagation();
+    const motivo = window.prompt('Tentar novamente: o agente refaz este item do zero (o que você já aprovou continua valendo e a versão anterior fica guardada).\n\nQuer dizer algo para o agente? (opcional)', '');
+    if (motivo === null) return;
+    try { await api(`/agents/items/${it.id}/refazer`, { method: 'POST', body: { motivo } }); emitLocal(); toast('Devolvido ao agente para tentar novamente', 'success'); onDone?.(); }
+    catch (er) { toast(er.message, 'error'); }
+  };
+  return <button className={'btn' + (sm ? ' sm' : '')} title="Devolve ao agente para refazer do zero" onClick={go}>↻ Tentar novamente</button>;
+}
 function DecideBar({ it, onClose }) {
-  if (!WAIT.includes(it.stage)) return <button className="btn" onClick={onClose}>Fechar</button>;
+  if (!WAIT.includes(it.stage)) return <><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>;
   const label = it.stage === 'aprovar_capa' ? 'a capa' : it.stage === 'aprovar_fotos' ? 'as fotos' : '';
-  return (<><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
+  return (<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
     <button className="btn primary" onClick={async () => { if (await decide(it.id, true)) onClose(); }}>Aprovar {label}</button></>);
 }
 const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
@@ -211,7 +224,7 @@ function AnuncioDetail({ it, onClose }) {
     catch (e) { toast(e.message, 'error'); }
   };
   return (
-    <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
+    <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>}>
       <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
       {it.tab === 'texto' && <ClaudeGrok it={it} />}
       {it.tab === 'texto' && it.sku && <FichaBase it={it} />}
