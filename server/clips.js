@@ -96,3 +96,22 @@ export async function retomarDownloads() {
   const rows = (await pool.query(`SELECT id, data FROM gc_items WHERE tab='clip' AND data ? 'videos'`)).rows;
   for (const it of rows) (it.data.videos || []).forEach((v, k) => { if (st(v) === 'aprovado' && (!v.drive || ['baixando', 'aguardando_drive'].includes(v.drive.status))) enfileirarDrive(it.id, k); });
 }
+
+// pedidos de clips antigos eram por anúncio: junta os do mesmo SKU num só (os vídeos de todos ficam no que sobra)
+export async function unificarPorSku() {
+  const grupos = (await pool.query(`SELECT company_id, business_id, lower(trim(sku)) AS sku, array_agg(id ORDER BY id) AS ids FROM gc_items
+    WHERE tab='clip' AND sku IS NOT NULL AND stage NOT IN ('aprovado','descartado','no_ar','concluido') GROUP BY 1,2,3 HAVING count(*) > 1`)).rows;
+  for (const g of grupos) {
+    const itens = (await pool.query('SELECT id, data FROM gc_items WHERE id = ANY($1) ORDER BY id', [g.ids])).rows;
+    const fica = itens.reduce((a, b) => ((b.data?.videos || []).length > (a.data?.videos || []).length ? b : a));
+    let data = fica.data || {};
+    for (const o of itens) if (o.id !== fica.id) {
+      const vistos = new Set((data.videos || []).map((v) => normUrl(v.url)));
+      data = { ...data, videos: [...(data.videos || []), ...(o.data?.videos || []).filter((v) => !vistos.has(normUrl(v.url)))] };
+      await pool.query(`UPDATE gc_items SET stage='descartado', history = history || $2::jsonb, updated_at=now() WHERE id=$1`, [o.id, hist('Sistema', `Unificado no pedido de vídeos #${fica.id} (um por SKU)`)]);
+    }
+    await pool.query(`UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1`,
+      [fica.id, JSON.stringify(data), etapaClip(data), hist('Sistema', `Recebeu os pedidos de vídeos do mesmo SKU (${g.ids.filter((x) => x !== fica.id).map((x) => '#' + x).join(', ')})`)]);
+  }
+  return grupos.length;
+}

@@ -101,7 +101,9 @@ export async function criarDemanda(sg, quem) {
   }
   const STAGE = { texto: 'a_escrever', anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
   const m = { item: sg.item, o_que_melhorar: sg.o_que_melhorar, prioridade: sg.prioridade, palavras_chave: sg.palavras_chave };
-  const aberto = await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
+  const aberto = tab === 'clip' && ad.sku
+    ? await one(`SELECT id, data FROM gc_items WHERE company_id=$1 AND tab='clip' AND business_id=$2 AND lower(trim(sku))=lower(trim($3)) AND stage <> ALL($4::text[]) ORDER BY id DESC LIMIT 1`, [ad.company_id, ad.business_id, ad.sku, FINAL])
+    : await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
   const h = hist(quem, `Demanda aprovada (sugerida por ${sg.agent_name || 'Avaliar anúncios'}): ${sg.item}: ${sg.o_que_melhorar.slice(0, 200)}`);
   let id;
   if (aberto) {

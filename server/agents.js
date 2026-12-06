@@ -51,6 +51,8 @@ export async function scanCompany(companyId) {
     WHERE a.company_id=$1 AND NOT a.archived`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));
+  // clips: um pedido de vídeos por SKU do cliente (o mesmo produto em vários canais usa os mesmos vídeos); concluído não volta
+  for (const r of await Q(`SELECT business_id, lower(trim(sku)) AS sku FROM gc_items WHERE company_id=$1 AND tab='clip' AND sku IS NOT NULL AND (stage <> ALL($2::text[]) OR stage='aprovado')`, [companyId, FINAL])) open.add(`clipsku:${r.business_id}:${r.sku}`);
   // o que já foi resolvido nos últimos 30 dias não volta para a fila (no modo teste a plataforma ainda não mudou)
   for (const r of await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND tab <> 'ads' AND stage = ANY($2::text[]) AND updated_at > now() - interval '30 days'`, [companyId, FINAL]))
     open.add(r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`);
@@ -59,6 +61,7 @@ export async function scanCompany(companyId) {
   const fichasPendentes = [];
   const comFicha = new Set((await Q('SELECT business_id, sku_norm FROM product_sheets WHERE company_id=$1', [companyId])).map((r) => `${r.business_id}|${r.sku_norm}`));
   const add = async (tab, kind, a, stage, data, title) => {
+    if (tab === 'clip') { const kk = `clipsku:${a.business_id}:${String(a.sku || '').trim().toLowerCase()}`; if (!a.sku || open.has(kk)) return; open.add(kk); }
     const key = a.id ? `${tab}:a${a.id}` : `${tab}:${a.business_id}:${a.channel_id}:${(a.sku || '').toLowerCase()}`;
     if (open.has(key)) return; open.add(key);
     await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,

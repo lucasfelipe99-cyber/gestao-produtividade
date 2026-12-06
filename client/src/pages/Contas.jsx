@@ -37,7 +37,7 @@ export default function Contas() {
   return (
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1].replace(/^\d+ · /, '')}</h1>
-        <p className="muted">Cada agente faz a sua parte usando o Claude; quem sobe nas plataformas é o sistema. Você aprova o que é curva <b>A+, A- e B+</b> (de cada marketplace e conta); B- para baixo e sem curva seguem automático.</p></div><div className="row" style={{ gap: 6 }}><button className="btn" onClick={() => setGuia('padrao')}>Padrão de alta performance</button><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div></div>
+        <p className="muted">{aba === 'clips' ? 'Vídeos que já existem de cada produto: o agente acha, você aprova e o sistema salva no Drive do cliente.' : <>Cada agente faz a sua parte usando o Claude; quem sobe nas plataformas é o sistema. Você aprova o que é curva <b>A+, A- e B+</b> (de cada marketplace e conta); B- para baixo e sem curva seguem automático.</>}</p></div><div className="row" style={{ gap: 6 }}><button className="btn" onClick={() => setGuia('padrao')}>Padrão de alta performance</button><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -62,7 +62,7 @@ export default function Contas() {
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
         {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
-        {aba === 'clips' && <AgentList tab="clip" cols={COLS.clip} Detail={ClipDetail} />}
+        {aba === 'clips' && <ClipsBoard />}
         {aba === 'funil' && <TabFunil one={one} />}
       </div>)}
     </div>
@@ -277,6 +277,105 @@ function FotoDetail({ it, onClose }) {
 }
 const TIPO_VIDEO = { organico: 'Orgânico', uso: 'Uso', institucional: 'Institucional', demonstracao: 'Demonstração', unboxing: 'Unboxing', review: 'Review', tutorial: 'Tutorial', resultado: 'Resultado', outro: 'Outro' };
 const stVideo = (v) => (v.status === 'autorizado' ? 'aprovado' : v.status === 'pedir_autorizacao' ? 'pendente' : v.status || 'pendente');
+// Clips: uma lista por SKU, com 5 linhas (os vídeos que o agente achou), os links e os botões
+function ClipsBoard() {
+  const { data } = useData('/agents/items?tab=clip');
+  const { data: drive } = useData('/drive/status');
+  const [view, setView] = useState('precisa');
+  const [busca, setBusca] = useState('');
+  const [hist, setHist] = useState(null);
+  if (!data) return <Loading />;
+  const porSku = {};
+  for (const i of data) { const k = `${i.business_id}|${String(i.sku || '').trim().toLowerCase()}`; if (!porSku[k] || i.id > porSku[k].id) porSku[k] = i; }
+  const itens = Object.values(porSku).filter((i) => i.stage !== 'descartado');
+  const feito = (i) => ['aprovado', 'no_ar', 'concluido'].includes(i.stage);
+  const grupos = { precisa: itens.filter((i) => !feito(i)), feitos: itens.filter(feito) };
+  const b = busca.trim().toLowerCase();
+  const lista = grupos[view].filter((i) => !b || `${i.sku} ${i.ad_title || i.title}`.toLowerCase().includes(b))
+    .sort((x, y) => (y.stage === 'aguardando_aprovacao') - (x.stage === 'aguardando_aprovacao') || String(x.sku).localeCompare(String(y.sku)));
+  return (
+    <div>
+      <div className="gc-rules small">O agente (Grok) acha <b>vídeos que já existem</b> de cada produto: orgânicos, de uso, institucionais da marca, demonstrações. São <b>5 por SKU</b>. Assista pelo link e decida: <b>Aprovar</b> (o sistema baixa e salva no Drive do cliente → pasta do SKU → <b>Clips</b>) ou <b>Recusar</b> (o agente procura outro no lugar). Não usa o Claude.
+        {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves.</div>}</div>
+      <div className="row" style={{ gap: 8, margin: '10px 0' }}>
+        <div className="mini-seg gc-views" style={{ margin: 0 }}>
+          {[['precisa', 'Precisam de vídeos'], ['feitos', 'Concluídos']].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l} <b>{grupos[k].length}</b></button>)}
+        </div>
+        <input placeholder="Buscar SKU ou produto" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ minWidth: 240 }} />
+      </div>
+      {!lista.length ? <Empty>{view === 'precisa' ? 'Nenhum SKU precisando de vídeos.' : 'Nenhum SKU concluído ainda.'}</Empty>
+        : lista.map((i) => <ClipSku key={i.id} it={i} onHist={() => setHist(i)} />)}
+      {hist && <Modal title={`Histórico · ${hist.sku}`} wide onClose={() => setHist(null)} footer={<><RetryButton it={hist} onDone={() => setHist(null)} /><span className="grow" /><button className="btn" onClick={() => setHist(null)}>Fechar</button></>}><History h={hist.history} /></Modal>}
+    </div>
+  );
+}
+function ClipSku({ it, onHist }) {
+  const d = it.data || {};
+  const meta = d.meta_videos || 5;
+  const vids = (d.videos || []).map((v, k) => ({ ...v, k, st: stVideo(v) }));
+  const ativos = vids.filter((v) => v.st !== 'recusado');
+  const recusados = vids.filter((v) => v.st === 'recusado');
+  const [verRec, setVerRec] = useState(false);
+  const aprovados = ativos.filter((v) => v.st === 'aprovado').length;
+  const linhas = [...ativos, ...Array.from({ length: Math.max(0, meta - ativos.length) }, () => null)];
+  const decidir = async (k, ok) => {
+    const motivo = ok
+      ? window.prompt('Direito de uso deste vídeo (obrigatório). Ex.: vídeo do fabricante/marca, vídeo do próprio cliente, autorização do dono por e-mail em 06/12.')
+      : window.prompt('Por que recusar? (o agente procura outro vídeo no lugar)', '');
+    if (motivo === null || (ok && !motivo.trim())) return;
+    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, video: k } }); emitLocal(); toast(ok ? 'Aprovado — baixando e salvando no Drive' : 'Recusado — o agente procura outro', 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  const reenviar = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/drive`, { method: 'POST' }); emitLocal(); toast('Baixando de novo', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const drive = (v) => {
+    if (v.st !== 'aprovado') return null;
+    if (!v.drive) return <span className="muted">na fila para baixar</span>;
+    if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
+    if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
+    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a></>;
+    return <><span style={{ color: '#c4273f' }} title={v.drive.erro}>Erro ao baixar</span> <button className="btn sm" onClick={() => reenviar(v.k)}>⬇ Baixar de novo</button><div className="muted" style={{ maxWidth: 260 }}>{v.drive.erro}</div></>;
+  };
+  return (
+    <div className="card table-wrap gc-ch" style={{ marginBottom: 12 }}>
+      <div className="gc-ch-h">
+        <b>{it.sku}</b> <span className="muted">· {it.ad_title || it.title}</span>
+        <span className="grow" />
+        <span className={aprovados >= meta ? 'gc-st green' : 'small'}><b>{aprovados}/{meta}</b> aprovados</span>
+        {' '}<Stage s={it.stage} />
+        {' '}<button className="btn sm" onClick={onHist}>Histórico</button>
+      </div>
+      <table className="simple">
+        <thead><tr><th style={{ width: 28 }}>#</th><th>Vídeo</th><th>Link</th><th style={{ width: 60 }}>Nota</th><th style={{ width: 190 }}>Decisão</th><th style={{ width: 210 }}>Download</th></tr></thead>
+        <tbody>
+          {linhas.map((v, n) => v ? (
+            <tr key={v.k}>
+              <td className="muted">{n + 1}</td>
+              <td className="small"><span className="tag">{TIPO_VIDEO[v.tipo] || v.tipo || 'Vídeo'}</span> <b>{v.titulo || '—'}</b>
+                <div className="muted">{[v.plataforma, v.dono, v.duracao_s ? `${v.duracao_s}s` : null, v.formato].filter(Boolean).join(' · ')}</div>
+                {v.motivo && <div className="muted">{v.motivo}</div>}</td>
+              <td className="small" style={{ maxWidth: 260, wordBreak: 'break-all' }}><a href={v.url} target="_blank" rel="noreferrer">{v.url}</a></td>
+              <td><b>{v.nota ?? '—'}</b></td>
+              <td className="small">
+                {v.st === 'pendente' && <><button className="btn sm primary" onClick={() => decidir(v.k, true)}>Aprovar</button> <button className="btn sm" onClick={() => decidir(v.k, false)}>Recusar</button></>}
+                {v.st === 'aprovado' && <><span className="gc-st green">Aprovado</span><div className="muted">{v.direito_uso || v.termo}</div></>}
+                {v.st === 'recusado' && <><span className="gc-st gray">Recusado</span><div className="muted">{v.motivo_recusa}</div></>}
+              </td>
+              <td className="small">{drive(v)}</td>
+            </tr>
+          ) : (
+            <tr key={`vazio${n}`}><td className="muted">{n + 1}</td><td colSpan={5} className="muted small">{it.stage === 'pesquisa' ? 'O agente está procurando um vídeo…' : 'Aguardando o agente'}</td></tr>
+          ))}
+          {verRec && recusados.map((v) => (
+            <tr key={v.k} style={{ opacity: 0.6 }}><td className="muted">✕</td><td className="small"><span className="tag">{TIPO_VIDEO[v.tipo] || v.tipo}</span> {v.titulo}</td>
+              <td className="small" style={{ maxWidth: 260, wordBreak: 'break-all' }}><a href={v.url} target="_blank" rel="noreferrer">{v.url}</a></td><td>{v.nota ?? '—'}</td>
+              <td className="small"><span className="gc-st gray">Recusado</span><div className="muted">{v.motivo_recusa}</div></td><td /></tr>
+          ))}
+        </tbody>
+      </table>
+      {recusados.length > 0 && <div style={{ padding: '6px 10px' }}><button className="btn sm" onClick={() => setVerRec(!verRec)}>{verRec ? 'Esconder' : 'Ver'} recusados ({recusados.length})</button></div>}
+    </div>
+  );
+}
 function ClipDetail({ it, onClose }) {
   const d = it.data || {};
   const vids = (d.videos || []).map((v, k) => ({ ...v, k, st: stVideo(v) }));
