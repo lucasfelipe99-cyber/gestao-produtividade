@@ -109,10 +109,11 @@ export async function criarDemanda(sg, quem) {
     const dados = { melhorias, fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: melhorias.map((x) => `${x.item}: ${x.o_que_melhorar}`).join(' | ').slice(0, 1500) };
     if (tab === 'foto') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
     if (tab === 'anuncio' || tab === 'texto') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
+    if (tab === 'texto' && !dados.faltam.some((x) => x.k === 'ficha')) dados.faltam.push({ k: 'ficha', l: 'Ficha técnica da plataforma' });
     await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(dados), h]);
     id = aberto.id;
   } else {
-    const dados = { melhorias: [m], fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: `${m.item}: ${m.o_que_melhorar}`, faltam: [{ k: sg.item, l: sg.item }] };
+    const dados = { melhorias: [m], fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: `${m.item}: ${m.o_que_melhorar}`, faltam: [{ k: sg.item, l: sg.item }, ...(tab === 'texto' && sg.item !== 'ficha' ? [{ k: 'ficha', l: 'Ficha técnica da plataforma' }] : [])] };
     id = (await one(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
       [ad.company_id, tab, tab === 'texto' ? 'texto' : tab === 'anuncio' ? 'melhorar' : tab === 'foto' ? 'fotos' : tab === 'clip' ? 'clip' : tab === 'promo' ? 'promocao' : 'ads', ad.business_id, ad.channel_id, ad.id, ad.sku, ad.title || ad.sku || '', STAGE[tab], JSON.stringify(dados), h])).id;
   }

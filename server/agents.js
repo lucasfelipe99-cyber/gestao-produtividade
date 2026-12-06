@@ -7,7 +7,7 @@ import { channelPairs, seesPair } from './scope.js';
 import { criarEnvio, enviarFila } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
-import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes } from './fichas.js';
+import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -69,6 +69,7 @@ export async function scanCompany(companyId) {
     // título, descrição, ficha técnica ou categoria pendentes → o Claude reescreve o anúncio
     // título e descrição → agente Título e descrição; ficha e categoria → Criar anúncio
     const texto = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica da plataforma']].filter(([k]) => pending(a, k));
+    if (texto.length && !texto.some(([k]) => k === 'ficha')) texto.push(['ficha', 'Ficha técnica da plataforma']);
     if (a.ad_code && texto.length) await add('texto', 'texto', a, 'a_escrever', { faltam: texto.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${texto.map(([, l]) => l).join(', ')}` }, null);
     // ficha técnica e categoria → agente Ficha técnica do produto (uma ficha por SKU)
     // ficha da plataforma pendente sem ficha do produto no sistema → pede a ficha do produto primeiro; categoria pendente → ficha do produto
@@ -187,6 +188,7 @@ async function enviarAprovado(it, quem) {
     const partes = {};
     for (const [k, p] of Object.entries(d.partes || {})) if (p.s === 'aprovado') partes[k] = p.valor;
     if (it.tab === 'anuncio' && !it.ad_id) return criarEnvio(base, { anuncio_novo: { ...(d.draft || {}), ...partes } }, 'Criar anúncio', quem, it.id);
+    if (it.tab === 'texto' && it.ad_id && !partes.ficha) await pedirFichaPlataforma(it.company_id, { id: it.ad_id }, 'Sistema');
     return criarEnvio(base, partes, it.tab === 'texto' ? 'Título e descrição' : 'Criar anúncio', quem, it.id);
   }
   if (it.tab === 'foto') {
@@ -461,6 +463,7 @@ export async function autoAprovar(companyId) {
 }
 export async function autoAprovarTodos() {
   for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE tab = ANY($1)`, [PRECISA_FICHA])) {
+    try { const g = await garantirFichaPlataforma(c.company_id); if (g) broadcast(c.company_id, { type: 'gc' }); } catch (e) { console.error('[ficha da plataforma]', e.message); }
     try { const n = await pedirFichasFaltantes(c.company_id); if (n) console.log(`[fichas] empresa ${c.company_id}: ${n} ficha(s) pedida(s) para liberar título, fotos e clips`); } catch (e) { console.error('[fichas]', e.message); }
   }
   for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE stage IN ('aguardando_aprovacao','aprovar_capa','aprovar_fotos')

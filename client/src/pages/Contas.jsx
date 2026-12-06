@@ -186,6 +186,20 @@ function ClaudeGrok({ it }) {
   </>);
 }
 
+function FichaBase({ it }) {
+  const { data } = useData(`/product-sheets/${it.business_id}/${encodeURIComponent(it.sku)}`, [it.id]);
+  const [aberta, setAberta] = useState(false);
+  const f = data?.ficha;
+  return (
+    <div className="gc-live small" style={{ marginBottom: 10 }}>
+      <b>Ficha do produto (base, no sistema)</b>{' '}
+      {!data ? <span className="muted">carregando…</span> : !f ? <span className="muted">este SKU ainda não tem ficha aprovada</span>
+        : <><span className="muted">versão {f.versao} · a ficha técnica da plataforma é montada a partir dela</span> <button className="btn sm" onClick={() => setAberta(!aberta)}>{aberta ? 'Esconder' : 'Ver ficha'}</button></>}
+      {aberta && f && <table className="simple ficha-tab" style={{ marginTop: 6 }}><tbody>{Object.entries(f.conteudo || {}).map(([k, v]) => <tr key={k}><th style={{ width: 200 }}>{k.replace(/_/g, ' ')}</th><td><FichaValor v={v} /></td></tr>)}</tbody></table>}
+    </div>
+  );
+}
+
 function AnuncioDetail({ it, onClose }) {
   const d = it.data || {};
   const sit = it.partes_sit || { propostas: [], aguardando: [] };
@@ -200,6 +214,7 @@ function AnuncioDetail({ it, onClose }) {
     <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
       <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
       {it.tab === 'texto' && <ClaudeGrok it={it} />}
+      {it.tab === 'texto' && it.sku && <FichaBase it={it} />}
       {it.kind === 'lacuna' && <p className="small">Está no ar em outro canal ({d.titulo_origem}) e não existe no {it.channel_name}. {d.grok?.motivo && <>Grok: {d.grok.motivo}</>}</p>}
       {(d.melhorias || []).length > 0 && <div className="gc-live small"><b>Pontos de melhoria:</b> {d.melhorias.map((m) => `${PARTE_NOME[m.item] || m.item}: ${m.o_que_melhorar}`).join(' · ')}</div>}
       {d.draft ? (<>

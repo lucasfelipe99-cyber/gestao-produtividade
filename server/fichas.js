@@ -16,6 +16,16 @@ export const TEM_FICHA_SQL = (a = 'i') => `EXISTS (SELECT 1 FROM product_sheets 
 export const LIBERADO_SQL = (a = 'i') => `(${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})`;
 export async function temFicha(businessId, sku) { return !!(sku && String(sku).trim() && await fichaDoSku(businessId, sku)); }
 
+// todo pedido de título e descrição leva também a ficha técnica da plataforma (o marketplace) daquele anúncio
+export async function garantirFichaPlataforma(companyId) {
+  const r = await pool.query(`UPDATE gc_items SET data = jsonb_set(COALESCE(data,'{}'::jsonb), '{faltam}', COALESCE(data->'faltam','[]'::jsonb) || '[{"k":"ficha","l":"Ficha técnica da plataforma"}]'::jsonb),
+      history = history || $2::jsonb, updated_at=now()
+    WHERE company_id=$1 AND tab='texto' AND stage='a_escrever' AND ad_id IS NOT NULL
+      AND NOT (COALESCE(data->'faltam','[]'::jsonb) @> '[{"k":"ficha"}]'::jsonb) AND NOT (COALESCE(data->'partes','{}'::jsonb) ? 'ficha')`,
+  [companyId, hist('Sistema', 'Incluiu a ficha técnica da plataforma (o marketplace) neste pedido')]);
+  return r.rowCount;
+}
+
 // itens esperando ficha: pede a ficha do SKU sozinho (não repete se a ficha foi descartada nos últimos 7 dias)
 export async function pedirFichasFaltantes(companyId) {
   const ads = (await Q(`SELECT DISTINCT ON (i.business_id, lower(trim(i.sku))) i.ad_id FROM gc_items i
