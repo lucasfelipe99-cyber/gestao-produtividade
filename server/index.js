@@ -2195,6 +2195,7 @@ registerPanel(app);
 registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.retomarDownloads().catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
+import('./drive.js').then((m) => setTimeout(() => m.retomarFotos().catch((e) => console.error('[fotos drive]', e.message)), 40_000)).catch(() => {});
 registerAgentKeys(app, { adminOnly });
 registerDrive(app, { adminOnly, wrap });
 registerRelatorios(app, { adminOnly });

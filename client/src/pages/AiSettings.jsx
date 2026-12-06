@@ -7,6 +7,21 @@ import { GuiaModal } from './Contas.jsx';
 
 const usd = (v) => `US$ ${(Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 
+function RaizDrive({ data, isAdmin }) {
+  const [link, setLink] = useState(null);
+  const salvar = async () => { try { await api('/drive/raiz', { method: 'PUT', body: { link } }); emitLocal(); setLink(null); toast('Pasta raiz salva', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  return (
+    <div className="small" style={{ marginTop: 8 }}>
+      <b>Pasta raiz dos clientes:</b>{' '}
+      {data.pasta_raiz ? <a href={data.pasta_raiz} target="_blank" rel="noreferrer">abrir pasta</a> : <span className="muted">ainda não definida — o sistema cria "Gestão de Demandas — Clientes" no Drive da conta conectada no primeiro envio</span>}
+      {isAdmin && (link == null
+        ? <> <button className="btn sm" onClick={() => setLink(data.pasta_raiz || '')}>{data.pasta_raiz ? 'Trocar' : 'Usar uma pasta que já existe'}</button></>
+        : <div className="row" style={{ gap: 6, marginTop: 4 }}><input style={{ minWidth: 380 }} placeholder="https://drive.google.com/drive/folders/…" value={link} onChange={(e) => setLink(e.target.value)} /><button className="btn sm primary" onClick={salvar}>Salvar</button><button className="btn sm" onClick={() => setLink(null)}>Cancelar</button></div>)}
+      <div className="muted">Se as pastas dos clientes já existem dentro dela com o nome do cliente, o sistema usa as que existem.</div>
+    </div>
+  );
+}
+
 function GoogleDrive({ isAdmin }) {
   const { data } = useData('/drive/conexao');
   const aviso = new URLSearchParams(window.location.search).get('drive');
@@ -15,13 +30,15 @@ function GoogleDrive({ isAdmin }) {
   return (
     <div className="card pad" style={{ marginBottom: 14 }}>
       <h3 style={{ marginTop: 0 }}>Google Drive</h3>
-      <p className="small muted">Os vídeos de Clips aprovados são baixados pelo sistema e salvos na pasta do SKU no Drive do cliente (subpasta <b>Clips</b>). Conecte com a conta Google da iComm que tem acesso às pastas dos clientes.</p>
+      <p className="small muted">As <b>fotos</b> e os <b>vídeos</b> aprovados são salvos no Drive, sempre organizados assim: <b>pasta raiz → pasta do cliente → pasta do SKU → Fotos / Clips</b>. O sistema cria o que faltar e nunca faz duas pastas para o mesmo cliente nem para o mesmo SKU (se o SKU já tem pasta cadastrada, usa ela). Conecte com a conta Google da iComm que tem acesso às pastas dos clientes.</p>
       {aviso && <p className="small" style={{ color: aviso === 'ok' ? '#00854d' : '#c4273f' }}>{aviso === 'ok' ? '✓ Google Drive conectado' : `Não conectou — ${aviso}`}</p>}
       {data.modo === 'conta_google' ? (
         <p>✓ Conectado como <b>{data.email || 'conta Google'}</b> <span className="small muted">desde {fmtDateTime(data.conectado_em)}</span>
           {data.erro && <span className="small" style={{ color: '#c4273f' }}> · {data.erro}</span>}
           {isAdmin && <> <a className="btn sm" href="/api/google/connect">Trocar conta</a> <button className="btn sm" onClick={sair}>Desconectar</button></>}</p>
-      ) : (
+      ) : null}
+      {data.configurado && <RaizDrive data={data} isAdmin={isAdmin} />}
+      {data.modo === 'conta_google' ? null : (
         <>
           {data.modo === 'conta_servico' && <p className="small">Usando a conta de serviço <b>{data.email}</b> (precisa compartilhar cada pasta com ela).</p>}
           {data.oauth_disponivel

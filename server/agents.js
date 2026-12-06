@@ -9,7 +9,7 @@ import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
 import { situacaoClip, etapaClip, enfileirarDrive } from './clips.js';
-import { driveStatus } from './drive.js';
+import { driveStatus, enfileirarFotos } from './drive.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -236,11 +236,13 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
         set.stage = ok ? 'outras' : 'capa'; what = ok ? 'Capa aprovada — o Grok segue com as outras fotos' : `Capa reprovada: ${motivo || '—'} — o Grok gera só a capa de novo`;
         avisarAgente(it.company_id, 'fotos', { [ok ? 'capa_aprovada' : 'capa_reprovada']: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+        if (ok) setTimeout(() => enfileirarFotos(it.id), 500);
         if (!ok) set.data = { ...it.data, motivo_reprova: `Capa reprovada: ${motivo || 'sem motivo'}. Refaça só a capa.`, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
       } else if (it.stage === 'aprovar_fotos') {
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
         set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
         if (!ok) avisarAgente(it.company_id, 'fotos', { fotos_reprovadas: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+        else setTimeout(() => enfileirarFotos(it.id), 500);
         set.data = { ...it.data, motivo_reprova: ok ? null : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
       } else throw new HttpError(400, 'Este item não está aguardando aprovação');
     } else if (it.tab === 'clip') {
@@ -508,7 +510,7 @@ export function registerAgents(app, { requireTab }) {
     const pairs = await channelPairs(u);
     const cv = await curvaDosItens(u.company_id);
     const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.title AS ad_title,
-        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
+        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
@@ -523,6 +525,12 @@ export function registerAgents(app, { requireTab }) {
 
   // Drive: status da conta de serviço e reenvio de um vídeo que falhou
   app.get('/api/drive/status', T, wrap(async (req, res) => res.json(await driveStatus(req.user.company_id))));
+  app.post('/api/agents/items/:id/fotos/drive', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'foto') throw new HttpError(404, 'Item não encontrado');
+    await pool.query(`UPDATE gc_files SET drive_status=NULL, drive_erro=NULL WHERE item_id=$1 AND drive_status='erro'`, [it.id]);
+    enfileirarFotos(it.id); res.json({ ok: true });
+  }));
   app.post('/api/agents/items/:id/videos/:k/drive', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
     const k = parseInt(req.params.k, 10);

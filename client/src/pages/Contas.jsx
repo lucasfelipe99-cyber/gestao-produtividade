@@ -264,10 +264,12 @@ function FotoDetail({ it, onClose }) {
         {(it.files || []).map((f) => (
           <div key={f.id} className={'gc-photo ' + f.status}>
             <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={`Foto ${f.slot}`} /></a>
-            <div className="small">{f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`} · {f.status} · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
+            <div className="small">{f.drive_status === 'salvo' ? <a href={f.drive_link} target="_blank" rel="noreferrer" title="Salva no Drive do cliente">📁</a> : f.drive_status === 'salvando' ? '⏳ ' : f.drive_status === 'erro' ? <span title={f.drive_erro} style={{ color: '#c4273f' }}>⚠ </span> : null}{f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`} · {f.status} · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
           </div>
         ))}
       </div>
+      {(it.files || []).some((f) => f.drive_status === 'erro') && <p className="small" style={{ color: '#c4273f' }}>Não salvou no Drive: {(it.files.find((f) => f.drive_status === 'erro') || {}).drive_erro} <button className="btn sm" onClick={async () => { try { await api(`/agents/items/${it.id}/fotos/drive`, { method: 'POST' }); emitLocal(); toast('Tentando salvar no Drive de novo', 'success'); } catch (e) { toast(e.message, 'error'); } }}>Tentar de novo</button></p>}
+      {(it.files || []).some((f) => f.drive_status === 'salvo') && <p className="small muted">As fotos aprovadas ficam na pasta do SKU no Drive do cliente, em <b>Fotos</b>.</p>}
       <EnvioTeste it={it} />
       <History h={it.history} />
     </Modal>

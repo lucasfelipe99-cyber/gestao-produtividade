@@ -217,7 +217,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 - Curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente.
 - **Capa reprovada:** volta com o `motivo_reprova`. Refaça só a capa.
 - **Outras reprovadas:** volta com o motivo. A capa continua aprovada; refaça só as outras.
-- **Aprovadas:** entram na **fila de envio** do anúncio e o sistema sobe todo dia às 18h. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
+- **Aprovadas:** o sistema salva cada foto no **Drive do cliente**, sempre na mesma organização: pasta raiz → pasta do cliente → pasta do SKU → `Fotos`. Ele cria o que faltar e nunca faz duas pastas para o mesmo cliente ou SKU. As fotos também entram na **fila de envio** do anúncio, e o sistema sobe todo dia às 18h. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
 - O gestor pode clicar em **Tentar novamente** para você refazer o item do zero. O que ele já aprovou continua valendo.
 
 ---

@@ -1064,3 +1064,15 @@ CREATE TABLE IF NOT EXISTS google_drive_conn (
   connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   last_error TEXT
 );
+
+-- v55: Drive organizado — pasta raiz → uma pasta por cliente → uma pasta por SKU (Fotos e Clips dentro)
+CREATE TABLE IF NOT EXISTS drive_settings (
+  company_id INT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  root_folder_id TEXT,
+  root_folder_link TEXT,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS drive_folder_id TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_status TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_link TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_erro TEXT;

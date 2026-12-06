@@ -143,7 +143,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 ## 6. O que acontece depois
 
 - O gestor assiste e decide **um vídeo por vez**, em Agentes → Clips. Clips sempre passam pelo gestor, qualquer que seja a curva, por causa do direito de uso.
-- **Aprovado:** o gestor registra o direito de uso, e o **sistema baixa o vídeo e salva na pasta do SKU no Drive do cliente** (subpasta `Clips`), com o nome `SKU - tipo - título`.
+- **Aprovado:** o gestor registra o direito de uso, e o **sistema baixa o vídeo e salva no Drive do cliente**, sempre na mesma organização: pasta raiz → pasta do cliente → pasta do SKU → `Clips`, com o nome `SKU - tipo - título`. O sistema cria a pasta do cliente e a do SKU se faltarem, e nunca faz duas pastas para o mesmo cliente ou SKU.
 - **Recusado:** volta para você com o motivo. Procure mais um.
 - **Produto concluído:** quando houver **5 vídeos aprovados**. Há um limite de 20 sugestões por produto; se acabar sem nenhum aprovado, o item é encerrado.
 - Para virar clip no anúncio, a equipe corta e ajusta o vídeo seguindo as regras do Mercado Livre: vertical 9:16, de 10 s a 1 min, sem preço, cupom ou contato, e cada vídeo em 1 anúncio só.

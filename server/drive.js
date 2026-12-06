@@ -70,17 +70,6 @@ export function pastaDoLink(link) {
   return (s.match(/\/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || [])[1] || null;
 }
 
-// a pasta do SKU: o link cadastrado no SKU (Produtos/Anúncios) ou, se não houver, o das tarefas em grupo do cliente
-export async function pastaDoSku(businessId, sku) {
-  const s = String(sku || '').trim();
-  if (!s) return { erro: 'Item sem SKU' };
-  const a = await one(`SELECT drive_link FROM sku_info WHERE business_id=$1 AND lower(sku)=lower($2) AND drive_link IS NOT NULL AND NOT archived ORDER BY id DESC LIMIT 1`, [businessId, s]);
-  const b = a || await one(`SELECT gi.drive_link FROM group_items gi JOIN group_tasks gt ON gt.id=gi.group_id WHERE gt.business_id=$1 AND lower(gi.sku)=lower($2) AND gi.drive_link IS NOT NULL ORDER BY gi.id DESC LIMIT 1`, [businessId, s]);
-  const id = pastaDoLink(b?.drive_link);
-  if (!id) return { erro: `O SKU ${s} não tem pasta do Drive cadastrada (cadastre o link da pasta no SKU, em Anúncios)` };
-  return { id, link: b.drive_link };
-}
-
 async function gapi(companyId, url, opts = {}) {
   return fetch(url, { ...opts, headers: { authorization: `Bearer ${await token(companyId)}`, ...(opts.headers || {}) } });
 }
@@ -95,6 +84,91 @@ async function subpasta(companyId, paiId, nome) {
   const cj = await c.json().catch(() => ({}));
   if (!c.ok) throw new Error(`Não consegui criar a pasta "${nome}" no Drive: ${cj.error?.message || c.status}`);
   return cj.id;
+}
+
+// ---- Drive organizado: pasta raiz → uma pasta por cliente → uma pasta por SKU → Fotos / Clips ----
+// Nunca duas pastas para o mesmo cliente nem para o mesmo SKU: o sistema guarda o id de cada uma, procura pelo nome
+// antes de criar e faz uma coisa de cada vez (trava por pasta).
+const travas = new Map();
+function comTrava(chave, fn) {
+  const ant = travas.get(chave) || Promise.resolve();
+  const p = ant.catch(() => {}).then(fn);
+  travas.set(chave, p.finally(() => { if (travas.get(chave) === p) travas.delete(chave); }));
+  return p;
+}
+async function existe(companyId, id) {
+  const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?fields=id,trashed&supportsAllDrives=true`);
+  if (!r.ok) return false;
+  const j = await r.json().catch(() => ({}));
+  return !!j.id && !j.trashed;
+}
+async function pastaRaiz(companyId) {
+  return comTrava(`raiz:${companyId}`, async () => {
+    const cfg = await one('SELECT * FROM drive_settings WHERE company_id=$1', [companyId]);
+    if (cfg?.root_folder_id && await existe(companyId, cfg.root_folder_id)) return cfg.root_folder_id;
+    // sem raiz definida: cria "Gestão de Demandas — Clientes" no Drive da conta conectada (uma vez só)
+    const q = encodeURIComponent("name='Gestão de Demandas — Clientes' and mimeType='application/vnd.google-apps.folder' and 'root' in parents and trashed=false");
+    const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,webViewLink)`);
+    let f = (await r.json().catch(() => ({}))).files?.[0];
+    if (!f) {
+      const c = await gapi(companyId, 'https://www.googleapis.com/drive/v3/files?fields=id,webViewLink', { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Gestão de Demandas — Clientes', mimeType: 'application/vnd.google-apps.folder' }) });
+      f = await c.json().catch(() => ({}));
+      if (!c.ok || !f.id) throw new Error('Não consegui criar a pasta raiz dos clientes no Drive');
+    }
+    await pool.query(`INSERT INTO drive_settings (company_id, root_folder_id, root_folder_link, updated_at) VALUES ($1,$2,$3,now())
+      ON CONFLICT (company_id) DO UPDATE SET root_folder_id=EXCLUDED.root_folder_id, root_folder_link=EXCLUDED.root_folder_link, updated_at=now()`, [companyId, f.id, f.webViewLink || null]);
+    return f.id;
+  });
+}
+async function pastaDoCliente(companyId, businessId) {
+  return comTrava(`cli:${businessId}`, async () => {
+    const b = await one('SELECT id, name, drive_folder_id FROM businesses WHERE id=$1 AND company_id=$2', [businessId, companyId]);
+    if (!b) throw new Error('Cliente não encontrado');
+    if (b.drive_folder_id && await existe(companyId, b.drive_folder_id)) return b.drive_folder_id;
+    const id = await subpasta(companyId, await pastaRaiz(companyId), limpo(b.name) || `Cliente ${b.id}`);
+    await pool.query('UPDATE businesses SET drive_folder_id=$2 WHERE id=$1', [b.id, id]);
+    return id;
+  });
+}
+// a pasta do SKU: a que já está cadastrada no SKU; se não houver, a pasta com o nome do SKU dentro da pasta do cliente (cria se faltar)
+export async function pastaDoSku(companyId, businessId, sku) {
+  const s = String(sku || '').trim();
+  if (!s) throw new Error('Item sem SKU');
+  return comTrava(`sku:${businessId}:${s.toLowerCase()}`, async () => {
+    const a = await one(`SELECT drive_link FROM sku_info WHERE business_id=$1 AND lower(sku)=lower($2) AND drive_link IS NOT NULL ORDER BY id DESC LIMIT 1`, [businessId, s]);
+    const b = a || await one(`SELECT gi.drive_link FROM group_items gi JOIN group_tasks gt ON gt.id=gi.group_id WHERE gt.business_id=$1 AND lower(gi.sku)=lower($2) AND gi.drive_link IS NOT NULL ORDER BY gi.id DESC LIMIT 1`, [businessId, s]);
+    const atual = pastaDoLink(b?.drive_link);
+    if (atual) {
+      // o SKU já tem pasta: usa ela (nunca cria uma segunda)
+      if (!(await existe(companyId, atual))) throw new Error(`O SKU ${s} já tem uma pasta cadastrada que a conta conectada não consegue abrir (sem acesso ou apagada): confira o link da pasta do SKU`);
+      if (!a) await gravarLinkSku(companyId, businessId, s, b.drive_link);
+      return atual;
+    }
+    const id = await subpasta(companyId, await pastaDoCliente(companyId, businessId), limpo(s));
+    await gravarLinkSku(companyId, businessId, s, `https://drive.google.com/drive/folders/${id}`);
+    return id;
+  });
+}
+async function gravarLinkSku(companyId, businessId, sku, link, trocar = false) {
+  await pool.query(`INSERT INTO sku_info (company_id, business_id, sku, drive_link, drive_at) VALUES ($1,$2,$3,$4,now())
+    ON CONFLICT (business_id, lower(sku)) DO UPDATE SET drive_link = CASE WHEN $5 OR sku_info.drive_link IS NULL THEN EXCLUDED.drive_link ELSE sku_info.drive_link END,
+      drive_at = CASE WHEN $5 OR sku_info.drive_link IS NULL THEN now() ELSE sku_info.drive_at END`, [companyId, businessId, sku, link, trocar]);
+}
+async function pastaDoTipo(companyId, businessId, sku, tipo) {
+  const skuId = await pastaDoSku(companyId, businessId, sku);
+  return comTrava(`sub:${skuId}:${tipo}`, () => subpasta(companyId, skuId, tipo));
+}
+
+async function enviarBuffer(companyId, pastaId, nome, mime, buf) {
+  const ini = await gapi(companyId, 'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,webViewLink', {
+    method: 'POST', headers: { 'content-type': 'application/json; charset=UTF-8', 'x-upload-content-type': mime, 'x-upload-content-length': String(buf.length) },
+    body: JSON.stringify({ name: nome, parents: [pastaId] }) });
+  if (!ini.ok) { const j = await ini.json().catch(() => ({})); throw new Error(`O Drive recusou o envio: ${j.error?.message || ini.status}`); }
+  const up = await fetch(ini.headers.get('location'), { method: 'PUT', headers: { 'content-type': mime }, body: buf });
+  const j = await up.json().catch(() => ({}));
+  if (!up.ok || !j.id) throw new Error(`Falha ao enviar ao Drive: ${j.error?.message || up.status}`);
+  return j;
 }
 
 async function enviarArquivo(companyId, pastaId, nome, mime, arquivo) {
@@ -159,17 +233,47 @@ const limpo = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(
 
 // baixa o vídeo e salva na pasta do SKU (subpasta "Clips"); devolve { arquivo, id, link }
 export async function salvarVideoNoDrive({ companyId, businessId, sku, video, itemId, k }) {
-  const pasta = await pastaDoSku(businessId, sku);
-  if (pasta.erro) throw new Error(pasta.erro);
   await token(companyId);
-  const destino = await subpasta(companyId, pasta.id, 'Clips');
+  const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
   const base = `item${itemId}-v${k}-${Date.now()}`;
   const v = await baixarVideo(video.url, base);
   try {
     const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')}.${v.ext}`;
     const f = await enviarArquivo(companyId, destino, nome, v.mime, v.arquivo);
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: pasta.link };
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}` };
   } finally { fs.rmSync(v.arquivo, { force: true }); }
+}
+
+// ---- fotos aprovadas → pasta do SKU / Fotos (uma de cada vez) ----
+const filaFotos = []; let rodandoFotos = false;
+export function enfileirarFotos(itemId) { if (!filaFotos.includes(itemId)) filaFotos.push(itemId); if (!rodandoFotos) rodarFotos(); }
+async function rodarFotos() {
+  rodandoFotos = true;
+  const { broadcast } = await import('./db.js');
+  while (filaFotos.length) {
+    const itemId = filaFotos.shift();
+    const it = await one('SELECT id, company_id, business_id, sku FROM gc_items WHERE id=$1', [itemId]).catch(() => null);
+    if (!it) continue;
+    const arqs = (await pool.query(`SELECT id, slot, mime FROM gc_files WHERE item_id=$1 AND status='aprovada' AND coalesce(drive_status,'') <> 'salvo' ORDER BY (slot='1') DESC, id`, [itemId])).rows;
+    for (const f of arqs) {
+      await pool.query(`UPDATE gc_files SET drive_status='salvando', drive_erro=NULL WHERE id=$1`, [f.id]);
+      try {
+        const destino = await pastaDoTipo(it.company_id, it.business_id, it.sku, 'Fotos');
+        const buf = (await one('SELECT data FROM gc_files WHERE id=$1', [f.id])).data;
+        const ext = /png/.test(f.mime) ? 'png' : /webp/.test(f.mime) ? 'webp' : 'jpg';
+        const nome = `${limpo(it.sku)} - ${f.slot === '1' ? '01 capa' : `${String(f.id).slice(-4)} ${limpo(f.slot).replace(/_/g, ' ')}`}.${ext}`;
+        const r = await enviarBuffer(it.company_id, destino, nome, f.mime || 'image/jpeg', buf);
+        await pool.query(`UPDATE gc_files SET drive_status='salvo', drive_link=$2 WHERE id=$1`, [f.id, r.webViewLink || `https://drive.google.com/file/d/${r.id}/view`]);
+      } catch (e) {
+        await pool.query(`UPDATE gc_files SET drive_status='erro', drive_erro=$2 WHERE id=$1`, [f.id, String(e.message).slice(0, 400)]);
+      }
+    }
+    broadcast(it.company_id, { type: 'gc' });
+  }
+  rodandoFotos = false;
+}
+export async function retomarFotos() {
+  for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status='aprovada' AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
 }
 
 // ---- rotas: conectar / desconectar a conta Google da agência ----
@@ -177,7 +281,20 @@ const ESCOPOS = 'openid email https://www.googleapis.com/auth/drive';
 const assinar = (txt) => crypto.createHmac('sha256', process.env.JWT_SECRET || 'gd').update(txt).digest('base64url');
 const redirectUri = (req) => `${process.env.PUBLIC_URL || `${req.protocol === 'http' && !/localhost|127\.0\.0\.1/.test(req.get('host')) ? 'https' : req.protocol}://${req.get('host')}`}/api/google/callback`;
 export function registerDrive(app, { adminOnly, wrap }) {
-  app.get('/api/drive/conexao', wrap(async (req, res) => res.json({ ...(await driveStatus(req.user.company_id)), redirect_uri: redirectUri(req) })));
+  app.get('/api/drive/conexao', wrap(async (req, res) => {
+    const cfg = await one('SELECT root_folder_link FROM drive_settings WHERE company_id=$1', [req.user.company_id]);
+    res.json({ ...(await driveStatus(req.user.company_id)), redirect_uri: redirectUri(req), pasta_raiz: cfg?.root_folder_link || null });
+  }));
+  // a pasta onde ficam as pastas dos clientes (se não definir, o sistema cria "Gestão de Demandas — Clientes")
+  app.put('/api/drive/raiz', adminOnly, wrap(async (req, res) => {
+    const link = String(req.body?.link || '').trim();
+    const id = pastaDoLink(link);
+    if (!id) return res.status(400).json({ error: 'Cole o link de uma pasta do Google Drive (…/folders/…)' });
+    if (!(await existe(req.user.company_id, id))) return res.status(400).json({ error: 'A conta conectada não consegue abrir essa pasta' });
+    await pool.query(`INSERT INTO drive_settings (company_id, root_folder_id, root_folder_link, updated_at) VALUES ($1,$2,$3,now())
+      ON CONFLICT (company_id) DO UPDATE SET root_folder_id=EXCLUDED.root_folder_id, root_folder_link=EXCLUDED.root_folder_link, updated_at=now()`, [req.user.company_id, id, link]);
+    res.json({ ok: true });
+  }));
   app.get('/api/google/connect', adminOnly, wrap(async (req, res) => {
     if (!OAUTH_ID() || !OAUTH_SECRET()) return res.status(400).send('Falta GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET no Render.');
     const st = `${req.user.company_id}.${req.user.id}.${Date.now()}`;
