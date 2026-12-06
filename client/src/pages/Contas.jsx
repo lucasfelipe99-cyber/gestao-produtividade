@@ -57,7 +57,7 @@ export default function Contas() {
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
-        {aba === 'ficha' && <><div className="gc-rules small">O <b>Claude</b> faz a ficha do produto; o <b>Grok</b>, como analista, confere se está certa antes de chegar em você. Se o Grok reprovar, volta para o Claude corrigir (até 3 rodadas; depois disso vem para você decidir). Sem a chave do revisor, a ficha vem direto para você.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
+        {aba === 'ficha' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer a ficha, avalia como analista o que o Claude entregou e, se achar erro, pede a correção ao Claude. Só quando estiver certa ela chega para você, com a nota e o parecer do Grok.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
         {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
@@ -258,12 +258,13 @@ function FichaDetail({ it, onClose }) {
   return (
     <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
       <p><Stage s={it.stage} /> {it.data?.alerta && <span className="tag danger">{it.data.alerta}</span>} <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
+      {(it.data?.execucoes_claude || []).length > 0 && <p className="small">Feita pelo <b>Claude</b>: {it.data.execucoes_claude.length === 1 ? '1 execução' : `${it.data.execucoes_claude.length} execuções (com correções pedidas pelo Grok)`} · US$ {it.data.execucoes_claude.reduce((a, x) => a + (x.custo_usd || 0), 0).toFixed(4)}</p>}
       {(it.data?.revisoes || []).length > 0 && (
         <div className="gc-live small">
-          <b>Parecer do Grok (analista)</b>
+          <b>Avaliação do Grok (analista)</b>
           {[...it.data.revisoes].reverse().map((p) => (
             <div key={p.rodada} style={{ marginTop: 6 }}>
-              <b>Rodada {p.rodada}:</b> {p.aprovado ? <span style={{ color: '#00854d' }}>aprovou</span> : <span style={{ color: '#c4273f' }}>reprovou</span>}{p.nota != null && ` · nota ${p.nota}`} <span className="muted">· {fmtDateTime(p.em)}</span>
+              <b>{it.data.revisoes.length > 1 ? `Rodada ${p.rodada}: ` : ''}</b> {p.aprovado ? <span style={{ color: '#00854d' }}>aprovou</span> : <span style={{ color: '#c4273f' }}>reprovou</span>}{p.nota != null && ` · nota ${p.nota}`} <span className="muted">· {fmtDateTime(p.em)}</span>
               {p.resumo && <div>{p.resumo}</div>}
               {p.problemas.length > 0 && <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.problemas.map((x, k) => <li key={k}><b>{x.campo}</b>{x.gravidade === 'grave' && <span className="tag danger" style={{ marginLeft: 4 }}>grave</span>}: {x.problema}{x.correcao && <span className="muted"> → {x.correcao}</span>}</li>)}</ul>}
             </div>
