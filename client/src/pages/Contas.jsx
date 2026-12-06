@@ -786,7 +786,7 @@ function Envios({ one }) {
   return (
     <div>
       <h3>Envios para as plataformas</h3>
-      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e o envio passa pela <b>aprovação</b>, com a mesma regra das outras telas: curvas <b>A+, A- e B+</b> esperam você; B- para baixo e sem curva seguem automático. <b>Aprovou, sobe na hora</b>; depois o anúncio fica <b>7 dias sem nova alteração</b> (se estiver na trava, sobe sozinho quando ela acabar). Hoje o envio está em <b>modo teste</b>: nada muda na plataforma.</div>
+      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e <b>nada sobe sem você aprovar</b> (qualquer curva). <b>Aprovou, sobe na hora</b>; depois o anúncio fica <b>7 dias sem nova alteração</b> (se estiver na trava, sobe sozinho quando ela acabar). Hoje o envio está em <b>modo teste</b>: nada muda na plataforma.</div>
       <div className="row gap" style={{ margin: '8px 0' }}>
         <div className="mini-seg gc-views">{[['aprovar', 'Aguardando sua aprovação'], ['na_fila', 'Aprovados esperando a trava'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
         {v === 'aprovar' && grupos.aprovar.some((i) => i.data?.previa?.ok) && <button className="btn sm" onClick={aprovarTodos}>Aprovar todos com prévia</button>}

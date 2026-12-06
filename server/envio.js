@@ -43,7 +43,7 @@ export async function criarEnvio(base, partes, origem, quem, origemItem = null) 
   return id;
 }
 
-// prévia (o que muda na plataforma) + regra de aprovação pela curva
+// prévia (o que muda na plataforma); a aprovação do envio é sempre do gestor
 export async function prepararEnvio(itemId) {
   const it = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1 AND i.tab='envio' AND i.stage='na_fila'`, [itemId]))[0];
   if (!it) return null;
@@ -56,15 +56,16 @@ export async function prepararEnvio(itemId) {
   const curva = curvaDoItemExport(await curvaDosItens(it.company_id), it);
   const data = { ...d, previa, curva };
   let what = previa.ok ? `Prévia: mudaria ${previa.mudaria.map((m) => m.campo).join(', ') || 'nada'}` : `Prévia não rodou: ${previa.erro}`;
-  if (!precisaAprovar(curva) && !d.aprovado_envio) { data.aprovado_envio = { por: `Automático (curva ${curvaLabel(curva)})`, em: new Date().toISOString(), auto: true }; what += ' — aprovado automaticamente pela curva'; }
+  // nada sobe sem o gestor aprovar (vale para qualquer curva)
   await pool.query('UPDATE gc_items SET data=$2, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify(data), hist('Sistema', what)]);
   broadcast(it.company_id, { type: 'gc' });
-  if (data.aprovado_envio?.auto) await enviarFila(it.company_id, 'Sistema (aprovado pela curva)', [it.id]);
   return previa;
 }
 
 // a fila antiga tinha uma linha por aprovação: junta numa só por anúncio (a mais recente de cada parte vale; nada se perde)
 export async function unificarEnvios() {
+  // envios aprovados automaticamente pela curva (regra antiga) voltam a esperar o gestor
+  await pool.query(`UPDATE gc_items SET data = data - 'aprovado_envio', history = history || $1::jsonb WHERE tab='envio' AND stage='na_fila' AND data->'aprovado_envio'->>'auto' = 'true'`, [hist('Sistema', 'Volta a esperar a aprovação do gestor: nada sobe sem ele aprovar')]);
   const grupos = await Q(`SELECT ad_id, array_agg(id ORDER BY id) AS ids FROM gc_items WHERE tab='envio' AND stage='na_fila' AND ad_id IS NOT NULL GROUP BY ad_id HAVING count(*) > 1`);
   for (const g of grupos) {
     const itens = await Q('SELECT id, data, created_at FROM gc_items WHERE id = ANY($1) ORDER BY id', [g.ids]);
