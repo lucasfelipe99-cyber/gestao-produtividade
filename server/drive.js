@@ -233,17 +233,65 @@ export async function baixarVideo(url, base) {
   return { arquivo: path.join(TMP, nome), mime: ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4', ext };
 }
 
+// ---- deixa o vídeo no padrão do clip do Mercado Livre: vertical 9:16, de 10 s a 1 min, MP4, até 280 MB ----
+// Vídeo horizontal ou quadrado não é cortado: fica inteiro no centro, com o próprio vídeo desfocado preenchendo o fundo.
+let binFfmpeg = null;
+async function ffmpeg() {
+  if (binFfmpeg) return binFfmpeg;
+  try { const m = await import('ffmpeg-static'); if (m.default && fs.existsSync(m.default)) return (binFfmpeg = m.default); } catch { /* usa o do sistema */ }
+  return (binFfmpeg = 'ffmpeg');
+}
+function info(arquivo, bin) {
+  return new Promise((ok) => {
+    const pr = spawn(bin, ['-hide_banner', '-i', arquivo], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = ''; pr.stderr.on('data', (d) => { err += d; });
+    pr.on('close', () => {
+      const d = err.match(/Duration: (\d+):(\d+):([\d.]+)/);
+      const v = err.match(/Video:[^\n]*?(\d{2,5})x(\d{2,5})/);
+      ok({ duracao: d ? (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]) : null, largura: v ? +v[1] : null, altura: v ? +v[2] : null, audio: /Audio:/.test(err) });
+    });
+    pr.on('error', () => ok({}));
+  });
+}
+export const ML_CLIP = { largura: 1080, altura: 1920, min_s: 10, max_s: 60, max_mb: 280 };
+export async function prepararParaML(arquivo, video = {}) {
+  const bin = await ffmpeg();
+  const i = await info(arquivo, bin);
+  if (!i.duracao || !i.largura) throw new Error('Não consegui ler o vídeo (arquivo corrompido ou formato desconhecido)');
+  const ini = Math.max(0, Math.min(Number(video.trecho?.inicio_s) || 0, i.duracao - 1));
+  const fimPedido = Number(video.trecho?.fim_s) || i.duracao;
+  const dur = Math.max(1, Math.min(fimPedido - ini, i.duracao - ini, ML_CLIP.max_s - 0.5));
+  const saida = arquivo.replace(/\.[^.]+$/, '') + '-ml.mp4';
+  const { largura: W, altura: H } = ML_CLIP;
+  const filtro = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2[fundo];[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease[frente];[fundo][frente]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]`;
+  const args = ['-hide_banner', '-y', '-ss', String(ini), '-t', String(dur.toFixed(2)), '-i', arquivo, '-filter_complex', filtro, '-map', '[v]', '-map', '0:a?',
+    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-r', '30', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', saida];
+  await rodar(bin, args, 15 * 60_000);
+  const mb = fs.statSync(saida).size / 1024 / 1024;
+  if (mb > ML_CLIP.max_mb) { fs.rmSync(saida, { force: true }); throw new Error(`O vídeo ajustado ficou com ${mb.toFixed(0)} MB (o Mercado Livre aceita até 280 MB)`); }
+  fs.rmSync(arquivo, { force: true });
+  const vertical = Math.abs(i.largura / i.altura - 9 / 16) < 0.02;
+  return {
+    arquivo: saida, mime: 'video/mp4', ext: 'mp4',
+    ajuste: { original: `${i.largura}x${i.altura}, ${Math.round(i.duracao)}s`, final: `${W}x${H} (9:16), ${Math.round(dur)}s, ${mb.toFixed(1)} MB`,
+      cortado: i.duracao > dur + 0.5 ? `trecho de ${Math.round(ini)}s a ${Math.round(ini + dur)}s` : null, fundo_desfocado: !vertical,
+      aviso: dur < ML_CLIP.min_s ? `O vídeo tem só ${Math.round(dur)}s: o Mercado Livre pede no mínimo 10s` : null },
+  };
+}
+
 const limpo = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
 // o gestor enviou o arquivo do vídeo (baixado no computador dele): salva na pasta do SKU / Clips
 export async function salvarArquivoDeVideo({ companyId, businessId, sku, video, arquivo, mime, ext }) {
+  let atual = arquivo;
   try {
     await token(companyId);
     const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
-    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')}.${ext}`;
-    const f = await enviarArquivo(companyId, destino, nome, mime, arquivo);
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, enviado_manual: true };
-  } finally { fs.rmSync(arquivo, { force: true }); }
+    const ml = await prepararParaML(arquivo, video); atual = ml.arquivo;
+    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')} (ML 9x16).mp4`;
+    const f = await enviarArquivo(companyId, destino, nome, ml.mime, ml.arquivo);
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, enviado_manual: true, ajuste: ml.ajuste };
+  } finally { fs.rmSync(arquivo, { force: true }); fs.rmSync(atual, { force: true }); }
 }
 export const TMP_CLIPS = TMP;
 
@@ -253,11 +301,13 @@ export async function salvarVideoNoDrive({ companyId, businessId, sku, video, it
   const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
   const base = `item${itemId}-v${k}-${Date.now()}`;
   const v = await baixarVideo(video.url, base);
+  let atual = v.arquivo;
   try {
-    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')}.${v.ext}`;
-    const f = await enviarArquivo(companyId, destino, nome, v.mime, v.arquivo);
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}` };
-  } finally { fs.rmSync(v.arquivo, { force: true }); }
+    const ml = await prepararParaML(v.arquivo, video); atual = ml.arquivo;
+    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')} (ML 9x16).mp4`;
+    const f = await enviarArquivo(companyId, destino, nome, ml.mime, ml.arquivo);
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, ajuste: ml.ajuste };
+  } finally { fs.rmSync(v.arquivo, { force: true }); fs.rmSync(atual, { force: true }); }
 }
 
 // ---- fotos aprovadas → pasta do SKU / Fotos (uma de cada vez) ----

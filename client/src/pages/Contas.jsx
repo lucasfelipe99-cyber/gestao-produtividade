@@ -295,7 +295,7 @@ function ClipsBoard() {
     .sort((x, y) => (y.stage === 'aguardando_aprovacao') - (x.stage === 'aguardando_aprovacao') || String(x.sku).localeCompare(String(y.sku)));
   return (
     <div>
-      <div className="gc-rules small">O agente (Grok) acha <b>vídeos que já existem</b> de cada produto: orgânicos, de uso, institucionais da marca, demonstrações. São <b>5 por SKU</b>. Assista pelo link e decida: <b>Aprovar</b> (o sistema baixa e salva no Drive do cliente → pasta do SKU → <b>Clips</b>) ou <b>Recusar</b> (o agente procura outro no lugar). Não usa o Claude.
+      <div className="gc-rules small">O agente (Grok) acha <b>vídeos que já existem</b> de cada produto: orgânicos, de uso, institucionais da marca, demonstrações. São <b>5 por SKU</b>. Assista pelo link e decida: <b>Aprovar</b> (o sistema baixa, <b>ajusta para o clip do Mercado Livre</b> — vertical 9:16, até 1 min, MP4 — e salva no Drive do cliente → pasta do SKU → <b>Clips</b>) ou <b>Recusar</b> (o agente procura outro no lugar). Não usa o Claude.
         {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves.</div>}</div>
       <div className="row" style={{ gap: 8, margin: '10px 0' }}>
         <div className="mini-seg gc-views" style={{ margin: 0 }}>
@@ -349,7 +349,7 @@ function ClipSku({ it, onHist }) {
     if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
     if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
     if (v.drive.status === 'aguardando_agente') return <><span>⏳ O servidor não conseguiu baixar: <b>avisei o agente</b>, ele vai baixar e enviar o arquivo.</span><div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /></div></>;
-    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}</>;
+    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}{v.drive.ajuste && <div className="muted" title={`Original: ${v.drive.ajuste.original}`}>Pronto p/ ML: {v.drive.ajuste.final}{v.drive.ajuste.cortado ? ` · ${v.drive.ajuste.cortado}` : ''}{v.drive.ajuste.fundo_desfocado ? ' · fundo desfocado' : ''}</div>}{v.drive.ajuste?.aviso && <div style={{ color: '#c4273f' }}>{v.drive.ajuste.aviso}</div>}</>;
     return <><span style={{ color: '#c4273f' }}>Não baixou</span><div className="muted" style={{ maxWidth: 260 }}>{msgErroVideo(v.drive.erro)}</div>
       <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></div></>;
   };
@@ -767,22 +767,37 @@ function Envios({ one }) {
         <div className="mini-seg gc-views">{[['na_fila', 'Na fila'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{data.filter((i) => i.business_id === one.id && i.stage === k).length}</b></button>)}</div>
         {isAdmin && v === 'na_fila' && <button className="btn sm" onClick={agora}>Enviar agora</button>}
       </div>
-      {!lista.length ? <Empty>{v === 'na_fila' ? 'Nada esperando envio.' : 'Nada enviado ainda.'}</Empty> : (
-        <div className="card table-wrap">
-          <table className="simple">
-            <thead><tr><th>Anúncio</th><th>O que sobe</th><th>Veio de</th><th>{v === 'na_fila' ? 'Quando sai' : 'Resultado (teste)'}</th></tr></thead>
-            <tbody>{lista.map((i) => { const e = i.data?.envio; return (
-              <tr key={i.id}>
-                <td className="small"><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <span className="mono muted">{i.ad_code || 'novo'}</span><div className="ellip">{i.ad_title || i.title}</div></td>
-                <td className="small">{Object.keys(i.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ')}</td>
-                <td className="small">{i.data?.origem}<div className="muted">{fmtDateTime(i.created_at)}</div></td>
-                <td className="small">{v === 'na_fila' ? (i.data?.trava_ate ? <span className="gc-st orange">Trava de 7 dias até {i.data.trava_ate.split('-').reverse().join('/')}</span> : 'Hoje às 18h')
-                  : !e ? '—' : !e.ok ? <span style={{ color: '#c4273f' }}>{e.erro}</span> : <>{e.mudaria.length ? e.mudaria.map((m) => m.campo).join(', ') : 'nada mudaria'}<div className="muted">{fmtDateTime(i.data?.enviado_em)}{i.ad_id ? ' · travado 7 dias' : ''}</div></>}</td>
-              </tr>
-            ); })}</tbody>
-          </table>
-        </div>
-      )}
+      {!lista.length ? <Empty>{v === 'na_fila' ? 'Nada esperando envio.' : 'Nada enviado ainda.'}</Empty> : (() => {
+        // um bloco por anúncio: tudo o que vai subir (ou subiu) junto naquele anúncio
+        const grupos = {};
+        for (const i of lista) { const k = i.ad_id ? `a${i.ad_id}` : `n${i.id}`; (grupos[k] = grupos[k] || { ad: i, itens: [] }).itens.push(i); }
+        const ordem = Object.values(grupos).sort((a, b) => String(a.ad.sku || '').localeCompare(String(b.ad.sku || '')) || String(a.ad.ad_code || '').localeCompare(String(b.ad.ad_code || '')));
+        return (
+          <div className="card table-wrap">
+            <div className="small muted" style={{ padding: '8px 12px' }}>{ordem.length} anúncio(s) · {lista.length} parte(s)</div>
+            <table className="simple">
+              <thead><tr><th>Anúncio</th><th>O que sobe</th><th>{v === 'na_fila' ? 'Quando sai' : 'Resultado (teste)'}</th></tr></thead>
+              <tbody>{ordem.map(({ ad, itens }) => {
+                const trava = itens.map((i) => i.data?.trava_ate).filter(Boolean).sort().pop();
+                return (
+                  <tr key={ad.ad_id || ad.id}>
+                    <td className="small" style={{ verticalAlign: 'top', minWidth: 280 }}><span className="chan" style={{ background: ad.channel_color }}>{ad.channel_name}</span> <span className="mono">{ad.sku || '—'}</span> <span className="mono muted">{ad.ad_code || 'anúncio novo'}</span><div className="ellip">{ad.ad_title || ad.title}</div></td>
+                    <td className="small">{itens.map((i) => (
+                      <div key={i.id} style={{ marginBottom: 4 }}>
+                        <b>{Object.keys(i.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ') || '—'}</b>
+                        <span className="muted"> · {i.data?.origem} · {fmtDateTime(i.created_at)}</span>
+                        {v === 'enviado' && i.data?.envio && (i.data.envio.ok ? <div className="muted">{i.data.envio.mudaria.length ? `mudaria: ${i.data.envio.mudaria.map((m) => m.campo).join(', ')}` : 'nada mudaria'}</div> : <div style={{ color: '#c4273f' }}>{i.data.envio.erro}</div>)}
+                      </div>
+                    ))}</td>
+                    <td className="small" style={{ verticalAlign: 'top' }}>{v === 'na_fila' ? (trava ? <span className="gc-st orange">Trava de 7 dias até {trava.split('-').reverse().join('/')}</span> : <>Hoje às 18h<div className="muted">tudo junto, numa alteração só</div></>)
+                      : <>{fmtDateTime(itens[0].data?.enviado_em)}{ad.ad_id ? <div className="muted">travado 7 dias</div> : null}</>}</td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        );
+      })()}
     </div>
   );
 }
