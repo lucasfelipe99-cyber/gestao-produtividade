@@ -253,6 +253,10 @@ function info(arquivo, bin) {
     pr.on('error', () => ok({}));
   });
 }
+export async function checarFfmpeg() {
+  const bin = await ffmpeg();
+  return new Promise((ok) => { const pr = spawn(bin, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] }); let o = ''; pr.stdout.on('data', (d) => { o += d; }); pr.on('close', (c) => ok(c === 0 ? `${bin} · ${o.split('\n')[0]}` : null)); pr.on('error', () => ok(null)); });
+}
 export const ML_CLIP = { largura: 1080, altura: 1920, min_s: 10, max_s: 60, max_mb: 280 };
 export async function prepararParaML(arquivo, video = {}) {
   const bin = await ffmpeg();
