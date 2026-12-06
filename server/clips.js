@@ -81,7 +81,7 @@ async function rodar() {
     await marcar(itemId, k, { status: 'baixando', em: new Date().toISOString() });
     broadcast(it.company_id, { type: 'gc' });
     try {
-      const r = await salvarVideoNoDrive({ businessId: it.business_id, sku: it.sku, video: v, itemId, k });
+      const r = await salvarVideoNoDrive({ companyId: it.company_id, businessId: it.business_id, sku: it.sku, video: v, itemId, k });
       await marcar(itemId, k, { status: 'salvo', ...r, em: new Date().toISOString() }, `Vídeo salvo no Drive do cliente: ${r.arquivo}`);
     } catch (e) {
       await marcar(itemId, k, { status: 'erro', erro: String(e.message).slice(0, 400), em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${String(e.message).slice(0, 200)}`);

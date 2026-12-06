@@ -1054,3 +1054,13 @@ CREATE TABLE IF NOT EXISTS product_sheets (
 
 -- v53: regra dos 7 dias — depois de uma alteração enviada, o anúncio fica 7 dias sem nova alteração
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS agent_lock_until DATE;
+
+-- v54: Google Drive conectado pela conta da agência (OAuth): o sistema salva os vídeos aprovados na pasta do SKU
+CREATE TABLE IF NOT EXISTS google_drive_conn (
+  company_id INT PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+  email TEXT,
+  refresh_token_enc TEXT NOT NULL,
+  connected_by INT REFERENCES users(id) ON DELETE SET NULL,
+  connected_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_error TEXT
+);

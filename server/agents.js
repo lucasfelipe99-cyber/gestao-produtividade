@@ -522,7 +522,7 @@ export function registerAgents(app, { requireTab }) {
   };
 
   // Drive: status da conta de serviço e reenvio de um vídeo que falhou
-  app.get('/api/drive/status', T, wrap(async (_req, res) => res.json(driveStatus())));
+  app.get('/api/drive/status', T, wrap(async (req, res) => res.json(await driveStatus(req.user.company_id))));
   app.post('/api/agents/items/:id/videos/:k/drive', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
     const k = parseInt(req.params.k, 10);

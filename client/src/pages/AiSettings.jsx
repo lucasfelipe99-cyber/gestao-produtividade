@@ -7,6 +7,32 @@ import { GuiaModal } from './Contas.jsx';
 
 const usd = (v) => `US$ ${(Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 
+function GoogleDrive({ isAdmin }) {
+  const { data } = useData('/drive/conexao');
+  const aviso = new URLSearchParams(window.location.search).get('drive');
+  const sair = async () => { if (!confirm('Desconectar o Google Drive? Os vídeos aprovados deixam de ser salvos até conectar de novo.')) return; try { await api('/google/connection', { method: 'DELETE' }); emitLocal(); toast('Google Drive desconectado', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  if (!data) return null;
+  return (
+    <div className="card pad" style={{ marginBottom: 14 }}>
+      <h3 style={{ marginTop: 0 }}>Google Drive</h3>
+      <p className="small muted">Os vídeos de Clips aprovados são baixados pelo sistema e salvos na pasta do SKU no Drive do cliente (subpasta <b>Clips</b>). Conecte com a conta Google da iComm que tem acesso às pastas dos clientes.</p>
+      {aviso && <p className="small" style={{ color: aviso === 'ok' ? '#00854d' : '#c4273f' }}>{aviso === 'ok' ? '✓ Google Drive conectado' : `Não conectou — ${aviso}`}</p>}
+      {data.modo === 'conta_google' ? (
+        <p>✓ Conectado como <b>{data.email || 'conta Google'}</b> <span className="small muted">desde {fmtDateTime(data.conectado_em)}</span>
+          {data.erro && <span className="small" style={{ color: '#c4273f' }}> · {data.erro}</span>}
+          {isAdmin && <> <a className="btn sm" href="/api/google/connect">Trocar conta</a> <button className="btn sm" onClick={sair}>Desconectar</button></>}</p>
+      ) : (
+        <>
+          {data.modo === 'conta_servico' && <p className="small">Usando a conta de serviço <b>{data.email}</b> (precisa compartilhar cada pasta com ela).</p>}
+          {data.oauth_disponivel
+            ? (isAdmin ? <a className="btn primary" href="/api/google/connect">Conectar Google Drive</a> : <p className="small muted">Peça a um administrador para conectar.</p>)
+            : <p className="small" style={{ color: '#c4273f' }}>Para o botão funcionar, falta cadastrar <b>GOOGLE_OAUTH_CLIENT_ID</b> e <b>GOOGLE_OAUTH_CLIENT_SECRET</b> no Render. No Google Cloud, use este endereço de redirecionamento: <code>{data.redirect_uri}</code></p>}
+        </>
+      )}
+    </div>
+  );
+}
+
 export default function AiSettings() {
   const { isAdmin } = useApp();
   const { data } = useData('/ai/settings');
@@ -29,6 +55,7 @@ export default function AiSettings() {
   const total = (usage.data?.rows || []).reduce((a, r) => a + r.cost, 0);
   return (
     <div className="ai-set">
+      <GoogleDrive isAdmin={isAdmin} />
       <div className="card pad">
         <h3 style={{ marginTop: 0 }}>Como funciona</h3>
         <p className="small" style={{ margin: 0 }}>

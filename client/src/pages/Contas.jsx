@@ -320,8 +320,9 @@ function ClipDetail({ it, onClose }) {
     <Modal title={`Clips · ${it.sku || ''} · ${it.ad_title || it.title}`} wide onClose={onClose} footer={<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>}>
       <p><Stage s={it.stage} /> <b>{aprovados} de {meta}</b> <span className="small muted">vídeos aprovados · {recusados.length} recusado(s)</span></p>
       <div className="gc-rules small">O agente acha vídeos que já existem do produto (orgânicos, de uso, institucionais, demonstração). Assista, aprove ou recuse. <b>Aprovado</b>: o sistema baixa e salva na pasta do SKU no Drive do cliente (subpasta <b>Clips</b>). <b>Recusado</b>: o agente procura outro.
-        {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Drive ainda não está ligado: falta a conta de serviço do Google (GOOGLE_SERVICE_ACCOUNT_JSON) no Render.</div>}
-        {drive?.configurado && <div className="muted" style={{ marginTop: 4 }}>Compartilhe a pasta de cada cliente com <b>{drive.email}</b> (Editor) para o sistema conseguir salvar.</div>}
+        {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves.</div>}
+        {drive?.modo === 'conta_google' && <div className="muted" style={{ marginTop: 4 }}>Salvando com a conta <b>{drive.email}</b>.{drive.erro && <span style={{ color: '#c4273f' }}> {drive.erro}</span>}</div>}
+        {drive?.modo === 'conta_servico' && <div className="muted" style={{ marginTop: 4 }}>Compartilhe a pasta de cada cliente com <b>{drive.email}</b> (Editor) para o sistema conseguir salvar.</div>}
       </div>
       {!vids.length ? <p className="muted">O agente ainda não sugeriu vídeos.</p> : (
         <table className="simple">
