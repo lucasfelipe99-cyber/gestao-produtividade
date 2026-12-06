@@ -19,8 +19,10 @@ function contaServico() {
 }
 // ---- conexão pela conta Google da agência (OAuth): o jeito principal ----
 export const SEM_DRIVE = 'O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves';
-const OAUTH_ID = () => String(process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
-const OAUTH_SECRET = () => String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+// limpa o que às vezes vem junto ao colar (http://, aspas, espaços, barra no fim)
+const limparChave = (v) => String(v || '').trim().replace(/^["']|["']$/g, '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+const OAUTH_ID = () => limparChave(process.env.GOOGLE_OAUTH_CLIENT_ID);
+const OAUTH_SECRET = () => limparChave(process.env.GOOGLE_OAUTH_CLIENT_SECRET);
 const conexao = (companyId) => one('SELECT * FROM google_drive_conn WHERE company_id=$1', [companyId]);
 export async function driveStatus(companyId) {
   const cx = companyId ? await conexao(companyId).catch(() => null) : null;
