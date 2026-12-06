@@ -1051,3 +1051,6 @@ CREATE TABLE IF NOT EXISTS product_sheets (
   feita_por TEXT, aprovada_por TEXT, aprovada_em TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (business_id, sku_norm)
 );
+
+-- v53: regra dos 7 dias — depois de uma alteração enviada, o anúncio fica 7 dias sem nova alteração
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS agent_lock_until DATE;

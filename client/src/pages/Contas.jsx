@@ -7,18 +7,19 @@ import { Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import { FichaValor } from './Ads.jsx';
 
-export const AGENTS = [['avaliar', 'Avaliar anúncios'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+// ordem de trabalho dos agentes
+export const AGENTS = [['avaliar', '1 · Avaliar anúncios'], ['ficha', '2 · Ficha técnica do produto'], ['texto', '3 · Título e descrição'], ['fotos', '4 · Fotos'], ['clips', '5 · Clips'], ['anuncios', '6 · Criar anúncio e envios'], ['promocoes', 'Promoções e cupons'], ['ads', '7 · Ads'], ['funil', '8 · Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
-const DONE = ['aprovado', 'no_ar', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido', 'descartado'];
+const DONE = ['enviado', 'aprovado', 'no_ar', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido', 'descartado'];
 const STAGE = {
   verificar: ['Grok conferindo se falta mesmo', 'orange'], a_escrever: ['Com o Claude (JoomPulse)', 'orange'], double_check: ['Grok no double check', 'orange'],
   aguardando_aprovacao: ['Aguardando sua aprovação', 'purple'], aprovar_capa: ['Aprove a capa', 'purple'], aprovar_fotos: ['Aprove as fotos', 'purple'],
   aprovado: ['Aprovado', 'green'], no_ar: ['No ar', 'blue'], roteiro: ['Claude fazendo o roteiro', 'orange'], capa: ['Grok gerando a capa', 'orange'], outras: ['Grok gerando as fotos', 'orange'],
   pesquisa: ['Claude pesquisando', 'orange'], buscar_videos: ['Grok buscando vídeos', 'orange'], calcular: ['App calculando a margem', 'gray'], escolher: ['Grok escolhendo', 'orange'],
   fora_margem: ['Não cabe na margem', 'gray'], nao_escolhida: ['Grok não escolheu', 'gray'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'],
-  analisar: ['Grok achando a causa', 'orange'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
+  analisar: ['Grok achando a causa', 'orange'], na_fila: ['Na fila de envio', 'purple'], enviado: ['Enviado (teste)', 'blue'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
 const KIND = { ficha: 'Ficha do produto', atualizar: 'Nova versão da ficha', texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
@@ -35,8 +36,8 @@ export default function Contas() {
   const s = st.data;
   return (
     <div className="page gc">
-      <div className="page-head"><div><h1>Agentes · {cur[1]}</h1>
-        <p className="muted">Cada agente faz a sua parte usando o Claude. Você aprova o que é curva <b>A+, A- e B+</b>; B- para baixo e sem curva seguem automático.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
+      <div className="page-head"><div><h1>Agentes · {cur[1].replace(/^\d+ · /, '')}</h1>
+        <p className="muted">Cada agente faz a sua parte usando o Claude; quem sobe nas plataformas é o sistema. Você aprova o que é curva <b>A+, A- e B+</b> (de cada marketplace e conta); B- para baixo e sem curva seguem automático.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -56,7 +57,8 @@ export default function Contas() {
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
-        {aba === 'anuncios' && <><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} /><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} title="Fichas do produto (uma por SKU)" /></>}
+        {aba === 'ficha' && <AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} />}
+        {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
         {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
@@ -521,7 +523,7 @@ function PedirAvaliacao({ one }) {
 
 const PRIO = { alta: ['Alta', 'danger'], media: ['Média', ''], baixa: ['Baixa', ''] };
 
-const ABA_FUNC = { avaliar: 'avaliacao', texto: 'texto', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
+const ABA_FUNC = { avaliar: 'avaliacao', ficha: 'ficha', texto: 'texto', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
 export function GuiaModal({ func, onClose }) {
   const { isAdmin } = useApp();
   const { data } = useData(`/agent-guides/${func}`);
@@ -540,5 +542,42 @@ export function GuiaModal({ func, onClose }) {
         <textarea value={v} readOnly={!isAdmin} onChange={(e) => setTxt(e.target.value)} rows={26} style={{ width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: 12.5 }} placeholder="Ainda sem guia para este agente." />
       </>)}
     </Modal>
+  );
+}
+
+// fila de envio: o que já foi aprovado e o sistema sobe (todo dia às 18h, um envio por anúncio, com a trava de 7 dias)
+const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 'Fotos', video: 'Vídeo', ficha: 'Ficha técnica', categoria: 'Categoria', variacoes: 'Variações', anuncio_novo: 'Anúncio novo' };
+function Envios({ one }) {
+  const { isAdmin } = useApp();
+  const { data } = useData('/agents/items?tab=envio');
+  const [v, setV] = useState('na_fila');
+  if (!data) return <Loading />;
+  const lista = data.filter((i) => i.business_id === one.id && i.stage === v);
+  const agora = async () => { if (!confirm('Enviar agora o que está na fila (sem esperar as 18h)? Anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.enviados} enviado(s) · ${r.travados} esperando a trava de 7 dias`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  return (
+    <div>
+      <h3>Envios para as plataformas</h3>
+      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada parte entra aqui assim que é aprovada (título e descrição, fotos, vídeo, ficha técnica, anúncio novo), <b>sem esperar o resto</b>. Todo dia às <b>18h</b> o sistema junta o que está aprovado de cada anúncio e envia de uma vez; depois o anúncio fica <b>7 dias sem nova alteração</b>. Hoje o envio está em <b>modo teste</b>: mostra o que mudaria, sem alterar a plataforma.</div>
+      <div className="row gap" style={{ margin: '8px 0' }}>
+        <div className="mini-seg gc-views">{[['na_fila', 'Na fila'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{data.filter((i) => i.business_id === one.id && i.stage === k).length}</b></button>)}</div>
+        {isAdmin && v === 'na_fila' && <button className="btn sm" onClick={agora}>Enviar agora</button>}
+      </div>
+      {!lista.length ? <Empty>{v === 'na_fila' ? 'Nada esperando envio.' : 'Nada enviado ainda.'}</Empty> : (
+        <div className="card table-wrap">
+          <table className="simple">
+            <thead><tr><th>Anúncio</th><th>O que sobe</th><th>Veio de</th><th>{v === 'na_fila' ? 'Quando sai' : 'Resultado (teste)'}</th></tr></thead>
+            <tbody>{lista.map((i) => { const e = i.data?.envio; return (
+              <tr key={i.id}>
+                <td className="small"><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <span className="mono muted">{i.ad_code || 'novo'}</span><div className="ellip">{i.ad_title || i.title}</div></td>
+                <td className="small">{Object.keys(i.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ')}</td>
+                <td className="small">{i.data?.origem}<div className="muted">{fmtDateTime(i.created_at)}</div></td>
+                <td className="small">{v === 'na_fila' ? (i.data?.trava_ate ? <span className="gc-st orange">Trava de 7 dias até {i.data.trava_ate.split('-').reverse().join('/')}</span> : 'Hoje às 18h')
+                  : !e ? '—' : !e.ok ? <span style={{ color: '#c4273f' }}>{e.erro}</span> : <>{e.mudaria.length ? e.mudaria.map((m) => m.campo).join(', ') : 'nada mudaria'}<div className="muted">{fmtDateTime(i.data?.enviado_em)}{i.ad_id ? ' · travado 7 dias' : ''}</div></>}</td>
+              </tr>
+            ); })}</tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

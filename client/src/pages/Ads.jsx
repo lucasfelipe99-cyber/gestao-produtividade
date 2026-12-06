@@ -348,7 +348,7 @@ export default function Ads() {
         if (!confirm(`Pedir ao agente Avaliar anúncios para avaliar ${sel.size} anúncio(s)?`)) return;
         try { const r = await api('/eval-requests', { method: 'POST', body: { ad_ids: [...sel] } }); toast(r.pedidos.length > 1 ? `${r.total} anúncio(s) em ${r.pedidos.length} pedidos, um por cliente (${r.pedidos.map((p) => p.cliente).join(', ')})` : `${r.total} anúncio(s) na fila do agente — acompanhe em Agentes → Avaliar anúncios`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
       }} onFicha={async () => {
-        try { const r = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [...sel] } }); toast(`${r.criados} ficha(s) pedida(s) ao agente Criar anúncio${r.ja_abertos ? ` · ${r.ja_abertos} já estavam em produção` : ''}${r.sem_sku ? ` · ${r.sem_sku} anúncio(s) sem SKU` : ''}. Um pedido por SKU.`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+        try { const r = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [...sel] } }); toast(`${r.criados} ficha(s) pedida(s) ao agente Ficha técnica do produto${r.ja_abertos ? ` · ${r.ja_abertos} já estavam em produção` : ''}${r.sem_sku ? ` · ${r.sem_sku} anúncio(s) sem SKU` : ''}. Um pedido por SKU.`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
       }} />}
       {ficha && <FichaModal r={ficha} onClose={() => setFicha(null)} />}
 
@@ -1049,7 +1049,7 @@ export function FichaValor({ v, nivel = 0 }) {
 }
 export function FichaModal({ r, onClose }) {
   const { data } = useData(`/product-sheets/${r.business_id}/${encodeURIComponent(String(r.sku || '').trim())}`);
-  const pedir = async () => { try { const x = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [r.id] } }); toast(x.criados ? 'Pedido ao agente Criar anúncio' : 'Já está em produção', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
+  const pedir = async () => { try { const x = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [r.id] } }); toast(x.criados ? 'Pedido ao agente Ficha técnica do produto' : 'Já está em produção', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
   const f = data?.ficha; const c = f?.conteudo || {};
   const campos = data?.campos || [];
   const extras = Object.keys(c).filter((k) => !campos.some(([x]) => x === k));
@@ -1057,8 +1057,8 @@ export function FichaModal({ r, onClose }) {
     <Modal title={`Ficha do produto · ${r.sku}`} wide onClose={onClose} footer={<><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button>
       {!data?.aberto && <button className="btn primary" onClick={pedir}>{f ? 'Pedir nova versão ao agente' : 'Pedir ficha ao agente'}</button>}</>}>
       {!data ? <Loading /> : (<>
-        <p className="small muted" style={{ marginTop: 0 }}>Uma ficha por SKU do cliente, usada por todos os anúncios dele ({data.anuncios.map((a) => `${a.canal} ${a.ad_code || 'sem ID'}`).join(' · ') || '—'}). Feita pelo agente Criar anúncio com o Claude (e a JoomPulse) e aprovada antes de valer.
-          {data.aberto && <b> Há uma versão {data.aberto.stage === 'aguardando_aprovacao' ? 'esperando sua aprovação em Agentes → Criar anúncio' : 'em produção com o agente'}.</b>}</p>
+        <p className="small muted" style={{ marginTop: 0 }}>Uma ficha por SKU do cliente, usada por todos os anúncios dele ({data.anuncios.map((a) => `${a.canal} ${a.ad_code || 'sem ID'}`).join(' · ') || '—'}). Feita pelo agente Ficha técnica do produto com o Claude (e a JoomPulse) e aprovada antes de valer.
+          {data.aberto && <b> Há uma versão {data.aberto.stage === 'aguardando_aprovacao' ? 'esperando sua aprovação em Agentes → Ficha técnica do produto' : 'em produção com o agente'}.</b>}</p>
         {!f ? <Empty>Este SKU ainda não tem ficha.</Empty> : (
           <>
             <p className="small">Versão {f.versao} · aprovada por {f.aprovada_por || '—'} em {fmtDateTime(f.aprovada_em)} · feita por {f.feita_por || '—'}</p>

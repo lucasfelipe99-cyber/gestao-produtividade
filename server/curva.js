@@ -24,9 +24,11 @@ export async function abcDaEmpresa(companyId) {
   const r = (await pool.query('SELECT abc FROM company_settings WHERE company_id=$1', [companyId])).rows[0];
   return normAbc(r?.abc);
 }
-// rows: [{ ad_id, business_id, fat }] → Map(ad_id → faixa), por cliente; quem não vendeu fica 'S' (sem curva)
-export function curvasPorCliente(rows, abc) {
-  const by = {}; for (const r of rows) (by[r.business_id] = by[r.business_id] || []).push(r);
+// rows: [{ ad_id, business_id, channel_id, account_id, fat }] → Map(ad_id → faixa).
+// A curva é de cada conta de cada marketplace (o mesmo produto pode ser A+ no Mercado Livre e C- na Shopee); quem não vendeu fica 'S'.
+export const grupoCurva = (r) => (r.account_id ? `a${r.account_id}` : `b${r.business_id}:${r.channel_id}`);
+export function curvasPorConta(rows, abc) {
+  const by = {}; for (const r of rows) (by[grupoCurva(r)] = by[grupoCurva(r)] || []).push(r);
   const out = new Map();
   for (const list of Object.values(by)) {
     const sold = list.filter((r) => (r.fat || 0) > 0).sort((x, y) => y.fat - x.fat);
@@ -35,4 +37,5 @@ export function curvasPorCliente(rows, abc) {
   }
   return out;
 }
+export const curvasPorCliente = curvasPorConta; // nome antigo
 export const curvaLabel = (c) => (c === 'S' || !c ? 'sem curva' : c);

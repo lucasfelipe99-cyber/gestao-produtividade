@@ -1,4 +1,4 @@
-// Ficha do produto: uma por SKU de cada cliente. Feita pelo agente Criar anúncio com o Claude, aprovada pelo gestor
+// Ficha do produto: uma por SKU de cada cliente. Feita pelo agente Ficha técnica do produto com o Claude, aprovada pelo gestor
 // (ou automática pela curva) e usada por todos os anúncios daquele SKU e pelos outros agentes.
 import { pool, broadcast } from './db.js';
 
@@ -52,7 +52,7 @@ export async function salvarFicha(it, quem) {
   const atual = await fichaDoSku(it.business_id, it.sku);
   if (atual) {
     await pool.query(`UPDATE product_sheets SET conteudo=$2, versao=versao+1, historico = (historico || $3::jsonb), feita_por=$4, aprovada_por=$5, aprovada_em=now(), updated_at=now() WHERE id=$1`,
-      [atual.id, JSON.stringify(conteudo), JSON.stringify([{ versao: atual.versao, conteudo: atual.conteudo, aprovada_por: atual.aprovada_por, aprovada_em: atual.aprovada_em }]), it.data?.feita_por || 'Criar anúncio', quem]);
+      [atual.id, JSON.stringify(conteudo), JSON.stringify([{ versao: atual.versao, conteudo: atual.conteudo, aprovada_por: atual.aprovada_por, aprovada_em: atual.aprovada_em }]), it.data?.feita_por || 'Ficha técnica do produto', quem]);
   } else {
     await pool.query(`INSERT INTO product_sheets (company_id, business_id, sku, sku_norm, conteudo, feita_por, aprovada_por, aprovada_em) VALUES ($1,$2,$3,$4,$5,$6,$7,now())`,
       [it.company_id, it.business_id, it.sku, skuNorm(it.sku), JSON.stringify(conteudo), it.data?.feita_por || 'Criar anúncio', quem]);
@@ -83,7 +83,7 @@ export function registerFichas(app) {
     if (!ids.length) throw new HttpError(400, 'Escolha os anúncios');
     const r = await pedirFichas(u.company_id, ids, u.name);
     broadcast(u.company_id, { type: 'gc' });
-    if (r.criados) import('./agentapi.js').then((m) => m.avisarAgente(u.company_id, 'anuncios', { fichas_pedidas: r.criados })).catch(() => {});
+    if (r.criados) import('./agentapi.js').then((m) => m.avisarAgente(u.company_id, 'ficha', { fichas_pedidas: r.criados })).catch(() => {});
     res.json({ ok: true, ...r });
   }));
 }

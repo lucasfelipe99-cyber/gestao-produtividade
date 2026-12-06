@@ -121,32 +121,34 @@ export async function detalheAnuncio(ad) {
 }
 
 // modo teste: o que mudaria na plataforma com o que foi aprovado
-export async function simulateItem(itemId) {
-  const it = await one(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [itemId]);
-  if (!it) return null;
-  const acc = it.account_id ? await one('SELECT * FROM mkt_accounts WHERE id=$1', [it.account_id])
-    : await one('SELECT * FROM mkt_accounts WHERE business_id=$1 AND channel_id=$2 AND active AND rv_conta IS NOT NULL ORDER BY position, id LIMIT 1', [it.business_id, it.channel_id]);
-  const hist = (what) => JSON.stringify([{ at: new Date().toISOString(), by: 'Relatório de Vendas (teste)', what }]);
+// simulação de envio de um anúncio (existente ou novo) com os dados aprovados — modo teste: nada muda na plataforma
+export async function simularAnuncio(base, dados) {
+  const acc = base.account_id ? await one('SELECT * FROM mkt_accounts WHERE id=$1', [base.account_id])
+    : await one('SELECT * FROM mkt_accounts WHERE business_id=$1 AND channel_id=$2 AND active AND rv_conta IS NOT NULL ORDER BY position, id LIMIT 1', [base.business_id, base.channel_id]);
   let r;
   if (!rvEnabled()) r = { ok: false, erro: 'Ligação com o Relatório de Vendas não configurada' };
   else if (!acc?.rv_conta) r = { ok: false, erro: 'A conta deste canal ainda não está ligada ao Relatório de Vendas (Configurações → Integrações)' };
-  else if (!COM_API.includes(acc.rv_canal)) r = { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir anúncio fica manual' };
+  else if (!COM_API.includes(acc.rv_canal)) r = { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir fica manual' };
   else {
-    const d = it.data || {};
-    const dados = {};
-    // só o que foi aprovado parte por parte
-    for (const [k, p] of Object.entries(d.partes || {})) if (p.s === 'aprovado' && p.valor != null) dados[k] = p.valor;
-    if (!d.partes && d.draft?.titulo) dados.titulo = d.draft.titulo;
-    if (!d.partes && d.draft?.descricao) dados.descricao = d.draft.descricao;
-    const files = await Q(`SELECT id FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id]);
-    if (files.length) dados.fotos = files.map((f) => `gestao://foto/${f.id}`);
-    try {
-      r = await rv('POST', '/anuncios/simular', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, item_id: it.ad_code || null, acao: it.ad_code ? 'alterar' : 'criar', dados }, 120000);
-    } catch (e) { r = { ok: false, erro: e.message }; }
+    try { r = await rv('POST', '/anuncios/simular', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, item_id: base.ad_code || null, acao: base.ad_code ? 'alterar' : 'criar', dados }, 120000); }
+    catch (e) { r = { ok: false, erro: e.message }; }
   }
-  const envio = { teste: true, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, mudaria: r.mudaria || [], avisos: r.avisos || [], link: r.link || null };
-  await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1',
-    [it.id, JSON.stringify({ envio }), hist(r.ok ? `Teste de envio: mudaria ${envio.mudaria.map((m) => m.campo).join(', ') || 'nada'} (nada foi enviado)` : `Teste de envio não rodou: ${envio.erro}`)]);
+  return { teste: true, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, mudaria: r.mudaria || [], avisos: r.avisos || [], link: r.link || null };
+}
+
+export async function simulateItem(itemId) {
+  const it = await one(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [itemId]);
+  if (!it) return null;
+  const d = it.data || {};
+  const dados = {};
+  for (const [k, p] of Object.entries(d.partes || {})) if (p.s === 'aprovado' && p.valor != null) dados[k] = p.valor;
+  for (const [k, v] of Object.entries(d.envio_partes || {})) dados[k] = v;
+  if (!d.partes && !d.envio_partes && d.draft?.titulo) dados.titulo = d.draft.titulo;
+  if (!d.partes && !d.envio_partes && d.draft?.descricao) dados.descricao = d.draft.descricao;
+  if (Array.isArray(dados.fotos)) dados.fotos = dados.fotos.map((f) => (typeof f === 'number' ? `gestao://foto/${f}` : f));
+  const envio = await simularAnuncio(it, dados);
+  const hist = JSON.stringify([{ at: new Date().toISOString(), by: 'Sistema (envio em teste)', what: envio.ok ? `Teste de envio: mudaria ${envio.mudaria.map((m) => m.campo).join(', ') || 'nada'} (nada foi enviado)` : `Teste de envio não rodou: ${envio.erro}` }]);
+  await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ envio }), hist]);
   broadcast(it.company_id, { type: 'gc' });
   return envio;
 }

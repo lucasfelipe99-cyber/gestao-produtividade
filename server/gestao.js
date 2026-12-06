@@ -290,7 +290,7 @@ export function registerGestao(app, { requireTab }) {
   // ---- cálculos do app (sem token) ----
   // Ads e promoções: métricas por anúncio nos últimos 30 dias contra o objetivo do cliente
   async function adMetrics(u, days = 30) {
-    return Q(`SELECT a.id AS ad_id, a.business_id, a.channel_id, a.sku, a.title, a.ad_code,
+    return Q(`SELECT a.id AS ad_id, a.business_id, a.channel_id, a.account_id, a.sku, a.title, a.ad_code,
         sum(s.qty)::float AS qty, sum(s.gross+s.cancel)::float AS fat, sum(s.ads_rev)::float AS ads_rev, -sum(s.ads_cost)::float AS ads_cost, sum(s.visits)::float AS visits,
         sum(s.gross+s.cancel+s.tax+s.commission+s.freight+s.ads_cost+s.rebate+s.affiliate_fee+s.cogs)::float AS margem,
         sum(s.gross+s.cancel+s.tax+s.commission+s.freight+s.rebate+s.affiliate_fee+s.cogs)::float AS mc_antes_ads,

@@ -21,8 +21,8 @@ const PEPPER = () => process.env.JWT_SECRET || 'dev';
 const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).digest('hex');
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
-export const FUNCS = { avaliacao: [], texto: ['texto'], anuncios: ['anuncio', 'ficha'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['texto', 'anuncio', 'ficha', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
-export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+export const FUNCS = { avaliacao: [], ficha: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
+export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
@@ -52,7 +52,7 @@ async function fecharPedidos(companyId) {
 
 // ---- guia (.md) de cada agente: o que está salvo no sistema; se ninguém editou, o arquivo padrão (docs/AGENTE_<FUNÇÃO>.md) ----
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
-const GUIA_ARQ = { avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
+const GUIA_ARQ = { avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', ficha: 'AGENTE_FICHA_TECNICA.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
 function guiaPadrao(func) { try { return fs.readFileSync(path.join(DOCS, GUIA_ARQ[func] || '-'), 'utf8'); } catch { return null; } }
 export async function guiaDoAgente(companyId, func) {
   const g = await one('SELECT g.content, g.updated_at, u.name AS updated_name FROM agent_guides g LEFT JOIN users u ON u.id=g.updated_by WHERE g.company_id=$1 AND g.func=$2', [companyId, func]);
@@ -63,13 +63,24 @@ export async function guiaDoAgente(companyId, func) {
 
 // ---- demandas: o que o avaliador sugere vira trabalho do agente certo quando o gestor aprova ----
 const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra'].includes(k) ? 'foto' : k === 'video' ? 'clip' : ['ads', 'afiliados'].includes(k) ? 'ads'
-  : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : ['titulo', 'descricao'].includes(k) ? 'texto' : 'anuncio');
-const DESTINO_NOME = { texto: 'Título e descrição', anuncio: 'Criar anúncio', foto: 'Fotos', clip: 'Clips', ads: 'Ads', promo: 'Promoções e cupons' };
-const FUNC_DA_TAB = { texto: 'texto', anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads' };
+  : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : ['titulo', 'descricao'].includes(k) ? 'texto' : ['ficha', 'categoria'].includes(k) ? 'ficha' : 'anuncio');
+const DESTINO_NOME = { ficha: 'Ficha técnica do produto', texto: 'Título e descrição', anuncio: 'Criar anúncio', foto: 'Fotos', clip: 'Clips', ads: 'Ads', promo: 'Promoções e cupons' };
+const FUNC_DA_TAB = { ficha: 'ficha', texto: 'texto', anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads' };
 export async function criarDemanda(sg, quem) {
   const ad = await one('SELECT * FROM ads WHERE id=$1', [sg.ad_id]);
   if (!ad) throw new HttpError(404, 'Anúncio não existe mais');
   const tab = sg.destino;
+  if (tab === 'ficha') {
+    // ficha é do SKU: pede (ou reaproveita a que já está aberta) e junta o ponto de melhoria
+    const { pedirFichas } = await import('./fichas.js');
+    await pedirFichas(ad.company_id, [ad.id], quem);
+    const fi = await one(`SELECT id, data FROM gc_items WHERE company_id=$1 AND tab='ficha' AND business_id=$2 AND lower(sku)=lower(trim($3)) AND stage IN ('a_escrever','aguardando_aprovacao') ORDER BY id DESC LIMIT 1`, [ad.company_id, ad.business_id, ad.sku || '']);
+    if (!fi) throw new HttpError(400, 'Anúncio sem SKU: a ficha técnica do produto precisa do SKU');
+    const melhorias = [...(fi.data?.melhorias || []), { item: sg.item, o_que_melhorar: sg.o_que_melhorar, prioridade: sg.prioridade, palavras_chave: sg.palavras_chave }];
+    await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [fi.id, JSON.stringify({ melhorias }), hist(quem, `Demanda aprovada: ${sg.item}: ${sg.o_que_melhorar.slice(0, 200)}`)]);
+    avisarAgente(ad.company_id, 'ficha', { novos_na_fila: 1, cliente_id: ad.business_id, item: fi.id }).catch(() => {});
+    return fi.id;
+  }
   const STAGE = { texto: 'a_escrever', anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
   const m = { item: sg.item, o_que_melhorar: sg.o_que_melhorar, prioridade: sg.prioridade, palavras_chave: sg.palavras_chave };
   const aberto = await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
@@ -265,7 +276,7 @@ export function registerAgentApi(app) {
   }));
   // ficha do produto de um SKU (a mesma para todos os anúncios desse SKU do cliente)
   app.get(`${r}/ficha`, wrap(async (req, res) => {
-    if (!['avaliacao', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê fichas');
+    if (!['avaliacao', 'ficha', 'texto', 'anuncios', 'fotos', 'clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê fichas');
     const bid = parseInt(req.query.cliente_id, 10); const sku = String(req.query.sku || '').trim();
     if (!bid || !sku) throw new HttpError(400, 'Informe cliente_id e sku');
     const f = await one('SELECT sku, conteudo, versao, aprovada_por, aprovada_em FROM product_sheets WHERE company_id=$1 AND business_id=$2 AND sku_norm=lower($3)', [req.agent.company_id, bid, sku]);
@@ -274,7 +285,7 @@ export function registerAgentApi(app) {
   }));
   // um anúncio ao vivo na plataforma (só leitura): descrição, ficha técnica, categoria, fotos, vídeo, preço e status
   app.get(`${r}/anuncios/:id/plataforma`, wrap(async (req, res) => {
-    if (!['avaliacao', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê anúncios da plataforma');
+    if (!['avaliacao', 'ficha', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê anúncios da plataforma');
     const ad = await one('SELECT * FROM ads WHERE id=$1 AND company_id=$2 AND NOT archived', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
     if (!ad) throw new HttpError(404, 'Anúncio não encontrado');
     const d = await detalheAnuncio(ad);
