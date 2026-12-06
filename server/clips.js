@@ -84,6 +84,7 @@ async function rodar() {
       const r = await salvarVideoNoDrive({ companyId: it.company_id, businessId: it.business_id, sku: it.sku, video: v, itemId, k });
       await marcar(itemId, k, { status: 'salvo', ...r, em: new Date().toISOString() }, `Vídeo salvo no Drive do cliente: ${r.arquivo}`);
     } catch (e) {
+      if (e.semDrive) { await marcar(itemId, k, { status: 'aguardando_drive', erro: e.message, em: new Date().toISOString() }); broadcast(it.company_id, { type: 'gc' }); fila.length = 0; break; }
       await marcar(itemId, k, { status: 'erro', erro: String(e.message).slice(0, 400), em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${String(e.message).slice(0, 200)}`);
     }
     broadcast(it.company_id, { type: 'gc' });
@@ -93,5 +94,5 @@ async function rodar() {
 // aprovados que ficaram sem salvar (ex.: o servidor reiniciou no meio)
 export async function retomarDownloads() {
   const rows = (await pool.query(`SELECT id, data FROM gc_items WHERE tab='clip' AND data ? 'videos'`)).rows;
-  for (const it of rows) (it.data.videos || []).forEach((v, k) => { if (st(v) === 'aprovado' && (!v.drive || v.drive.status === 'baixando')) enfileirarDrive(it.id, k); });
+  for (const it of rows) (it.data.videos || []).forEach((v, k) => { if (st(v) === 'aprovado' && (!v.drive || ['baixando', 'aguardando_drive'].includes(v.drive.status))) enfileirarDrive(it.id, k); });
 }

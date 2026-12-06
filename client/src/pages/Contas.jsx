@@ -312,6 +312,7 @@ function ClipDetail({ it, onClose }) {
         {v.st !== 'aprovado' ? <span className="muted">—</span>
           : !v.drive ? <span className="muted">na fila para baixar</span>
           : v.drive.status === 'baixando' ? <span>⏳ baixando e salvando…</span>
+          : v.drive.status === 'aguardando_drive' ? <span className="muted">esperando conectar o Google Drive</span>
           : v.drive.status === 'salvo' ? <><a href={v.drive.link} target="_blank" rel="noreferrer">📁 Salvo no Drive</a><div className="muted">{v.drive.arquivo}</div></>
           : <><span style={{ color: '#c4273f' }}>Erro: {v.drive.erro}</span> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></>}
       </td>

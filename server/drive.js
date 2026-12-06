@@ -18,6 +18,7 @@ function contaServico() {
   try { return JSON.parse(raw.startsWith('{') ? raw : Buffer.from(raw, 'base64').toString('utf8')); } catch { return null; }
 }
 // ---- conexão pela conta Google da agência (OAuth): o jeito principal ----
+export const SEM_DRIVE = 'O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves';
 const OAUTH_ID = () => String(process.env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
 const OAUTH_SECRET = () => String(process.env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
 const conexao = (companyId) => one('SELECT * FROM google_drive_conn WHERE company_id=$1', [companyId]);
@@ -52,7 +53,7 @@ async function token(companyId) {
   if (companyId) { const t = await tokenOauth(companyId); if (t) return t; }
   if (cache.token && cache.exp > Date.now() + 60_000) return cache.token;
   const c = contaServico();
-  if (!c?.client_email || !c?.private_key) throw new Error('O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves');
+  if (!c?.client_email || !c?.private_key) throw Object.assign(new Error(SEM_DRIVE), { semDrive: true });
   const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
   const now = Math.floor(Date.now() / 1000);
   const corpo = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: c.client_email, scope: 'https://www.googleapis.com/auth/drive', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
@@ -93,7 +94,8 @@ const travas = new Map();
 function comTrava(chave, fn) {
   const ant = travas.get(chave) || Promise.resolve();
   const p = ant.catch(() => {}).then(fn);
-  travas.set(chave, p.finally(() => { if (travas.get(chave) === p) travas.delete(chave); }));
+  const fim = p.catch(() => {}).finally(() => { if (travas.get(chave) === fim) travas.delete(chave); });
+  travas.set(chave, fim);
   return p;
 }
 async function existe(companyId, id) {
@@ -265,6 +267,7 @@ async function rodarFotos() {
         const r = await enviarBuffer(it.company_id, destino, nome, f.mime || 'image/jpeg', buf);
         await pool.query(`UPDATE gc_files SET drive_status='salvo', drive_link=$2 WHERE id=$1`, [f.id, r.webViewLink || `https://drive.google.com/file/d/${r.id}/view`]);
       } catch (e) {
+        if (e.semDrive) { await pool.query(`UPDATE gc_files SET drive_status=NULL WHERE id=$1`, [f.id]); filaFotos.length = 0; break; }
         await pool.query(`UPDATE gc_files SET drive_status='erro', drive_erro=$2 WHERE id=$1`, [f.id, String(e.message).slice(0, 400)]);
       }
     }
@@ -273,6 +276,7 @@ async function rodarFotos() {
   rodandoFotos = false;
 }
 export async function retomarFotos() {
+  await pool.query(`UPDATE gc_files SET drive_status=NULL, drive_erro=NULL WHERE drive_status='erro' AND drive_erro LIKE 'O Google Drive ainda não está conectado%'`);
   for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status='aprovada' AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
 }
 
@@ -317,6 +321,7 @@ export function registerDrive(app, { adminOnly, wrap }) {
       ON CONFLICT (company_id) DO UPDATE SET email=EXCLUDED.email, refresh_token_enc=EXCLUDED.refresh_token_enc, connected_by=EXCLUDED.connected_by, connected_at=now(), last_error=NULL`,
     [req.user.company_id, me.email || null, enc(j.refresh_token), req.user.id]);
     cacheOauth.delete(req.user.company_id);
+    setTimeout(() => { retomarFotos().catch(() => {}); import('./clips.js').then((m) => m.retomarDownloads()).catch(() => {}); }, 1000);
     volta('ok');
   }));
   app.delete('/api/google/connection', adminOnly, wrap(async (req, res) => {
