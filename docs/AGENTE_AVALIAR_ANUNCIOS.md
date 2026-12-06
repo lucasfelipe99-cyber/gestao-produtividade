@@ -156,7 +156,7 @@ Se vier `ok: false`, o `erro` diz o motivo:
 - "conta ainda não está ligada ao Relatório de Vendas": avise o gestor nas `notas`;
 - "ainda não tem API": canal manual, como a Amazon.
 
-Na Magalu, descrição e ficha ainda não vêm pela API: deixe esses itens pendentes e anote nas `notas`.
+Mercado Livre, Shopee e Magalu trazem descrição, ficha e `campos`. Se vier `aviso` dizendo que algo não veio pela API daquela loja, deixe esses itens pendentes e anote nas `notas`.
 
 ### 5.6 `POST /anuncios/:id/avaliacao`
 Envia a avaliação de um anúncio.

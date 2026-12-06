@@ -64,7 +64,7 @@ Use sempre os **5 blocos**, com estes títulos:
 
 Mande o bloco `campos` inteiro ao Claude, junto com a ficha do produto. O Claude preenche cada campo vazio que a ficha do produto permite e corrige os errados, usando só os `valores_aceitos` e as `unidades` do canal. No `resumo` da entrega, diga **quais campos melhorou** (ex.: "preenchidos 6 obrigatórios e 4 recomendados; corrigida a voltagem") e quais ficaram vazios por falta de dado na ficha do produto.
 
-Na Shopee, a lista completa de atributos da categoria ainda não vem pela API: use os atributos atuais (`campos.atributos`) e as regras do canal.
+Funciona no **Mercado Livre, Shopee e Magalu**. Se o bloco `campos` vier com `aviso` (a lista da categoria não veio por aquela loja), use os atributos atuais e as regras do canal.
 
 
 - São os **atributos da categoria do anúncio naquele canal**. Leia a ficha atual em `GET /anuncios/:anuncio_id/plataforma` (campos `ficha` e `categoria`) e preencha os atributos da categoria. Comece pelos **obrigatórios**. A seção `regras_marketplace` da ficha do produto ajuda.
