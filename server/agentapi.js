@@ -21,8 +21,8 @@ const PEPPER = () => process.env.JWT_SECRET || 'dev';
 const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).digest('hex');
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
-export const FUNCS = { avaliacao: [], ficha: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
-export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+export const FUNCS = { avaliacao: [], ficha: ['ficha'], ficha_revisor: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
+export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
@@ -52,13 +52,20 @@ async function fecharPedidos(companyId) {
 
 // ---- guia (.md) de cada agente: o que está salvo no sistema; se ninguém editou, o arquivo padrão (docs/AGENTE_<FUNÇÃO>.md) ----
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
-const GUIA_ARQ = { avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', ficha: 'AGENTE_FICHA_TECNICA.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
+const GUIA_ARQ = { avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', ficha: 'AGENTE_FICHA_TECNICA.md', ficha_revisor: 'AGENTE_REVISOR_FICHA.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
 function guiaPadrao(func) { try { return fs.readFileSync(path.join(DOCS, GUIA_ARQ[func] || '-'), 'utf8'); } catch { return null; } }
 export async function guiaDoAgente(companyId, func) {
   const g = await one('SELECT g.content, g.updated_at, u.name AS updated_name FROM agent_guides g LEFT JOIN users u ON u.id=g.updated_by WHERE g.company_id=$1 AND g.func=$2', [companyId, func]);
   if (g) return { conteudo: g.content, origem: 'editado', atualizado_em: g.updated_at, atualizado_por: g.updated_name };
   const p = guiaPadrao(func);
   return p ? { conteudo: p, origem: 'padrao' } : { conteudo: null, origem: 'sem_guia' };
+}
+
+// ---- revisão da ficha: o Claude faz, o Grok (analista) confere antes de ir para o gestor ----
+export const REVISAO = 'revisao_grok';
+export const MAX_REVISOES = 3;
+export async function temRevisor(companyId) {
+  return !!(await one(`SELECT 1 FROM agent_keys WHERE company_id=$1 AND func='ficha_revisor' AND revoked_at IS NULL LIMIT 1`, [companyId]));
 }
 
 // ---- demandas: o que o avaliador sugere vira trabalho do agente certo quando o gestor aprova ----
@@ -181,8 +188,10 @@ export function registerAgentApi(app) {
     }
     const lim = Math.min(200, parseInt(req.query.limite, 10) || 50);
     const cli = parseInt(req.query.cliente, 10) || null;
+    if (req.agent.func === 'ficha_revisor') return res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab='ficha' AND i.stage=$2 ${cli ? 'AND i.business_id=$4' : ''} ORDER BY i.business_id, i.id LIMIT $3`,
+      [req.agent.company_id, REVISAO, lim, ...(cli ? [cli] : [])]));
     res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ${cli ? 'AND i.business_id=$6' : ''} ORDER BY i.business_id, i.id LIMIT $5`,
-      [req.agent.company_id, req.agent.tabs, WAIT, FINAL, lim, ...(cli ? [cli] : [])]));
+      [req.agent.company_id, req.agent.tabs, [...WAIT, REVISAO], FINAL, lim, ...(cli ? [cli] : [])]));
   }));
   // clientes com trabalho para este agente (para trabalhar um de cada vez)
   app.get(`${r}/clientes`, wrap(async (req, res) => {
@@ -192,8 +201,10 @@ export function registerAgentApi(app) {
         for (const x of await pendentesDoPedido(e, 20000)) (cont[x.business_id] = cont[x.business_id] || { cliente_id: x.business_id, cliente: x.cliente, ids: new Set() }).ids.add(x.id);
       return res.json(Object.values(cont).map(({ ids, ...c }) => ({ ...c, pendentes: ids.size })));
     }
+    if (req.agent.func === 'ficha_revisor') return res.json(await Q(`SELECT i.business_id AS cliente_id, b.name AS cliente, count(*)::int AS pendentes FROM gc_items i JOIN businesses b ON b.id=i.business_id
+      WHERE i.company_id=$1 AND i.tab='ficha' AND i.stage=$2 GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, REVISAO]));
     res.json(await Q(`SELECT i.business_id AS cliente_id, b.name AS cliente, count(*)::int AS pendentes FROM gc_items i JOIN businesses b ON b.id=i.business_id
-      WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, req.agent.tabs, WAIT, FINAL]));
+      WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, req.agent.tabs, [...WAIT, REVISAO], FINAL]));
   }));
   // aprovados pelo gestor e ainda não colocados no ar: o agente executa e avisa em /no-ar
   app.get(`${r}/aprovados`, wrap(async (req, res) => {
@@ -207,7 +218,8 @@ export function registerAgentApi(app) {
   // resultado do trabalho: vai para a aprovação do gestor
   app.post(`${r}/itens/:id/resultado`, wrap(async (req, res) => {
     const it = await loadItem(req, true); const b = req.body || {};
-    if (WAIT.includes(it.stage) || FINAL.includes(it.stage)) throw new HttpError(409, 'Este item não está esperando o agente');
+    if (req.agent.func === 'ficha_revisor') throw new HttpError(403, 'O revisor não entrega ficha: use POST /itens/:id/revisao');
+    if (WAIT.includes(it.stage) || FINAL.includes(it.stage) || it.stage === REVISAO) throw new HttpError(409, 'Este item não está esperando o agente');
     let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
     if (it.tab === 'ficha') { if (!b.ficha || typeof b.ficha !== 'object' || Array.isArray(b.ficha)) throw new HttpError(400, 'Mande a ficha do produto em "ficha" (objeto com os campos)'); data.ficha = b.ficha; data.feita_por = req.agent.name; }
@@ -219,9 +231,11 @@ export function registerAgentApi(app) {
       if (!buf.length || buf.length > 8 * 1024 * 1024) throw new HttpError(400, `Imagem ${k + 1} vazia ou acima de 8 MB`);
       await pool.query('INSERT INTO gc_files (company_id, item_id, slot, mime, data) VALUES ($1,$2,$3,$4,$5)', [it.company_id, it.id, String(im.slot || k + 1), im.mime || 'image/jpeg', buf]);
     }
-    const stage = it.tab === 'foto' ? 'aprovar_fotos' : 'aguardando_aprovacao';
+    const revisar = it.tab === 'ficha' && await temRevisor(it.company_id);
+    const stage = it.tab === 'foto' ? 'aprovar_fotos' : revisar ? REVISAO : 'aguardando_aprovacao';
     await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
-      [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + ' — aguardando o gestor')]);
+      [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + (revisar ? ' — com o Grok para revisão' : ' — aguardando o gestor'))]);
+    if (revisar) avisarAgente(it.company_id, 'ficha_revisor', { para_revisar: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
     broadcast(it.company_id, { type: 'gc' });
     import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
     res.json({ ok: true, etapa: stage });
@@ -274,9 +288,37 @@ export function registerAgentApi(app) {
       [req.agent.company_id, lim, off, ...(bid ? [bid] : []), ...(ids.length ? [ids] : [])]);
     res.json({ itens_do_checklist: CHECK_KEYS, estados: { ok: 'feito', m: 'tem, mas precisa melhorar', na: 'não se aplica', pendente: 'falta' }, anuncios: rows });
   }));
+  // parecer do Grok sobre a ficha que o Claude fez: aprovada segue para o gestor; reprovada volta para o Claude com as correções
+  app.post(`${r}/itens/:id/revisao`, wrap(async (req, res) => {
+    if (!['ficha_revisor', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Só o revisor da ficha dá parecer');
+    const it = await loadItem(req, true); const b = req.body || {};
+    if (it.stage !== REVISAO) throw new HttpError(409, 'Esta ficha não está esperando revisão');
+    if (typeof b.aprovado !== 'boolean') throw new HttpError(400, 'Informe "aprovado": true ou false');
+    const problemas = (Array.isArray(b.problemas) ? b.problemas : []).slice(0, 80).map((p) => ({
+      campo: String(p?.campo || '').slice(0, 80), problema: String(p?.problema || '').slice(0, 800), correcao: p?.correcao ? String(p.correcao).slice(0, 800) : null,
+      gravidade: ['grave', 'media', 'leve'].includes(p?.gravidade) ? p.gravidade : 'media' }));
+    if (!b.aprovado && !problemas.length) throw new HttpError(400, 'Reprovou: diga em "problemas" o que está errado e como corrigir');
+    const nota = Number.isFinite(Number(b.nota)) ? Math.max(0, Math.min(100, Number(b.nota))) : null;
+    const rodada = (it.data?.revisoes || []).length + 1;
+    const parecer = { rodada, aprovado: b.aprovado, nota, problemas, resumo: b.resumo ? String(b.resumo).slice(0, 1500) : null, por: req.agent.name, em: new Date().toISOString() };
+    const data = { ...(it.data || {}), revisoes: [...(it.data?.revisoes || []), parecer], parecer_grok: parecer };
+    let stage, what;
+    if (b.aprovado) { stage = 'aguardando_aprovacao'; what = `Grok aprovou a ficha${nota != null ? ` (nota ${nota})` : ''}${problemas.length ? ` com ${problemas.length} observação(ões)` : ''} — aguardando o gestor`; }
+    else if (rodada >= MAX_REVISOES) { stage = 'aguardando_aprovacao'; data.alerta = `O Grok reprovou ${rodada} vezes — decida você`; what = `Grok reprovou de novo (${problemas.length} problema(s)); depois de ${rodada} rodadas vai para o gestor decidir`; }
+    else {
+      stage = 'a_escrever';
+      data.motivo_reprova = `O revisor (Grok) reprovou a ficha: ${problemas.map((p) => `${p.campo}: ${p.problema}${p.correcao ? ` → ${p.correcao}` : ''}`).join(' | ')}`.slice(0, 4000);
+      what = `Grok reprovou: ${problemas.length} problema(s) — volta para o Claude corrigir (rodada ${rodada} de ${MAX_REVISOES})`;
+    }
+    await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify(data), stage, hist(req.agent.who, what)]);
+    broadcast(it.company_id, { type: 'gc' });
+    if (stage === 'a_escrever') avisarAgente(it.company_id, 'ficha', { correcoes: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
+    else import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
+    res.json({ ok: true, etapa: stage, rodada });
+  }));
   // ficha do produto de um SKU (a mesma para todos os anúncios desse SKU do cliente)
   app.get(`${r}/ficha`, wrap(async (req, res) => {
-    if (!['avaliacao', 'ficha', 'texto', 'anuncios', 'fotos', 'clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê fichas');
+    if (!['avaliacao', 'ficha', 'ficha_revisor', 'texto', 'anuncios', 'fotos', 'clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê fichas');
     const bid = parseInt(req.query.cliente_id, 10); const sku = String(req.query.sku || '').trim();
     if (!bid || !sku) throw new HttpError(400, 'Informe cliente_id e sku');
     const f = await one('SELECT sku, conteudo, versao, aprovada_por, aprovada_em FROM product_sheets WHERE company_id=$1 AND business_id=$2 AND sku_norm=lower($3)', [req.agent.company_id, bid, sku]);
@@ -285,7 +327,7 @@ export function registerAgentApi(app) {
   }));
   // um anúncio ao vivo na plataforma (só leitura): descrição, ficha técnica, categoria, fotos, vídeo, preço e status
   app.get(`${r}/anuncios/:id/plataforma`, wrap(async (req, res) => {
-    if (!['avaliacao', 'ficha', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê anúncios da plataforma');
+    if (!['avaliacao', 'ficha', 'ficha_revisor', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê anúncios da plataforma');
     const ad = await one('SELECT * FROM ads WHERE id=$1 AND company_id=$2 AND NOT archived', [parseInt(req.params.id, 10) || 0, req.agent.company_id]);
     if (!ad) throw new HttpError(404, 'Anúncio não encontrado');
     const d = await detalheAnuncio(ad);

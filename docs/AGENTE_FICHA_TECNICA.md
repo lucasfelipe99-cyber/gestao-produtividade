@@ -106,6 +106,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 
 ## 5. O que acontece depois
 
+- **Revisão do Grok:** a ficha que você entrega vai primeiro para o **Grok**, que confere como analista se os dados estão certos, completos e com fonte. Se ele reprovar, a ficha volta para você com os problemas em `motivo_reprova` e o histórico em `data.revisoes`. Corrija **todos** os pontos e entregue de novo. Depois de 3 reprovações, a ficha vai para o gestor decidir.
 - **Aprovação:** curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente. Se qualquer anúncio do SKU for A+, A- ou B+, a ficha espera o gestor.
 - **Reprovada:** volta para você com o motivo.
 - **Aprovada:**

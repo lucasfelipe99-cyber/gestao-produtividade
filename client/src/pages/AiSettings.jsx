@@ -104,7 +104,7 @@ export default function AiSettings() {
   );
 }
 
-const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['ficha', 'Ficha técnica do produto'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
+const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['ficha', 'Ficha técnica do produto (Claude)'], ['ficha_revisor', 'Revisor da ficha (Grok)'], ['texto', 'Título e descrição'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos'], ['clips', 'Clips'], ['funil', 'Pesquisa + Funil']];
 function AgentKeys() {
   const { data } = useData('/agent-keys');
   const hooks = useData('/agent-webhooks');

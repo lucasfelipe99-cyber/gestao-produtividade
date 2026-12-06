@@ -19,7 +19,7 @@ const STAGE = {
   aprovado: ['Aprovado', 'green'], no_ar: ['No ar', 'blue'], roteiro: ['Claude fazendo o roteiro', 'orange'], capa: ['Grok gerando a capa', 'orange'], outras: ['Grok gerando as fotos', 'orange'],
   pesquisa: ['Claude pesquisando', 'orange'], buscar_videos: ['Grok buscando vídeos', 'orange'], calcular: ['App calculando a margem', 'gray'], escolher: ['Grok escolhendo', 'orange'],
   fora_margem: ['Não cabe na margem', 'gray'], nao_escolhida: ['Grok não escolheu', 'gray'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'],
-  analisar: ['Grok achando a causa', 'orange'], na_fila: ['Na fila de envio', 'purple'], enviado: ['Enviado (teste)', 'blue'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
+  analisar: ['Grok achando a causa', 'orange'], revisao_grok: ['Grok revisando', 'orange'], na_fila: ['Na fila de envio', 'purple'], enviado: ['Enviado (teste)', 'blue'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
 const KIND = { ficha: 'Ficha do produto', atualizar: 'Nova versão da ficha', texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
@@ -57,7 +57,7 @@ export default function Contas() {
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
-        {aba === 'ficha' && <AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} />}
+        {aba === 'ficha' && <><div className="gc-rules small">O <b>Claude</b> faz a ficha do produto; o <b>Grok</b>, como analista, confere se está certa antes de chegar em você. Se o Grok reprovar, volta para o Claude corrigir (até 3 rodadas; depois disso vem para você decidir). Sem a chave do revisor, a ficha vem direto para você.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
         {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
@@ -80,7 +80,8 @@ const COLS = {
   anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}</span>],
     ['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Título', (i) => <span className="small">{i.data?.draft?.titulo ? <b>{i.data.draft.titulo}</b> : <span className="muted">{i.title}</span>}</span>]],
   ficha: [['SKU', (i) => <b className="mono">{i.sku}</b>], ['Item', (i) => <span className="small">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
-    ['Campos', (i) => <span className="small">{i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>]],
+    ['Campos', (i) => <span className="small">{i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>],
+    ['Grok', (i) => { const p = i.data?.parecer_grok; return <span className="small">{!p ? '—' : p.aprovado ? <span style={{ color: '#00854d' }}>aprovou{p.nota != null ? ` · ${p.nota}` : ''}</span> : <span style={{ color: '#c4273f' }}>reprovou ({p.problemas.length})</span>}{(i.data?.revisoes || []).length > 1 && <span className="muted"> · {i.data.revisoes.length} rodadas</span>}</span>; }]],
   foto: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
     ['Faltam', (i) => <span className="small">{(i.data?.faltam || []).map((x) => x.l).join(', ')}</span>], ['Geradas', (i) => <span className="small">{(i.files || []).length}</span>]],
   clip: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
@@ -256,7 +257,19 @@ function FichaDetail({ it, onClose }) {
   const lab = Object.fromEntries((it.data?.campos || []).map((x) => [x.k, x.l]));
   return (
     <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
-      <p><Stage s={it.stage} /> <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
+      <p><Stage s={it.stage} /> {it.data?.alerta && <span className="tag danger">{it.data.alerta}</span>} <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
+      {(it.data?.revisoes || []).length > 0 && (
+        <div className="gc-live small">
+          <b>Parecer do Grok (analista)</b>
+          {[...it.data.revisoes].reverse().map((p) => (
+            <div key={p.rodada} style={{ marginTop: 6 }}>
+              <b>Rodada {p.rodada}:</b> {p.aprovado ? <span style={{ color: '#00854d' }}>aprovou</span> : <span style={{ color: '#c4273f' }}>reprovou</span>}{p.nota != null && ` · nota ${p.nota}`} <span className="muted">· {fmtDateTime(p.em)}</span>
+              {p.resumo && <div>{p.resumo}</div>}
+              {p.problemas.length > 0 && <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.problemas.map((x, k) => <li key={k}><b>{x.campo}</b>{x.gravidade === 'grave' && <span className="tag danger" style={{ marginLeft: 4 }}>grave</span>}: {x.problema}{x.correcao && <span className="muted"> → {x.correcao}</span>}</li>)}</ul>}
+            </div>
+          ))}
+        </div>
+      )}
       {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k.replace(/_/g, ' ')}</th><td><FichaValor v={v} /></td></tr>)}</tbody></table>
         : <p className="muted small">O agente ainda não entregou a ficha.</p>}
       <History h={it.history} />
