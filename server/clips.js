@@ -4,6 +4,16 @@
 import { pool, broadcast } from './db.js';
 import { salvarVideoNoDrive } from './drive.js';
 
+// erro do baixador → mensagem curta para o gestor
+export function erroAmigavel(msg) {
+  const m = String(msg || '');
+  if (/sign in to confirm|not a bot|cookies/i.test(m) && /youtube/i.test(m)) return 'O YouTube bloqueou o download pelo servidor. Baixe o vídeo no seu computador e use "Enviar arquivo".';
+  if (/instagram/i.test(m) && /login|cookies|rate/i.test(m)) return 'O Instagram exige login para baixar. Baixe o vídeo no seu computador e use "Enviar arquivo".';
+  if (/tiktok/i.test(m) && /(blocked|403|cookies|login)/i.test(m)) return 'O TikTok bloqueou o download pelo servidor. Baixe o vídeo no seu computador e use "Enviar arquivo".';
+  if (/private|unavailable|removed|not available/i.test(m)) return 'O vídeo está privado ou foi removido.';
+  return m.replace(/\s*See https?:\/\/\S+.*/s, '').slice(0, 240);
+}
+
 export const META_VIDEOS = 5;
 export const MAX_VIDEOS = 20;   // limite de sugestões por produto, para não ficar procurando para sempre
 export const TIPOS_VIDEO = ['organico', 'uso', 'institucional', 'demonstracao', 'unboxing', 'review', 'tutorial', 'resultado', 'outro'];
@@ -85,7 +95,8 @@ async function rodar() {
       await marcar(itemId, k, { status: 'salvo', ...r, em: new Date().toISOString() }, `Vídeo salvo no Drive do cliente: ${r.arquivo}`);
     } catch (e) {
       if (e.semDrive) { await marcar(itemId, k, { status: 'aguardando_drive', erro: e.message, em: new Date().toISOString() }); broadcast(it.company_id, { type: 'gc' }); fila.length = 0; break; }
-      await marcar(itemId, k, { status: 'erro', erro: String(e.message).slice(0, 400), em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${String(e.message).slice(0, 200)}`);
+      const msg = erroAmigavel(e.message);
+      await marcar(itemId, k, { status: 'erro', erro: msg, em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${msg}`);
     }
     broadcast(it.company_id, { type: 'gc' });
   }

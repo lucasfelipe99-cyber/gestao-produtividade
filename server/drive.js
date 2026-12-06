@@ -235,6 +235,18 @@ export async function baixarVideo(url, base) {
 
 const limpo = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
+// o gestor enviou o arquivo do vídeo (baixado no computador dele): salva na pasta do SKU / Clips
+export async function salvarArquivoDeVideo({ companyId, businessId, sku, video, arquivo, mime, ext }) {
+  try {
+    await token(companyId);
+    const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
+    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')}.${ext}`;
+    const f = await enviarArquivo(companyId, destino, nome, mime, arquivo);
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, enviado_manual: true };
+  } finally { fs.rmSync(arquivo, { force: true }); }
+}
+export const TMP_CLIPS = TMP;
+
 // baixa o vídeo e salva na pasta do SKU (subpasta "Clips"); devolve { arquivo, id, link }
 export async function salvarVideoNoDrive({ companyId, businessId, sku, video, itemId, k }) {
   await token(companyId);

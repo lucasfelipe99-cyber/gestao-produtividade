@@ -309,6 +309,22 @@ function ClipsBoard() {
     </div>
   );
 }
+const msgErroVideo = (e) => (/not a bot|sign in to confirm/i.test(e || '') ? 'O YouTube bloqueou o download pelo servidor. Baixe o vídeo no seu computador e envie o arquivo aqui.' : String(e || '').replace(/\s*See https?:\/\/\S+.*/s, '').slice(0, 240));
+function EnviarArquivo({ it, k }) {
+  const [enviando, setEnviando] = useState(false);
+  const enviar = async (f) => {
+    if (!f) return;
+    if (!f.type.startsWith('video/')) return toast('Escolha um arquivo de vídeo (mp4, mov ou webm)', 'error');
+    setEnviando(true);
+    try {
+      const r = await fetch(`/api/agents/items/${it.id}/videos/${k}/arquivo`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.type }, body: f });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Não consegui enviar');
+      emitLocal(); toast('Vídeo salvo no Drive do cliente', 'success');
+    } catch (e) { toast(e.message, 'error'); } finally { setEnviando(false); }
+  };
+  return <label className="btn sm primary" style={{ cursor: 'pointer' }}>{enviando ? 'Enviando…' : '⬆ Enviar arquivo'}<input type="file" accept="video/*" style={{ display: 'none' }} disabled={enviando} onChange={(e) => enviar(e.target.files?.[0])} /></label>;
+}
 function ClipSku({ it, onHist }) {
   const d = it.data || {};
   const meta = d.meta_videos || 5;
@@ -333,7 +349,8 @@ function ClipSku({ it, onHist }) {
     if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
     if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
     if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a></>;
-    return <><span style={{ color: '#c4273f' }} title={v.drive.erro}>Erro ao baixar</span> <button className="btn sm" onClick={() => reenviar(v.k)}>⬇ Baixar de novo</button><div className="muted" style={{ maxWidth: 260 }}>{v.drive.erro}</div></>;
+    return <><span style={{ color: '#c4273f' }}>Não baixou</span><div className="muted" style={{ maxWidth: 260 }}>{msgErroVideo(v.drive.erro)}</div>
+      <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></div></>;
   };
   return (
     <div className="card table-wrap gc-ch" style={{ marginBottom: 12 }}>
