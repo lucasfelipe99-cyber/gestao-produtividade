@@ -16,7 +16,8 @@ Você não sobe nada. Depois de aprovados, o título e a descrição entram na *
 3. **Escreva só o que foi pedido.** Os campos `data.faltam` e `data.melhorias` dizem o que fazer. Pedido só de título → entregue só o título. Pedido só de descrição → entregue só a descrição.
 4. **Refazer só o que foi reprovado.** Se o item vier com `refazer_so` (ex.: `["descricao"]`), mexa apenas nessas partes. O que já foi aprovado fica travado, e o sistema ignora se você mandar de novo. O motivo da reprovação vem em `data.motivo_reprova`.
 5. **Nunca invente dado técnico.** Medida, voltagem, peso, composição, garantia e certificação só entram se estiverem na **ficha do produto** (a mesma para todos os anúncios do SKU), na ficha da plataforma ou no material do cliente. Se faltar, escreva sem esse dado e avise no `resumo`.
-6. **Use a JoomPulse em todo anúncio.** Busque as palavras-chave da categoria e os títulos dos concorrentes que mais vendem, e use isso. Não copie título de concorrente.
+6. **Sem ficha, nada é gerado.** Só aparecem na sua fila os itens cujo SKU já tem a **ficha do produto aprovada** no sistema. A ficha é a base de tudo: use os dados dela. Se tentar entregar um item de SKU sem ficha, o sistema recusa com erro `409`.
+7. **Use a JoomPulse em todo anúncio.** Busque as palavras-chave da categoria e os títulos dos concorrentes que mais vendem, e use isso. Não copie título de concorrente.
 
 ---
 
@@ -90,7 +91,7 @@ No `draft`, mande só as partes pedidas (`titulo` e/ou `descricao`).
 4. Terminou o cliente: descarte o contexto dele e volte ao passo 1.
 
 **Erros:**
-- `409`: cliente errado.
+- `409`: cliente errado, ou o SKU ainda não tem ficha do produto aprovada.
 - `404`: o item não é desta função.
 - `429`: espere 1 minuto.
 

@@ -12,6 +12,7 @@ import { enc, dec, claudeParaAgente, settings, hasKey } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
 import { channelPairs, seesPair } from './scope.js';
+import { LIBERADO_SQL, PRECISA_FICHA, temFicha, fichaDoSku, pedirFichas } from './fichas.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -221,7 +222,7 @@ export function registerAgentApi(app) {
     const cli = parseInt(req.query.cliente, 10) || null;
     if (req.agent.func === 'ficha_revisor') return res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab='ficha' AND i.stage=$2 ${cli ? 'AND i.business_id=$4' : ''} ORDER BY i.business_id, i.id LIMIT $3`,
       [req.agent.company_id, REVISAO, lim, ...(cli ? [cli] : [])]));
-    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) ${cli ? 'AND i.business_id=$6' : ''} ORDER BY i.business_id, i.id LIMIT $5`,
+    res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) AND ${LIBERADO_SQL('i')} ${cli ? 'AND i.business_id=$6' : ''} ORDER BY i.business_id, i.id LIMIT $5`,
       [req.agent.company_id, req.agent.tabs, [...WAIT, REVISAO], FINAL, lim, ...(cli ? [cli] : [])]));
   }));
   // clientes com trabalho para este agente (para trabalhar um de cada vez)
@@ -235,7 +236,7 @@ export function registerAgentApi(app) {
     if (req.agent.func === 'ficha_revisor') return res.json(await Q(`SELECT i.business_id AS cliente_id, b.name AS cliente, count(*)::int AS pendentes FROM gc_items i JOIN businesses b ON b.id=i.business_id
       WHERE i.company_id=$1 AND i.tab='ficha' AND i.stage=$2 GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, REVISAO]));
     res.json(await Q(`SELECT i.business_id AS cliente_id, b.name AS cliente, count(*)::int AS pendentes FROM gc_items i JOIN businesses b ON b.id=i.business_id
-      WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, req.agent.tabs, [...WAIT, REVISAO], FINAL]));
+      WHERE i.company_id=$1 AND i.tab = ANY($2) AND NOT (i.stage = ANY($3)) AND NOT (i.stage = ANY($4)) AND ${LIBERADO_SQL('i')} GROUP BY 1, 2 ORDER BY 2`, [req.agent.company_id, req.agent.tabs, [...WAIT, REVISAO], FINAL]));
   }));
   // aprovados pelo gestor e ainda não colocados no ar: o agente executa e avisa em /no-ar
   app.get(`${r}/aprovados`, wrap(async (req, res) => {
@@ -251,6 +252,7 @@ export function registerAgentApi(app) {
     const it = await loadItem(req, true); const b = req.body || {};
     if (req.agent.func === 'ficha_revisor') throw new HttpError(403, 'O revisor não entrega ficha: use POST /itens/:id/revisao');
     if (WAIT.includes(it.stage) || FINAL.includes(it.stage) || it.stage === REVISAO) throw new HttpError(409, 'Este item não está esperando o agente');
+    if (PRECISA_FICHA.includes(it.tab) && !(await temFicha(it.business_id, it.sku))) throw new HttpError(409, `O SKU ${it.sku || '(sem SKU)'} ainda não tem ficha do produto aprovada no sistema. Sem a ficha, isto não pode ser gerado: espere a ficha ser aprovada.`);
     let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
     let avaliada = false;
@@ -402,10 +404,17 @@ export function registerAgentApi(app) {
         ['alta', 'media', 'baixa'].includes(m.prioridade) ? m.prioridade : 'media', m.palavras_chave ? String(m.palavras_chave).slice(0, 500) : null, req.agent.name]);
       filas++;
     }
+    let ficha_pedida = false, sem_sku = false;
+    if (!String(ad.sku || '').trim()) sem_sku = true;
+    else if (!(await fichaDoSku(ad.business_id, ad.sku))) {
+      const pf = await pedirFichas(ad.company_id, [ad.id], `${req.agent.name} (SKU sem ficha no sistema)`);
+      ficha_pedida = pf.criados > 0 || pf.ja_abertos > 0;
+      if (pf.criados) avisarAgente(ad.company_id, 'ficha', { fichas_pedidas: pf.criados, cliente_id: ad.business_id }).catch(() => {});
+    }
     await fecharPedidos(ad.company_id);
     broadcast(ad.company_id, { type: changes.length ? 'ads' : 'gc' });
     if (filas) import('./agents.js').then((m) => m.autoAprovar(ad.company_id)).catch(() => {});
-    res.json({ ok: true, avaliacao: ev.id, demandas_sugeridas: filas, aviso: filas ? 'As demandas sugeridas aguardam a aprovação do gestor antes de ir para os outros agentes' : undefined, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
+    res.json({ ok: true, avaliacao: ev.id, demandas_sugeridas: filas, ficha_do_produto: sem_sku ? 'anúncio sem SKU: não dá para ter ficha' : ficha_pedida ? 'o SKU não tinha ficha no sistema: a ficha foi pedida' : 'já existe', aviso: filas ? 'As demandas sugeridas aguardam a aprovação do gestor antes de ir para os outros agentes' : undefined, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
   }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));
 }

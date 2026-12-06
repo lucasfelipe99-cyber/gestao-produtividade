@@ -7,7 +7,7 @@ import { channelPairs, seesPair } from './scope.js';
 import { criarEnvio, enviarFila } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
-import { salvarFicha } from './fichas.js';
+import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes } from './fichas.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -149,7 +149,7 @@ async function claudeWrite(u, it, fix) {
 }
 async function loadOpen(companyId, tab, stage, limit) {
   return Q(`SELECT i.*, b.name AS business_name, c.name AS channel_name, a.title AS ad_title, a.ad_code FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived
-    LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id WHERE i.company_id=$1 AND i.tab=$2 AND i.stage=$3 ORDER BY i.updated_at LIMIT $4`, [companyId, tab, stage, limit]);
+    LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id WHERE i.company_id=$1 AND i.tab=$2 AND i.stage=$3 AND ${LIBERADO_SQL('i')} ORDER BY i.updated_at LIMIT $4`, [companyId, tab, stage, limit]);
 }
 
 // lotes sempre de UM cliente só: a IA nunca vê dois clientes na mesma chamada
@@ -441,6 +441,9 @@ export async function autoAprovar(companyId) {
   return n;
 }
 export async function autoAprovarTodos() {
+  for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE tab = ANY($1)`, [PRECISA_FICHA])) {
+    try { const n = await pedirFichasFaltantes(c.company_id); if (n) console.log(`[fichas] empresa ${c.company_id}: ${n} ficha(s) pedida(s) para liberar título, fotos e clips`); } catch (e) { console.error('[fichas]', e.message); }
+  }
   for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE stage IN ('aguardando_aprovacao','aprovar_capa','aprovar_fotos')
     UNION SELECT DISTINCT company_id FROM demand_suggestions WHERE status='aguardando'`)) {
     try { const n = await autoAprovar(c.company_id); if (n) console.log(`[aprovação automática] empresa ${c.company_id}: ${n} item(ns) pela curva`); } catch (e) { console.error('[aprovação automática]', e.message); }
@@ -475,7 +478,7 @@ export function registerAgents(app, { requireTab }) {
     const pairs = await channelPairs(u);
     const cv = await curvaDosItens(u.company_id);
     const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.title AS ad_title,
-        d.name AS decided_name, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
+        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))

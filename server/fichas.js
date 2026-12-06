@@ -8,7 +8,26 @@ const Q = async (sql, p) => (await pool.query(sql, p)).rows;
 const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
 export const skuNorm = (s) => String(s || '').trim().toLowerCase();
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
-const ABERTO = ['a_escrever', 'aguardando_aprovacao'];
+const ABERTO = ['a_escrever', 'aguardando_aprovacao', 'revisao_grok'];
+
+// sem ficha aprovada do SKU no sistema, nada disso é gerado: título e descrição, criar anúncio, fotos e clips
+export const PRECISA_FICHA = ['texto', 'anuncio', 'foto', 'clip'];
+export const TEM_FICHA_SQL = (a = 'i') => `EXISTS (SELECT 1 FROM product_sheets ps WHERE ps.business_id=${a}.business_id AND ps.sku_norm=lower(trim(${a}.sku)))`;
+export const LIBERADO_SQL = (a = 'i') => `(${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})`;
+export async function temFicha(businessId, sku) { return !!(sku && String(sku).trim() && await fichaDoSku(businessId, sku)); }
+
+// itens esperando ficha: pede a ficha do SKU sozinho (não repete se a ficha foi descartada nos últimos 7 dias)
+export async function pedirFichasFaltantes(companyId) {
+  const ads = (await Q(`SELECT DISTINCT ON (i.business_id, lower(trim(i.sku))) i.ad_id FROM gc_items i
+    WHERE i.company_id=$1 AND i.tab = ANY($2) AND i.ad_id IS NOT NULL AND coalesce(trim(i.sku),'') <> ''
+      AND i.stage NOT IN ('aprovado','no_ar','descartado','aplicado','concluido','enviado','na_fila') AND NOT ${TEM_FICHA_SQL('i')}
+      AND NOT EXISTS (SELECT 1 FROM gc_items f WHERE f.company_id=i.company_id AND f.tab='ficha' AND f.business_id=i.business_id AND lower(f.sku)=lower(trim(i.sku))
+        AND (f.stage = ANY($3) OR (f.stage='descartado' AND f.updated_at > now() - interval '7 days')))`, [companyId, PRECISA_FICHA, ABERTO])).map((r) => r.ad_id);
+  if (!ads.length) return 0;
+  const r = await pedirFichas(companyId, ads, 'Sistema (falta a ficha do produto)');
+  if (r.criados) import('./agentapi.js').then((m) => m.avisarAgente(companyId, 'ficha', { fichas_pedidas: r.criados })).catch(() => {});
+  return r.criados;
+}
 
 // campos sugeridos (o agente pode mandar outros; a tela mostra todos)
 export const CAMPOS_FICHA = [
@@ -58,6 +77,8 @@ export async function salvarFicha(it, quem) {
       [it.company_id, it.business_id, it.sku, skuNorm(it.sku), JSON.stringify(conteudo), it.data?.feita_por || 'Criar anúncio', quem]);
   }
   broadcast(it.company_id, { type: 'ads' });
+  // a ficha liberou o SKU: avisa os agentes que estavam esperando por ela
+  import('./agentapi.js').then((m) => { for (const f of ['texto', 'fotos', 'clips', 'anuncios']) m.avisarAgente(it.company_id, f, { ficha_aprovada: it.sku, cliente_id: it.business_id }).catch(() => {}); }).catch(() => {});
 }
 
 export function registerFichas(app) {

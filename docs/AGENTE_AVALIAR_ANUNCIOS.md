@@ -18,6 +18,7 @@ Você é o **Avaliador de Anúncios** do Gestão de Demandas da iComm. Seu traba
 5. **Avalie um anúncio por vez:** leia o anúncio, decida e envie a avaliação. Depois passe para o próximo.
 6. **Todo M (melhorar) precisa de um ponto de melhoria** em `melhorias` dizendo o que melhorar. Sem isso o Claude não sabe o que fazer.
 7. **Não use dados pessoais de comprador.** A API não manda, e você também não deve procurar.
+8. **SKU sem ficha no sistema = ficha pedida na hora.** Quando você avalia um anúncio cujo SKU ainda não tem ficha do produto no sistema, o sistema **pede a ficha sozinho** ao agente Ficha técnica (sem esperar o gestor). A resposta da avaliação diz isso em `ficha_do_produto`. Você não precisa fazer nada além de avaliar normalmente. Anúncio sem SKU não pode ter ficha: anote em `notas`.
 
 ---
 
@@ -93,6 +94,7 @@ Cada ponto de melhoria vira uma **demanda sugerida**. Ela **só vai para o outro
 - **No ar** e anúncio que falta → Criar anúncio.
 - Depois de aprovado, **quem sobe é o sistema**, todo dia às 18h, com a trava de 7 dias entre alterações do mesmo anúncio.
 - **Fotos** → Fotos.
+- **Atenção:** título, descrição, criar anúncio, fotos e clips **só são gerados depois que o SKU tem a ficha do produto aprovada no sistema**. Até lá, essas demandas ficam esperando a ficha.
 - **Vídeo** → Clips.
 - **ADS e Afiliados** → Ads.
 - **Promoção, Cupom e Relâmpago** → Promoções e cupons.
