@@ -37,7 +37,7 @@ export default function Contas() {
   return (
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1].replace(/^\d+ · /, '')}</h1>
-        <p className="muted">Cada agente faz a sua parte usando o Claude; quem sobe nas plataformas é o sistema. Você aprova o que é curva <b>A+, A- e B+</b> (de cada marketplace e conta); B- para baixo e sem curva seguem automático.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
+        <p className="muted">Cada agente faz a sua parte usando o Claude; quem sobe nas plataformas é o sistema. Você aprova o que é curva <b>A+, A- e B+</b> (de cada marketplace e conta); B- para baixo e sem curva seguem automático.</p></div><div className="row" style={{ gap: 6 }}><button className="btn" onClick={() => setGuia('padrao')}>Padrão de alta performance</button><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -47,7 +47,7 @@ export default function Contas() {
           {s.my_channels === 0 && <span className="gc-warn-i"> · Você ainda não é responsável por nenhum canal (Configurações → Canais dos clientes)</span>}
         </div>
       )}
-      {guia && <GuiaModal func={ABA_FUNC[aba]} onClose={() => setGuia(false)} />}
+      {guia && <GuiaModal func={guia === 'padrao' ? 'padrao' : ABA_FUNC[aba]} onClose={() => setGuia(false)} />}
       {!one ? (
         <div className="card pad gc-pick-cli">
           <b>Escolha um cliente no seletor lá em cima.</b>

@@ -37,24 +37,28 @@ Você é o **Avaliador de Anúncios** do Gestão de Demandas da iComm. Seu traba
 
 ### Anúncio e alta performance
 
+> **Base:** os critérios seguem o padrão iComm de anúncio de alta performance (`GET /padrao`): os 8 pilares e o checklist de 24 itens. Na melhoria, cite o item do padrão que falta (ex.: "título sem modelo — fórmula Produto + Marca + Modelo + Especificação").
+
 | Item (chave) | ✓ Feito quando… | M Melhorar quando… | Pendente quando… |
 |---|---|---|---|
 | No ar (`anuncio`) | Tem ID e o status na plataforma é ativo | Está pausado ou com problema de saúde | Sem ID / não existe na plataforma |
-| Título (`titulo`) | Tem tipo do produto + marca + atributo principal; respeita o limite do canal (ML até 60 caracteres); sem palavras proibidas | Curto, genérico, sem marca, acima do limite, palavras repetidas | Não dá para ler o título |
-| Descrição (`descricao`) | Tem os 5 blocos (o que é, benefícios, especificações, como usar, garantia/dúvidas); sem link, telefone ou e-mail | Curta, sem estrutura, faltando blocos | Sem descrição nos dados |
-| Ficha técnica (`ficha`) | Nenhum obrigatório vazio em `campos.resumo.obrigatorios_vazios` e poucos recomendados vazios | Há obrigatórios ou muitos recomendados vazios (cite quais na melhoria) | Sem dados de ficha |
+| Título (`titulo`) | Segue **Produto + Marca + Modelo + Especificação**, começa pelo produto, dentro do limite (`campos.limites.titulo_max`), sem promoção, frete, cor/tamanho com variações, palavra grudada ou marca de terceiros | Não começa pelo produto, falta marca, modelo ou especificação que decide, tem termo proibido, erro de digitação ou não bate com a ficha | Não dá para ler o título |
+| Descrição (`descricao`) | Tem os blocos: o que é e para quem, benefícios, **perguntas frequentes**, modo de uso e cuidados, o que vem na caixa, garantia; sem link, telefone ou e-mail | Curta, sem estrutura, sem perguntas frequentes ou só repete a ficha | Sem descrição nos dados |
+| Ficha técnica (`ficha`) | Nenhum obrigatório vazio em `campos.resumo.obrigatorios_vazios`, poucos recomendados vazios, **Modelo** com o nome do fabricante e **GTIN** preenchido | Há obrigatórios, filtros ou recomendados vazios, Modelo errado (marca/SKU) ou GTIN vazio (cite quais na melhoria) | Sem dados de ficha |
 | Categoria (`categoria`) | Categoria condiz com o produto | Categoria genérica ou errada | Sem categoria nos dados |
-| Capa (`capa`) | Fundo branco, produto inteiro e centralizado, ocupando a maior parte da imagem, sem texto | Fundo poluído, produto pequeno, texto ou marca d'água | Sem foto |
+| Capa (`capa`) | Fundo branco puro, produto inteiro e centralizado ocupando ~95%, sem texto, selo ou logo; passa no teste da miniatura | Fundo poluído, produto pequeno ou cortado, texto, selo do ML, marca d'água | Sem foto |
 | Ambientada (`ambientada`) | Produto em uso / no ambiente real | Ambiente fraco ou pouco claro | Sem foto ambientada |
-| Benefícios (`beneficios`) | Imagem mostrando os principais benefícios | Benefícios confusos ou ilegíveis | Não tem |
-| Objeções (`objecao`) | Imagem que responde à dúvida mais comum (tamanho, compatibilidade, garantia) | Fraca | Não tem |
+| Benefícios (`beneficios`) | Imagem com 3 a 5 benefícios legíveis no celular | Benefícios confusos, ilegíveis ou prometendo o que não prova | Não tem |
+| Objeções (`objecao`) | Imagem com objeção real → resposta → prova (é bivolt? cabe? é puro?) | Fraca ou sem prova | Não tem |
 | Como usar (`como_usar`) | Passo a passo ou demonstração de uso | Confusa | Não tem |
-| Img. extra (`extra`) | Medidas, detalhes ou o que vem na caixa | Fraca | Não tem |
-| Vídeo (`video`) | Tem vídeo/clip (`plat_video = true`) | Vídeo ruim (quando dá para saber) | Sem vídeo |
+| Img. extra (`extra`) | Medidas com cotas, diferenciais em close e itens inclusos | Fraca ou sem medidas | Não tem |
+| Vídeo (`video`) | Tem clip (`plat_video = true`): anúncios com clip vendem até 2x mais | Vídeo ruim (quando dá para saber) | Sem vídeo |
 
 **Fotos:** use `fotos` de `GET /anuncios/:id/plataforma`, ou `plat_fotos` e `plat_fotos_urls`. Se você consegue ver as imagens, avalie cada uma. Se não consegue, use a regra abaixo e explique em `notas`:
+- a meta do padrão é de **8 a 12 fotos**, cada uma com uma função (os mais vendidos têm 7,7 em média);
 - menos de 6 fotos → marque como pendente as que faltam;
-- 6 ou mais fotos, mas sem ver o conteúdo → deixe a capa pendente.
+- de 6 a 7 fotos → marque `extra` como M ("completar a galeria até 8–12 fotos");
+- 8 ou mais fotos, mas sem ver o conteúdo → deixe a capa pendente.
 
 ### Publicidade
 
@@ -114,6 +118,9 @@ Confere se a chave funciona. Resposta: `{ "nome", "funcao": "avaliacao" }`.
 
 ### 5.1b `GET /guia`
 Este guia, sempre na versão mais nova, do jeito que o gestor deixou no sistema (Markdown). Leia no começo de cada rodada: se o gestor mudou alguma regra, vale a versão do sistema.
+
+### 5.1c `GET /padrao`
+O padrão iComm de anúncio de alta performance: os 8 pilares e o checklist de 24 itens que estão por trás dos critérios do item 3. Leia ao começar.
 
 ### 5.2 `GET /clientes`
 Os clientes que têm anúncios para você avaliar, com a quantidade de cada um. Use para escolher **um cliente de cada vez**.

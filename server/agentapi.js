@@ -53,7 +53,7 @@ async function fecharPedidos(companyId) {
 
 // ---- guia (.md) de cada agente: o que está salvo no sistema; se ninguém editou, o arquivo padrão (docs/AGENTE_<FUNÇÃO>.md) ----
 const DOCS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'docs');
-const GUIA_ARQ = { avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', ficha: 'AGENTE_FICHA_TECNICA.md', ficha_revisor: 'AGENTE_REVISOR_FICHA.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
+const GUIA_ARQ = { padrao: 'PADRAO_ANUNCIO_ALTA_PERFORMANCE.md', avaliacao: 'AGENTE_AVALIAR_ANUNCIOS.md', ficha: 'AGENTE_FICHA_TECNICA.md', ficha_revisor: 'AGENTE_REVISOR_FICHA.md', texto: 'AGENTE_TITULO_DESCRICAO.md', anuncios: 'AGENTE_CRIAR_ANUNCIO.md', promocoes: 'AGENTE_PROMOCOES.md', ads: 'AGENTE_ADS.md', fotos: 'AGENTE_FOTOS.md', clips: 'AGENTE_CLIPS.md', funil: 'AGENTE_PESQUISA_FUNIL.md' };
 function guiaPadrao(func) { try { return fs.readFileSync(path.join(DOCS, GUIA_ARQ[func] || '-'), 'utf8'); } catch { return null; } }
 export async function guiaDoAgente(companyId, func) {
   const g = await one('SELECT g.content, g.updated_at, u.name AS updated_name FROM agent_guides g LEFT JOIN users u ON u.id=g.updated_by WHERE g.company_id=$1 AND g.func=$2', [companyId, func]);
@@ -178,7 +178,7 @@ const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.data->'refazer' AS refa
 export function registerAgentApi(app) {
   const r = '/api/agente';
   app.use(r, agentAuth);
-  app.get(`${r}/eu`, wrap(async (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs, guia: `${r}/guia`,
+  app.get(`${r}/eu`, wrap(async (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs, guia: `${r}/guia`, padrao: `${r}/padrao`,
     claude: { disponivel: hasKey(await settings(req.agent.company_id), 'claude'), endpoint: `${r}/claude` } })));
   // Claude do sistema para qualquer agente: a chave fica no Render, o agente usa pela chave dele; custo por agente e por cliente
   app.post(`${r}/claude`, wrap(async (req, res) => {
@@ -201,6 +201,12 @@ export function registerAgentApi(app) {
       broadcast(it.company_id, { type: 'gc' });
     }
     res.json(out);
+  }));
+  // o padrão iComm de anúncio de alta performance (base de todos os agentes)
+  app.get(`${r}/padrao`, wrap(async (req, res) => {
+    const g = await guiaDoAgente(req.agent.company_id, 'padrao');
+    if (req.query.formato === 'json') return res.json(g);
+    res.type('text/markdown; charset=utf-8').send(g.conteudo || '');
   }));
   // o guia (.md) da função deste agente — leia antes de trabalhar; ?formato=json traz também quem editou e quando
   app.get(`${r}/guia`, wrap(async (req, res) => {
@@ -502,11 +508,11 @@ export function registerAgentKeys(app, { adminOnly }) {
   // guias (.md) — todos da equipe leem; só administrador edita
   app.get('/api/agent-guides/:func', wrap(async (req, res) => {
     if (req.user.role === 'client') throw new HttpError(403, 'Sem permissão');
-    if (!FUNCS[req.params.func]) throw new HttpError(404, 'Agente inválido');
-    res.json({ funcao: req.params.func, nome: FUNC_LABEL[req.params.func], ...(await guiaDoAgente(req.user.company_id, req.params.func)), tem_padrao: !!guiaPadrao(req.params.func) });
+    if (!FUNCS[req.params.func] && req.params.func !== 'padrao') throw new HttpError(404, 'Agente inválido');
+    res.json({ funcao: req.params.func, nome: req.params.func === 'padrao' ? 'Padrão de anúncio de alta performance' : FUNC_LABEL[req.params.func], ...(await guiaDoAgente(req.user.company_id, req.params.func)), tem_padrao: !!guiaPadrao(req.params.func) });
   }));
   app.put('/api/agent-guides/:func', adminOnly, wrap(async (req, res) => {
-    const func = FUNCS[req.params.func] ? req.params.func : null; if (!func) throw new HttpError(400, 'Agente inválido');
+    const func = FUNCS[req.params.func] || req.params.func === 'padrao' ? req.params.func : null; if (!func) throw new HttpError(400, 'Agente inválido');
     if (req.body?.voltar_padrao) { await pool.query('DELETE FROM agent_guides WHERE company_id=$1 AND func=$2', [req.user.company_id, func]); return res.json({ ok: true }); }
     const c = String(req.body?.conteudo || '').trim(); if (!c) throw new HttpError(400, 'O guia está vazio');
     await pool.query(`INSERT INTO agent_guides (company_id, func, content, updated_by, updated_at) VALUES ($1,$2,$3,$4,now())

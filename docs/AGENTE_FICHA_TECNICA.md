@@ -39,12 +39,18 @@ Depois vêm Ads e Pesquisa + Funil.
 
 ## 2. O que a ficha deve ter (peça isso ao Claude)
 
+> **Base:** o **pilar 3 (ficha técnica e campo Modelo)** do padrão iComm de anúncio de alta performance (`GET /padrao`). A ficha do produto é a fonte de **todos** os pilares: título (produto, marca, modelo, especificação), filtros da ficha da plataforma, textos das fotos (benefícios, medidas, objeções, itens inclusos, prova) e roteiro dos clips. Por isso esses campos precisam estar completos e com fonte.
+
 Os campos sugeridos estão abaixo. Você pode criar outros, usar seções dentro de seções e listas. Os nomes dos campos são as chaves em minúsculas, com `_`.
 
 | Campo | O que colocar |
 |---|---|
 | `resumo` | O produto em 2 ou 3 frases |
-| `marca`, `modelo`, `ean` | Exatamente como no fabricante ou na embalagem |
+| `marca` | A marca original, como no fabricante. Sem marca: `"Genérica"` |
+| `modelo` | O **nome comercial** que o fabricante dá (Veloz 3, L-99-FB, A400). Não é a marca, a categoria nem o SKU |
+| `modelo_alfanumerico`, `linha`, `versao` | O código do fabricante (etiqueta, caixa, manual), a família de produtos da marca e o modelo detalhado. Em categorias sem modelo (ex.: suplementos), `nome_comercial` e `linha` |
+| `ean` | O GTIN/EAN do código de barras (8 a 14 dígitos), nunca o SKU. Kit de produtos diferentes: um por produto. Pack de iguais: o de 1 unidade. Variações: um para cada (em `variacoes`). Sem código: `"não tem"` |
+| `especificacao_principal` | O dado técnico que decide a compra e vai no título (550W, 300g, 2,2L, 128GB) |
 | `categoria` | A categoria certa no marketplace (nome e caminho) |
 | `tipo` | O que é o produto |
 | `dimensoes_produto`, `peso_produto` | Medidas e peso reais, com unidade |
@@ -55,13 +61,14 @@ Os campos sugeridos estão abaixo. Você pode criar outros, usar seções dentro
 | `compatibilidade` | Com o que funciona ou não funciona |
 | `variacoes` | Cores, tamanhos e kits |
 | `especificacoes` | Todos os atributos técnicos da categoria (seção com chave e valor) |
-| `diferenciais`, `argumentos_venda` | Por que comprar este produto |
+| `diferenciais`, `argumentos_venda` | Por que comprar este produto. Escreva como **característica → benefício** ("550W → tritura gelo rápido"): vira foto de benefícios e descrição |
 | `publico`, `usos` | Para quem é, e como e onde usar |
 | `cuidados` | Segurança, restrições e armazenamento |
-| `objecoes`, `perguntas_frequentes` | As dúvidas de quem compra, com as respostas (lista de `{ duvida, resposta }`) |
-| `palavras_chave` | As palavras mais buscadas na JoomPulse para o produto e a categoria |
+| `objecoes`, `perguntas_frequentes` | As dúvidas de quem compra, com as respostas e a **prova** (lista de `{ duvida, resposta, prova }`). Tire das perguntas e avaliações reais dos anúncios e dos concorrentes |
+| `palavras_chave` | As buscas da JoomPulse para o produto e a categoria, com volume e concorrência quando houver. Inclua as de **cauda longa** e as **buscas pelo modelo**. Sem marcas de terceiros nem erros de digitação |
 | `concorrentes` | Os anúncios de referência que mais vendem, com o que fazem bem |
-| `regras_marketplace` | Atenções por canal: limite de título, atributos obrigatórios, proibições |
+| `regras_marketplace` | Atenções por canal: limite de título, atributos **obrigatórios** e os que **viram filtro** na categoria, proibições |
+| `objecoes_por_categoria` | (opcional) As dúvidas típicas da categoria: eletro (é bivolt? faz barulho?), moda (veste grande? desbota?), suplemento (é puro? engorda?), casa (cabe? precisa montar?) |
 | `fontes` | De onde veio cada dado |
 | `pendencias` | O que não deu para confirmar e precisa do cliente |
 
@@ -71,7 +78,7 @@ Os campos sugeridos estão abaixo. Você pode criar outros, usar seções dentro
 
 | # | Verificação | Peça correção ao Claude quando… |
 |---|---|---|
-| 1 | **Dados técnicos certos** (marca, modelo, EAN, medidas, peso, voltagem, material, conteúdo da embalagem) | um valor contradiz a plataforma, o fabricante ou a embalagem; tem unidade errada; o EAN é inválido |
+| 1 | **Dados técnicos certos** (marca, modelo, EAN, medidas, peso, voltagem, material, conteúdo da embalagem) | um valor contradiz a plataforma, o fabricante ou a embalagem; tem unidade errada; o EAN é inválido ou é o SKU; o `modelo` traz a marca, a categoria ou o SKU no lugar do nome comercial |
 | 2 | **Fonte para cada dado técnico** | o dado aparece sem fonte em `fontes`, ou parece inventado |
 | 3 | **Completude** | faltam campos essenciais da categoria (os atributos obrigatórios do marketplace, as medidas e o peso da embalagem, o conteúdo da embalagem) sem estarem em `pendencias` |
 | 4 | **Categoria** | a categoria não corresponde ao produto |
@@ -98,6 +105,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 | Chamada | Para quê |
 |---|---|
 | `GET /guia` | este guia, na versão do sistema. Leia no começo de cada rodada |
+| `GET /padrao` | o **padrão iComm de anúncio de alta performance** (os 8 pilares, com o porquê de cada regra). Leia ao começar e quando o gestor avisar que mudou |
 | `GET /clientes` | clientes com fichas para fazer |
 | `GET /fila?cliente=ID` | as fichas pedidas: `id`, `cliente_id`, `sku`, `anuncio_id`, `ficha_produto` (a ficha aprovada hoje, se houver) e `data` (com `anuncios` do SKU, `ficha_atual`, `campos`, `melhorias` e `motivo_reprova`) |
 | `GET /anuncios/:anuncio_id/plataforma` | o anúncio ao vivo: ficha da plataforma, categoria, descrição, fotos e preço. Leia de cada anúncio do SKU (`data.anuncios`) |

@@ -34,25 +34,50 @@ Você **não escreve o texto você mesmo** e **não sobe nada**: quem escreve é
 
 ## 2. O padrão (peça isso ao Claude e confira)
 
-### 2.1 Título
+> **Base:** este agente segue os **pilares 1, 2, 3 e 8** do padrão iComm de anúncio de alta performance (`GET /padrao`). Leia o padrão completo uma vez; aqui estão as regras práticas.
 
-- Limite: o de `campos.limites.titulo_max` (no **Mercado Livre** costuma ser **60**, na **Shopee 120**). Se `titulo_editavel` for falso, avise no `resumo`.
-- Estrutura: **produto (o que é) + marca + modelo/atributo principal + diferencial** (tamanho, voltagem, quantidade, cor).
-- As palavras mais buscadas na JoomPulse vêm primeiro. Sem repetir palavra.
-- **Proibido:** "oferta", "promoção", "frete grátis", "melhor", "original" (quando não for marca), emojis, CAIXA ALTA inteira, símbolos, link, telefone e nome de outra marca.
-- Se o anúncio for de catálogo ou já tiver vendido no Mercado Livre, o título pode não ser editável. Peça mesmo assim e avise no `resumo` da entrega.
+### 2.1 Título (pilar 1: ser encontrado)
 
-### 2.2 Descrição
+O título serve para **ser encontrado** (o buscador compara a busca com o título e a ficha), para **ser escolhido** (no celular aparecem só as primeiras palavras) e para **ser entendido** (o comprador precisa saber o que é em 1 segundo).
 
-Use sempre os **5 blocos**, com estes títulos:
+- **Limite:** o de `campos.limites.titulo_max`. No Mercado Livre costuma ser **60** (em celulares, 150); na Shopee, **120**. Se `titulo_editavel` for falso (anúncio que já vendeu ou de catálogo), avise no `resumo`.
+- **Fórmula oficial do Mercado Livre:** **Produto + Marca + Modelo + Especificação técnica principal.**
+  - **Produto:** o que é, na palavra que o comprador usa ("Liquidificador", não "Mixer de bancada"). O título **começa pelo produto**.
+  - **Marca:** a original. Sem marca, o produto é genérico e isso vai na ficha, não no título.
+  - **Modelo:** o nome que o fabricante dá (L-99 FB, Veloz 3, A400), tirado da ficha do produto.
+  - **Especificação:** o dado que decide a compra (550W, 128GB, 300g, 2,2L).
+- **Fórmulas por tipo de produto:**
 
-1. **O que é:** o produto em 2 ou 3 frases, com as palavras-chave.
-2. **Benefícios:** de 4 a 6 linhas curtas, do benefício mais forte para o mais fraco.
-3. **Especificações:** só dados reais (marca, modelo, medidas, peso, material, voltagem, conteúdo da embalagem).
-4. **Como usar:** passo a passo simples.
-5. **Garantia e dúvidas:** garantia real do fabricante e respostas às 2 ou 3 dúvidas mais comuns.
+| Tipo | Estrutura | Exemplo |
+|---|---|---|
+| Eletro / eletrônico | Produto + Marca + Modelo + Potência/Capacidade | Liquidificador Mondial L-99 FB 550W 2,2L |
+| Moda / calçados | Produto + Gênero + Marca + Modelo + Uso | Tênis Masculino Olympikus Veloz 3 Corrida |
+| Suplementos | Produto + Tipo + Marca + Peso + Rendimento | Creatina Monohidratada Next10 300g 60 Doses |
+| Acessórios compatíveis | Produto + "para/compatível com" + Marca/Modelo | Capa para iPhone 15 Pro Silicone |
+| Marca própria / genérico | Produto + Atributo-chave + Benefício + Uso | Camisa Social Masculina Slim Fit Passa Fácil |
+| Kits e packs | Kit + Quantidade + Produto + Marca + Atributo | Kit 6 Pares Meias Lupo Algodão Cano Médio |
 
-- Sem link, telefone, e-mail, @, nome de loja externa ou promessa que o anúncio não cumpre.
+- **As 5 regras oficiais:**
+  1. **Seja claro:** estrutura simples, e o título bate com a ficha (gênero, voltagem, quantidade).
+  2. **Não repita informação:** "usado" e "recondicionado" não vão no título.
+  3. **Use variações:** cor, tamanho e sabor **não** vão no título quando o anúncio tem variações.
+  4. **Nada de serviços:** frete grátis, devolução e parcelamento o canal já mostra.
+  5. **Não cite promoção:** "oferta", "promoção", "desconto" não melhoram a posição.
+- **Também proibido:** palavras grudadas ("800mlgarrafa"), erros de digitação (mesmo os muito buscados), parênteses e símbolos à toa, emojis, CAIXA ALTA inteira, "melhor", "original" (quando não for parte da marca), link, telefone e **marca de outra empresa** ("tipo Nike", "réplica"). Para acessórios, use "para" ou "compatível com".
+
+### 2.2 Descrição (pilar 8: decidir)
+
+A descrição termina o trabalho: responde a dúvida que sobrou, **sem repetir a ficha técnica**. Use sempre estes **6 blocos**, com títulos:
+
+1. **O que é e para quem:** o produto em 2 ou 3 frases, com o uso e as palavras-chave.
+2. **Benefícios:** lista curta (de 3 a 6 linhas), transformando característica em benefício ("550W → tritura gelo rápido").
+3. **Perguntas frequentes:** as objeções reais, da ficha (`objecoes`, `perguntas_frequentes`), com resposta curta.
+4. **Modo de uso e cuidados:** passo a passo simples, com os cuidados da ficha.
+5. **O que vem na caixa:** o conteúdo da embalagem da ficha.
+6. **Garantia e avisos:** a garantia real do fabricante e os avisos.
+
+- Detalhes que não têm campo na ficha técnica da plataforma vão aqui.
+- Sem link, telefone, e-mail, @, nome de loja externa, preço, frete ou promoção.
 - Texto simples, sem HTML. Frases curtas.
 
 ### 2.3 Ficha técnica da plataforma
@@ -72,10 +97,23 @@ Funciona no **Mercado Livre, Shopee e Magalu**. Se o bloco `campos` vier com `av
 - Use o nome e o formato que o canal pede: unidades (cm, kg, V), valores da lista do canal quando houver ("Sim/Não", cores da lista). Mantenha o `id` do atributo quando a plataforma informar (ex.: `BRAND`, `MODEL`, `GTIN` no Mercado Livre).
 - Não altere atributo que já está certo na plataforma. Corrija o errado e complete o que falta.
 - Formato: lista `[{ "id": "BRAND", "nome": "Marca", "valor": "Atcllor" }, ...]`.
+- **Pilar 3, regras que fazem diferença:**
+  - **Quanto mais completa, maior a exposição.** Cada filtro da busca é um campo da ficha: campo vazio deixa o anúncio fora do filtro. Se o concorrente preenche e você não, o anúncio dele fica mais completo.
+  - **Modelo** = o nome comercial que o fabricante dá (Veloz 3, L-99-FB). Não é a marca, a categoria nem o SKU. Preencha também **Modelo alfanumérico** (código do fabricante), **Linha** e **Versão/Modelo detalhado** quando a categoria tiver. Sem campo Modelo (ex.: suplementos), use **Nome comercial** e **Linha**. O modelo vai no título **e** na ficha.
+  - **GTIN/EAN:** o número do código de barras (8 a 14 dígitos), nunca o SKU. Errado: o anúncio pode ser excluído. Vazio: pode ser pausado. Kit de produtos diferentes: um código por produto. Pack de iguais: o código de 1 unidade. Variações: um para cada. Se a ficha do produto não tem o código, deixe vazio e avise no `resumo`.
+  - **"Não se aplica"** só quando a característica realmente não corresponde ao produto.
+  - Os campos que viram filtro (voltagem, material, gênero, uso, capacidade, sabor) têm prioridade depois dos obrigatórios.
 
-### 2.4 Palavras-chave
+### 2.4 Palavras-chave (pilar 2)
 
-O Claude devolve as palavras que usou e de onde vieram, de **5 a 15**. Mande-as em `resultado.palavras_chave` na entrega. Elas ficam registradas com o anúncio.
+- **Cabeça × cauda longa:** quanto mais específica a busca, menos concorrência. "tenis" tem 776 mil anúncios; "tenis ortopedico feminino", 3.850. A cauda longa é de quem já sabe o que quer: converte mais e concorre menos.
+- **As 3 fontes**, que o Claude consulta pela JoomPulse e pelo próprio canal:
+  1. as sugestões da barra de busca (como o comprador completa a busca);
+  2. as **buscas em alta** da categoria, com o número de anúncios que disputam cada uma (busca em alta com pouca concorrência é oportunidade);
+  3. a própria busca: buscas relacionadas, filtros aplicados e títulos dos 10 primeiros.
+- **Método:** coletar → limpar (tirar marcas de terceiros, erros e o que o produto não tem) → agrupar (produto, marca, modelo, especificação, uso, público) → priorizar → distribuir.
+- **Onde vai cada palavra:** o essencial no **título**; o que vira filtro na **ficha técnica da plataforma**; cor, tamanho e sabor nas **variações**; uso, benefícios e perguntas na **descrição**.
+- O Claude devolve as palavras que usou e de onde vieram, de **5 a 15**. Mande-as em `resultado.palavras_chave` na entrega. Elas ficam registradas com o anúncio.
 
 ---
 
@@ -84,11 +122,11 @@ O Claude devolve as palavras que usou e de onde vieram, de **5 a 15**. Mande-as 
 | # | Verificação | Peça correção ao Claude quando… |
 |---|---|---|
 | 1 | **Limite do canal** | o título passa do limite (ML 60, Shopee 120) |
-| 2 | **Estrutura do título** | falta o tipo do produto, a marca ou o atributo principal; a ordem não segue produto + marca + modelo + diferencial |
+| 2 | **Estrutura do título** | não começa pelo produto; falta a marca, o modelo (se houver) ou a especificação que decide a compra; não segue a fórmula do tipo de produto (item 2.1) |
 | 3 | **Palavras-chave (JoomPulse)** | as mais buscadas não estão no começo, há palavra repetida, ou as palavras não têm relação com o produto |
-| 4 | **Termos proibidos** | aparece "oferta", "promoção", "frete grátis", "melhor", "original" (se não for marca), emoji, CAIXA ALTA, símbolo, link, telefone, e-mail, @ ou marca de outra empresa |
+| 4 | **Termos proibidos** | aparece "oferta", "promoção", "desconto", frete, parcelamento, "usado", cor/tamanho/sabor com variações, "melhor", "original" (se não for marca), palavra grudada, erro de digitação, parênteses, emoji, CAIXA ALTA, link, telefone, e-mail, @ ou marca de outra empresa |
 | 5 | **Dados conferem com a ficha** | algum dado técnico (medida, voltagem, peso, garantia) diverge da ficha do produto ou não está nela |
-| 6 | **Os 5 blocos da descrição** | falta algum bloco, ou os títulos dos blocos não estão lá |
+| 6 | **Os 6 blocos da descrição** | falta algum bloco (o que é, benefícios, perguntas frequentes, modo de uso, o que vem na caixa, garantia), ou a descrição só repete a ficha |
 | 7 | **Promessas** | promete o que o produto não faz, ou cita certificação sem registro na ficha |
 | 8 | **Só o pedido** | o Claude mexeu em parte que não foi pedida ou que já estava aprovada (`refazer_so`) |
 | 9 | **Ficha técnica da plataforma** | algum valor diverge da ficha do produto ou não está nela; ficou vazio um campo de `campos.resumo` (obrigatório ou recomendado) que a ficha do produto tem; valor fora de `valores_aceitos` ou unidade fora de `unidades` |
@@ -112,6 +150,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 |---|---|
 | `GET /eu` | confere a chave |
 | `GET /guia` | este guia, na versão mais nova do sistema. Leia no começo de cada rodada |
+| `GET /padrao` | o **padrão iComm de anúncio de alta performance** (os 8 pilares, com o porquê de cada regra). Leia ao começar e quando o gestor avisar que mudou |
 | `GET /clientes` | clientes com trabalho para você e quantos itens cada um tem |
 | `GET /fila?cliente=ID` | os itens de um cliente: `id`, `cliente_id`, `anuncio_id`, `sku`, `canal`, `ad_code`, `anuncio_titulo`, `checklist`, `refazer_so`, `ficha_produto` e `data` (com `faltam`, `melhorias`, `motivo_reprova` e `draft`) |
 | `GET /anuncios/:anuncio_id/plataforma` | o anúncio ao vivo: título, descrição, ficha, categoria, fotos e preço |
@@ -125,7 +164,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 {
   "cliente_id": 3,
   "item_id": 120,
-  "system": "Você é o Claude, redator de anúncios para marketplaces brasileiros. Use a JoomPulse para as palavras-chave mais buscadas e os concorrentes. Use só dados da ficha do produto; nunca invente. Siga o padrão: título = produto + marca + modelo/atributo + diferencial, dentro do limite do canal, sem termos proibidos; descrição nos 5 blocos (O que é, Benefícios, Especificações, Como usar, Garantia e dúvidas), texto simples, sem link, telefone ou e-mail. Ficha técnica da plataforma: atributos da categoria do canal, com valores só da ficha do produto, no formato [{ id, nome, valor }]. Responda só com JSON: { titulo, descricao, ficha, palavras_chave: [{ termo, fonte }] } (só as partes pedidas).",
+  "system": "Você é o Claude, redator de anúncios para marketplaces brasileiros. Use a JoomPulse para as palavras-chave mais buscadas e os concorrentes. Use só dados da ficha do produto; nunca invente. Siga o padrão: título = Produto + Marca + Modelo + Especificação principal (começa pelo produto), dentro do limite do canal, sem promoção, frete, cor/tamanho com variações, palavra grudada nem marca de terceiros; descrição em 6 blocos (O que é e para quem, Benefícios, Perguntas frequentes, Modo de uso e cuidados, O que vem na caixa, Garantia e avisos), sem repetir a ficha, texto simples, sem link, telefone ou e-mail. Palavras-chave: priorize cauda longa em alta e com pouca concorrência. Ficha técnica da plataforma: atributos da categoria do canal, com valores só da ficha do produto, no formato [{ id, nome, valor }]. Responda só com JSON: { titulo, descricao, ficha, palavras_chave: [{ termo, fonte }] } (só as partes pedidas).",
   "prompt": "Canal: Mercado Livre\nPedido: título, descrição e ficha técnica da plataforma\nMelhorias: [...]\nFicha do produto: {...}\nCampos do anúncio (da API): {limites, atributos, resumo}\nAnúncio hoje: {titulo, descricao, ficha}",
   "max_tokens": 4000
 }
@@ -143,7 +182,7 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
   "cliente_id": 3,
   "draft": {
     "titulo": "Cloro Para Piscina 3 Em 1 Atcllor Balde 10kg",
-    "descricao": "O que é\n...\n\nBenefícios\n...\n\nEspecificações\n...\n\nComo usar\n...\n\nGarantia e dúvidas\n...",
+    "descricao": "O que é e para quem\n...\n\nBenefícios\n...\n\nPerguntas frequentes\n...\n\nModo de uso e cuidados\n...\n\nO que vem na caixa\n...\n\nGarantia e avisos\n...",
     "ficha": [{ "id": "BRAND", "nome": "Marca", "valor": "Atcllor" }, { "id": "NET_WEIGHT", "nome": "Peso líquido", "valor": "10 kg" }]
   },
   "resultado": { "palavras_chave": [{ "termo": "cloro piscina 3 em 1", "fonte": "JoomPulse – mais buscadas da categoria" }] },
@@ -153,7 +192,7 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
     "resumo": "Na 1ª versão o título passou de 60 caracteres; corrigido.",
     "problemas": [{ "campo": "descricao", "problema": "Garantia não informada na ficha", "gravidade": "leve" }]
   },
-  "resumo": "Título com marca e quantidade; descrição nos 5 blocos."
+  "resumo": "Título com produto, marca, modelo e peso; descrição nos 6 blocos; 5 obrigatórios e 3 filtros preenchidos na ficha."
 }
 ```
 - No `draft`, mande só as partes pedidas (`titulo`, `descricao` e/ou `ficha`), na versão final do Claude. Não reescreva por conta própria.
