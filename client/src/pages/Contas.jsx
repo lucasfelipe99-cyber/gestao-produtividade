@@ -56,7 +56,7 @@ export default function Contas() {
       ) : (<div key={one.id}>
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
-        {aba === 'texto' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para escrever o título e a descrição, avalia o que o Claude entregou e, se achar erro, pede a correção. Só chega para você o que ele já conferiu, com a nota. Só é gerado para SKU que já tem a ficha do produto aprovada.</div><AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} /></>}
+        {aba === 'texto' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer o título, a descrição e a <b>ficha técnica da plataforma</b> de cada anúncio (a partir da ficha do produto), avalia o que o Claude entregou e, se achar erro, pede a correção. Só chega para você o que ele já conferiu, com a nota. Só é gerado para SKU que já tem a ficha do produto aprovada.</div><AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} /></>}
         {aba === 'ficha' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer a ficha, avalia como analista o que o Claude entregou e, se achar erro, pede a correção ao Claude. Só quando estiver certa ela chega para você, com a nota e o parecer do Grok.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
         {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
@@ -160,7 +160,7 @@ function DecideBar({ it, onClose }) {
   return (<><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
     <button className="btn primary" onClick={async () => { if (await decide(it.id, true)) onClose(); }}>Aprovar {label}</button></>);
 }
-const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica', categoria: 'Categoria', variacoes: 'Variações' };
+const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
 function ParteValor({ k, v }) {
   if (v == null || v === '') return <span className="muted">—</span>;
   if (k === 'titulo') return <b>{v} <span className="muted small">({String(v).length}/60)</span></b>;

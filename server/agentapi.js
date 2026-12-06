@@ -80,7 +80,7 @@ export async function temRevisor(companyId) {
 
 // ---- demandas: o que o avaliador sugere vira trabalho do agente certo quando o gestor aprova ----
 const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra'].includes(k) ? 'foto' : k === 'video' ? 'clip' : ['ads', 'afiliados'].includes(k) ? 'ads'
-  : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : ['titulo', 'descricao'].includes(k) ? 'texto' : ['ficha', 'categoria'].includes(k) ? 'ficha' : 'anuncio');
+  : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : ['titulo', 'descricao', 'ficha'].includes(k) ? 'texto' : k === 'categoria' ? 'ficha' : 'anuncio');
 const DESTINO_NOME = { ficha: 'Ficha técnica do produto', texto: 'Título e descrição', anuncio: 'Criar anúncio', foto: 'Fotos', clip: 'Clips', ads: 'Ads', promo: 'Promoções e cupons' };
 const FUNC_DA_TAB = { ficha: 'ficha', texto: 'texto', anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads' };
 export async function criarDemanda(sg, quem) {

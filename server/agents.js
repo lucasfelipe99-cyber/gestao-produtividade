@@ -55,6 +55,7 @@ export async function scanCompany(companyId) {
   let created = 0;
   const novos = {};
   const fichasPendentes = [];
+  const comFicha = new Set((await Q('SELECT business_id, sku_norm FROM product_sheets WHERE company_id=$1', [companyId])).map((r) => `${r.business_id}|${r.sku_norm}`));
   const add = async (tab, kind, a, stage, data, title) => {
     const key = a.id ? `${tab}:a${a.id}` : `${tab}:${a.business_id}:${a.channel_id}:${(a.sku || '').toLowerCase()}`;
     if (open.has(key)) return; open.add(key);
@@ -67,10 +68,11 @@ export async function scanCompany(companyId) {
     if (!a.ad_code) await add('anuncio', 'criar', a, 'a_escrever', {}, null);
     // título, descrição, ficha técnica ou categoria pendentes → o Claude reescreve o anúncio
     // título e descrição → agente Título e descrição; ficha e categoria → Criar anúncio
-    const texto = [['titulo', 'Título'], ['descricao', 'Descrição']].filter(([k]) => pending(a, k));
+    const texto = [['titulo', 'Título'], ['descricao', 'Descrição'], ['ficha', 'Ficha técnica da plataforma']].filter(([k]) => pending(a, k));
     if (a.ad_code && texto.length) await add('texto', 'texto', a, 'a_escrever', { faltam: texto.map(([k, l]) => ({ k, l })), contexto: `Melhorar: ${texto.map(([, l]) => l).join(', ')}` }, null);
     // ficha técnica e categoria → agente Ficha técnica do produto (uma ficha por SKU)
-    if (a.sku && ['ficha', 'categoria'].some((k) => pending(a, k))) fichasPendentes.push(a.id);
+    // ficha da plataforma pendente sem ficha do produto no sistema → pede a ficha do produto primeiro; categoria pendente → ficha do produto
+    if (a.sku && (pending(a, 'categoria') || (pending(a, 'ficha') && !comFicha.has(`${a.business_id}|${String(a.sku).trim().toLowerCase()}`)))) fichasPendentes.push(a.id);
     // fotos que faltam na trilha
     const faltam = PHOTO.filter(([k]) => pending(a, k)).map(([k, l]) => ({ k, l }));
     if (a.ad_code && faltam.length) await add('foto', 'fotos', a, 'roteiro', { faltam }, null);
@@ -160,6 +162,24 @@ function porCliente(list, n) {
 }
 
 // quando uma parte é aprovada, ela vai direto para a fila de envio do sistema (não espera o resto ficar pronto)
+// ficha do produto aprovada → cada anúncio do SKU precisa da ficha técnica da plataforma atualizada (agente Título e descrição)
+async function pedirFichaPlataforma(companyId, ad, quem) {
+  const full = await one('SELECT id, ad_code, business_id, channel_id, sku, title FROM ads WHERE id=$1', [ad.id]);
+  if (!full?.ad_code) return;
+  const FAZ = { k: 'ficha', l: 'Ficha técnica da plataforma' };
+  const aberto = await one(`SELECT id, stage, data FROM gc_items WHERE company_id=$1 AND tab='texto' AND ad_id=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [companyId, full.id, FINAL]);
+  if (aberto) {
+    if ((aberto.data?.faltam || []).some((x) => x.k === 'ficha')) return;
+    if (aberto.stage !== 'a_escrever') return; // já está em aprovação: a ficha da plataforma entra no próximo pedido
+    await pool.query(`UPDATE gc_items SET data = jsonb_set(data, '{faltam}', COALESCE(data->'faltam','[]'::jsonb) || $2::jsonb), history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+      [aberto.id, JSON.stringify([FAZ]), hist(quem, 'Ficha do produto aprovada: incluir a ficha técnica da plataforma')]);
+    return;
+  }
+  await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,'texto','texto',$2,$3,$4,$5,$6,'a_escrever',$7,$8)`,
+    [companyId, full.business_id, full.channel_id, full.id, full.sku, full.title || full.sku, JSON.stringify({ faltam: [FAZ], contexto: 'A ficha do produto foi aprovada: montar a ficha técnica desta plataforma a partir dela' }),
+      hist(quem, 'Ficha do produto aprovada: pedir a ficha técnica da plataforma')]);
+}
+
 async function enviarAprovado(it, quem) {
   const base = { company_id: it.company_id, business_id: it.business_id, channel_id: it.channel_id, ad_id: it.ad_id, sku: it.sku, title: it.title };
   const d = it.data || {};
@@ -180,9 +200,8 @@ async function enviarAprovado(it, quem) {
   if (it.tab === 'ficha') {
     // a ficha é do SKU: vai para todos os anúncios desse SKU do cliente
     const ads = await Q(`SELECT id, business_id, channel_id, sku, title FROM ads WHERE business_id=$1 AND lower(trim(sku))=lower(trim($2)) AND NOT archived`, [it.business_id, it.sku]);
-    const f = d.ficha || {};
-    for (const ad of ads) await criarEnvio({ company_id: it.company_id, business_id: ad.business_id, channel_id: ad.channel_id, ad_id: ad.id, sku: ad.sku, title: ad.title },
-      { ficha: f, categoria: f.categoria || null }, 'Ficha técnica do produto', quem, it.id);
+    // a ficha do produto fica no sistema; a ficha técnica de cada plataforma é feita pelo agente Título e descrição a partir dela
+    for (const ad of ads.filter((x) => x.id)) await pedirFichaPlataforma(it.company_id, ad, quem);
   }
   return null;
 }

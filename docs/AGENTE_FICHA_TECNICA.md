@@ -172,8 +172,9 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
 - **Reprovada pelo gestor:** volta para a sua fila com o `motivo_reprova`. Acione o Claude para corrigir e entregue de novo.
 - **Aprovada:**
   - vira a **ficha do SKU no sistema** (coluna "Ficha do produto" na página Anúncios), com versão e histórico;
-  - entra na **fila de envio** de cada anúncio do SKU. O sistema sobe todo dia às 18h, junto com o que mais estiver aprovado.
-- **Trava de 7 dias:** depois de uma alteração, o anúncio fica 7 dias sem nova alteração. Hoje o envio ainda está em modo teste.
+  - libera o SKU para título, descrição, fotos, clips e criar anúncio;
+  - o sistema pede ao agente **Título e descrição** a **ficha técnica da plataforma** de cada anúncio do SKU (os atributos de cada canal, montados a partir da sua ficha). É essa que sobe para o marketplace, depois de aprovada.
+- A ficha do produto não sobe direto: ela é a fonte de dados para os outros agentes.
 
 ---
 

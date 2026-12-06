@@ -11,7 +11,7 @@ const Q = async (sql, p) => (await pool.query(sql, p)).rows;
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 const hoje = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })).toISOString().slice(0, 10);
 const maisDias = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-export const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 'Fotos', video: 'Vídeo', ficha: 'Ficha técnica', categoria: 'Categoria', variacoes: 'Variações', anuncio_novo: 'Anúncio novo' };
+export const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 'Fotos', video: 'Vídeo', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações', anuncio_novo: 'Anúncio novo' };
 
 // entra na fila de envio (uma linha por aprovação; o envio diário junta as do mesmo anúncio)
 export async function criarEnvio(base, partes, origem, quem, origemItem = null) {

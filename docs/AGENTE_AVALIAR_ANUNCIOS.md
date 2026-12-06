@@ -89,7 +89,8 @@ Para **cada M** (e para pendências importantes que dá para resolver), mande um
 - `palavras_chave` (opcional): só uma pista. Quem define as palavras-chave, o título, a descrição e a ficha técnica é o **Claude, com a JoomPulse**. Você aponta o problema; não escreva o texto novo.
 
 Cada ponto de melhoria vira uma **demanda sugerida**. Ela **só vai para o outro agente depois que o gestor aprovar**, uma por uma ou várias de uma vez, em Agentes → Avaliar anúncios → Demandas sugeridas. Depois de aprovada, vai para a fila do agente certo:
-- **Ficha técnica e categoria** → agente Ficha técnica do produto (uma ficha por SKU).
+- **Ficha técnica** (os atributos do anúncio na plataforma) → agente Título e descrição, que monta a ficha técnica da plataforma a partir da ficha do produto do sistema.
+- **Categoria** → agente Ficha técnica do produto (uma ficha por SKU).
 - **Título e descrição** → agente Título e descrição. O Claude reescreve usando a JoomPulse (palavras-chave e concorrentes).
 - **No ar** e anúncio que falta → Criar anúncio.
 - Depois de aprovado, **quem sobe é o sistema**, todo dia às 18h, com a trava de 7 dias entre alterações do mesmo anúncio.
