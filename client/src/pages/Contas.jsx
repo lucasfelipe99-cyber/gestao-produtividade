@@ -397,7 +397,6 @@ function Avaliacoes() {
   return (
     <div>
       <PedirAvaliacao />
-      <DemandasSugeridas />
       <div className="row gap" style={{ alignItems: 'baseline' }}><h3>Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
       <p className="small muted" style={{ marginTop: -4 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
       {!lista.length ? <Empty>Nenhum anúncio vistoriado ainda.</Empty> : lista.map((e) => {
@@ -499,49 +498,6 @@ function PedirAvaliacao() {
 }
 
 const PRIO = { alta: ['Alta', 'danger'], media: ['Média', ''], baixa: ['Baixa', ''] };
-function DemandasSugeridas() {
-  const [st, setSt] = useState('aguardando');
-  const { data } = useData(`/demand-suggestions?status=${st}`);
-  const [sel, setSel] = useState([]);
-  const decide = async (ids, ok) => {
-    let motivo = null;
-    if (!ok) { motivo = window.prompt('Por que recusar? (opcional)'); if (motivo === null) return; }
-    try { const r = await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok, motivo } }); setSel([]); emitLocal(); toast(ok ? `${r.decididas} demanda(s) enviada(s) para os agentes` : `${r.decididas} recusada(s)`, 'success'); }
-    catch (e) { toast(e.message, 'error'); }
-  };
-  const list = data || [];
-  const byCli = {}; for (const x of list) (byCli[x.business_name] = byCli[x.business_name] || []).push(x);
-  return (
-    <div>
-      <h3>Demandas sugeridas pelo avaliador</h3>
-      <p className="small muted" style={{ marginTop: -6 }}>O avaliador analisa e sugere o que fazer. Só vira trabalho do agente certo (Criar anúncio, Fotos, Clips, Ads, Promoções) depois que você aprova.</p>
-      <div className="mini-seg gc-views">{[['aguardando', 'Aguardando você'], ['aprovada', 'Aprovadas'], ['recusada', 'Recusadas']].map(([k, l]) => <button key={k} className={st === k ? 'on' : ''} onClick={() => { setSt(k); setSel([]); }}>{l}{k === 'aguardando' && data && st === k ? <b>{list.length}</b> : null}</button>)}</div>
-      {st === 'aguardando' && sel.length > 0 && <div className="row gap" style={{ margin: '6px 0' }}><b className="small">{sel.length} selecionada(s)</b><button className="btn sm primary" onClick={() => decide(sel, true)}>Aprovar selecionadas</button><button className="btn sm" onClick={() => decide(sel, false)}>Recusar selecionadas</button></div>}
-      {!data ? <Loading /> : !list.length ? <Empty>{st === 'aguardando' ? 'Nenhuma demanda esperando aprovação.' : 'Nada aqui.'}</Empty> : Object.entries(byCli).map(([cli, rows]) => (
-        <div key={cli} className="card table-wrap gc-ch">
-          <div className="gc-ch-h"><b>{cli}</b> <span className="muted small">{rows.length} demanda(s)</span></div>
-          <table className="simple">
-            <thead><tr>{st === 'aguardando' && <th><input type="checkbox" checked={rows.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...rows.map((r) => r.id)])] : sel.filter((x) => !rows.some((r) => r.id === x)))} /></th>}<th /><th>O que melhorar</th><th>Vai para</th><th>Prioridade</th><th>{st === 'aguardando' ? '' : 'Quem decidiu'}</th></tr></thead>
-            <tbody>{Object.values(rows.reduce((g, x) => { (g[x.ad_id] = g[x.ad_id] || []).push(x); return g; }, {})).map((grupo) => [
-              <tr key={'h' + grupo[0].ad_id} className="gc-adrow"><td colSpan={st === 'aguardando' ? 6 : 5}>
-                {st === 'aguardando' && <input type="checkbox" style={{ marginRight: 8 }} checked={grupo.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...grupo.map((r) => r.id)])] : sel.filter((y) => !grupo.some((r) => r.id === y)))} />}
-                <span className="chan" style={{ background: grupo[0].channel_color }}>{grupo[0].channel_name}</span> <b className="mono">{grupo[0].sku || '—'}</b> <span className="mono muted">{grupo[0].ad_code}</span> · {grupo[0].title} <span className="muted small">({grupo.length} pedido(s))</span></td></tr>,
-              ...grupo.map((x) => (
-              <tr key={x.id}>
-                {st === 'aguardando' && <td><input type="checkbox" checked={sel.includes(x.id)} onChange={() => setSel(sel.includes(x.id) ? sel.filter((y) => y !== x.id) : [...sel, x.id])} /></td>}
-                <td />
-                <td className="small"><b>{CK_LABEL[x.item] || x.item}:</b> {x.o_que_melhorar}{x.palavras_chave && <div className="muted">Palavras-chave: {x.palavras_chave}</div>}</td>
-                <td className="small">{x.destino_nome}</td>
-                <td><span className={'tag ' + (PRIO[x.prioridade]?.[1] || '')}>{PRIO[x.prioridade]?.[0] || x.prioridade}</span></td>
-                <td className="nowrap small">{st === 'aguardando' ? <><button className="btn sm" onClick={() => decide([x.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([x.id], true)}>Aprovar</button></> : <>{x.decided_name} · {fmtDateTime(x.decided_at)}{x.motivo && <div className="muted">{x.motivo}</div>}</>}</td>
-              </tr>
-            ))])}</tbody>
-          </table>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 const ABA_FUNC = { avaliar: 'avaliacao', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
 export function GuiaModal({ func, onClose }) {
