@@ -757,52 +757,71 @@ export function GuiaModal({ func, onClose }) {
 
 // fila de envio: o que já foi aprovado e o sistema sobe (todo dia às 18h, um envio por anúncio, com a trava de 7 dias)
 const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 'Fotos', video: 'Vídeo', ficha: 'Ficha técnica', categoria: 'Categoria', variacoes: 'Variações', anuncio_novo: 'Anúncio novo' };
+const curto = (v, n = 160) => { const t = v == null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); return t.length > n ? t.slice(0, n) + '…' : t; };
+function Mudanca({ m }) {
+  const [aberto, setAberto] = useState(false);
+  const longo = String(m.de ?? '').length > 160 || String(m.para ?? '').length > 160;
+  return (
+    <div style={{ marginBottom: 4 }}>
+      <b>{m.campo}</b>{' '}
+      {aberto ? <div className="small"><div style={{ whiteSpace: 'pre-wrap' }}><span className="muted">De:</span> {String(m.de ?? '(vazio)')}</div><div style={{ whiteSpace: 'pre-wrap' }}><span className="muted">Para:</span> {String(m.para ?? '')}</div></div>
+        : <span className="small"><span className="muted" style={{ textDecoration: 'line-through' }}>{curto(m.de) || '(vazio)'}</span> → <span style={{ color: '#00854d' }}>{curto(m.para)}</span></span>}
+      {longo && <> <button className="btn sm" onClick={() => setAberto(!aberto)}>{aberto ? 'menos' : 'ver tudo'}</button></>}
+    </div>
+  );
+}
 function Envios({ one }) {
   const { isAdmin } = useApp();
   const { data } = useData('/agents/items?tab=envio');
-  const [v, setV] = useState('na_fila');
+  const [v, setV] = useState('aprovar');
   if (!data) return <Loading />;
-  const lista = data.filter((i) => i.business_id === one.id && i.stage === v);
-  const agora = async () => { if (!confirm('Enviar agora o que está na fila (sem esperar as 18h)? Anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.enviados} enviado(s) · ${r.travados} esperando a trava de 7 dias`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const doCliente = data.filter((i) => i.business_id === one.id);
+  const aprovado = (i) => !!i.data?.aprovado_envio;
+  const grupos = { aprovar: doCliente.filter((i) => i.stage === 'na_fila' && !aprovado(i)), na_fila: doCliente.filter((i) => i.stage === 'na_fila' && aprovado(i)), enviado: doCliente.filter((i) => i.stage === 'enviado') };
+  const lista = [...grupos[v]].sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')) || String(a.ad_code || '').localeCompare(String(b.ad_code || '')));
+  const agora = async () => { if (!confirm('Enviar agora os anúncios aprovados (sem esperar as 18h)? Anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.enviados} enviado(s) · ${r.travados} esperando a trava de 7 dias`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(qual === 'aprovar' ? 'Envio aprovado: sobe no próximo envio' : qual === 'recusar' ? 'Envio recusado: nada sobe' : 'Prévia atualizada', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const recusar = (id) => { const m = window.prompt('Por que recusar o envio? (nada sobe para a plataforma)', ''); if (m !== null) acao(id, 'recusar', { motivo: m }); };
+  const aprovarTodos = async () => { const com = grupos.aprovar.filter((i) => i.data?.previa?.ok); if (!com.length || !confirm(`Aprovar o envio de ${com.length} anúncio(s) com prévia?`)) return; for (const i of com) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${com.length} envio(s) aprovado(s)`, 'success'); };
   return (
     <div>
       <h3>Envios para as plataformas</h3>
-      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada parte entra aqui assim que é aprovada (título e descrição, fotos, vídeo, ficha técnica, anúncio novo), <b>sem esperar o resto</b>. Todo dia às <b>18h</b> o sistema junta o que está aprovado de cada anúncio e envia de uma vez; depois o anúncio fica <b>7 dias sem nova alteração</b>. Hoje o envio está em <b>modo teste</b>: mostra o que mudaria, sem alterar a plataforma.</div>
+      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e o envio passa pela <b>aprovação</b>, com a mesma regra das outras telas: curvas <b>A+, A- e B+</b> esperam você; B- para baixo e sem curva seguem automático. Todo dia às <b>18h</b> sobe o que está aprovado; depois o anúncio fica <b>7 dias sem nova alteração</b>. Hoje o envio está em <b>modo teste</b>: nada muda na plataforma.</div>
       <div className="row gap" style={{ margin: '8px 0' }}>
-        <div className="mini-seg gc-views">{[['na_fila', 'Na fila'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{data.filter((i) => i.business_id === one.id && i.stage === k).length}</b></button>)}</div>
+        <div className="mini-seg gc-views">{[['aprovar', 'Aguardando sua aprovação'], ['na_fila', 'Aprovados (sobem às 18h)'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
+        {v === 'aprovar' && grupos.aprovar.some((i) => i.data?.previa?.ok) && <button className="btn sm" onClick={aprovarTodos}>Aprovar todos com prévia</button>}
         {isAdmin && v === 'na_fila' && <button className="btn sm" onClick={agora}>Enviar agora</button>}
       </div>
-      {!lista.length ? <Empty>{v === 'na_fila' ? 'Nada esperando envio.' : 'Nada enviado ainda.'}</Empty> : (() => {
-        // um bloco por anúncio: tudo o que vai subir (ou subiu) junto naquele anúncio
-        const grupos = {};
-        for (const i of lista) { const k = i.ad_id ? `a${i.ad_id}` : `n${i.id}`; (grupos[k] = grupos[k] || { ad: i, itens: [] }).itens.push(i); }
-        const ordem = Object.values(grupos).sort((a, b) => String(a.ad.sku || '').localeCompare(String(b.ad.sku || '')) || String(a.ad.ad_code || '').localeCompare(String(b.ad.ad_code || '')));
-        return (
-          <div className="card table-wrap">
-            <div className="small muted" style={{ padding: '8px 12px' }}>{ordem.length} anúncio(s) · {lista.length} parte(s)</div>
-            <table className="simple">
-              <thead><tr><th>Anúncio</th><th>O que sobe</th><th>{v === 'na_fila' ? 'Quando sai' : 'Resultado (teste)'}</th></tr></thead>
-              <tbody>{ordem.map(({ ad, itens }) => {
-                const trava = itens.map((i) => i.data?.trava_ate).filter(Boolean).sort().pop();
-                return (
-                  <tr key={ad.ad_id || ad.id}>
-                    <td className="small" style={{ verticalAlign: 'top', minWidth: 280 }}><span className="chan" style={{ background: ad.channel_color }}>{ad.channel_name}</span> <span className="mono">{ad.sku || '—'}</span> <span className="mono muted">{ad.ad_code || 'anúncio novo'}</span><div className="ellip">{ad.ad_title || ad.title}</div></td>
-                    <td className="small">{itens.map((i) => (
-                      <div key={i.id} style={{ marginBottom: 4 }}>
-                        <b>{Object.keys(i.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ') || '—'}</b>
-                        <span className="muted"> · {i.data?.origem} · {fmtDateTime(i.created_at)}</span>
-                        {v === 'enviado' && i.data?.envio && (i.data.envio.ok ? <div className="muted">{i.data.envio.mudaria.length ? `mudaria: ${i.data.envio.mudaria.map((m) => m.campo).join(', ')}` : 'nada mudaria'}</div> : <div style={{ color: '#c4273f' }}>{i.data.envio.erro}</div>)}
-                      </div>
-                    ))}</td>
-                    <td className="small" style={{ verticalAlign: 'top' }}>{v === 'na_fila' ? (trava ? <span className="gc-st orange">Trava de 7 dias até {trava.split('-').reverse().join('/')}</span> : <>Hoje às 18h<div className="muted">tudo junto, numa alteração só</div></>)
-                      : <>{fmtDateTime(itens[0].data?.enviado_em)}{ad.ad_id ? <div className="muted">travado 7 dias</div> : null}</>}</td>
-                  </tr>
-                );
-              })}</tbody>
-            </table>
-          </div>
-        );
-      })()}
+      {!lista.length ? <Empty>{v === 'aprovar' ? 'Nenhum envio esperando sua aprovação.' : v === 'na_fila' ? 'Nada aprovado esperando o envio.' : 'Nada enviado ainda.'}</Empty> : (
+        <div className="card table-wrap">
+          <table className="simple">
+            <thead><tr><th>Anúncio</th><th>O que sobe (última versão)</th><th>O que vai mudar na plataforma</th><th style={{ width: 200 }}>{v === 'enviado' ? 'Enviado' : 'Aprovação'}</th></tr></thead>
+            <tbody>{lista.map((i) => {
+              const d = i.data || {}; const p = v === 'enviado' ? d.envio : d.previa;
+              const partes = Object.keys(d.envio_partes || {});
+              return (
+                <tr key={i.id}>
+                  <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <span className="mono muted">{i.ad_code || 'anúncio novo'}</span><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
+                  <td className="small" style={{ verticalAlign: 'top' }}>{partes.map((k) => <div key={k}><b>{NOME_PARTE[k] || k}</b> <span className="muted">· {d.partes_origem?.[k]?.origem || d.origem} · {fmtDateTime(d.partes_origem?.[k]?.em || i.created_at)}</span></div>)}
+                    {(d.versoes_anteriores || []).length > 0 && <div className="muted">{d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
+                  <td className="small" style={{ verticalAlign: 'top', maxWidth: 520 }}>
+                    {!p ? <span className="muted">⏳ calculando a prévia…</span>
+                      : !p.ok ? <><span style={{ color: '#c4273f' }}>{p.erro}</span>{v !== 'enviado' && <> <button className="btn sm" onClick={() => acao(i.id, 'previa')}>Refazer prévia</button></>}</>
+                      : !p.mudaria.length ? <span className="muted">Nada mudaria: a plataforma já está igual.</span>
+                      : p.mudaria.map((m, n) => <Mudanca key={n} m={m} />)}
+                    {p?.ok && (p.avisos || []).filter((a) => !/modo teste/i.test(a)).map((a, n) => <div key={n} className="muted">⚠ {a}</div>)}
+                  </td>
+                  <td className="small" style={{ verticalAlign: 'top' }}>
+                    {v === 'aprovar' && <>{d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar envio</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}{d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
+                    {v === 'na_fila' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div><div>{d.trava_ate ? <span className="gc-st orange">Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</span> : 'Sobe hoje às 18h'}</div></>}
+                    {v === 'enviado' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id ? ' · travado 7 dias' : ''}</div></>}
+                  </td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
 }

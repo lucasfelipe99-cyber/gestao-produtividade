@@ -4,7 +4,7 @@ import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
-import { criarEnvio, enviarFila } from './envio.js';
+import { criarEnvio, enviarFila, aprovarEnvio, reprovarEnvio, prepararEnvio } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
@@ -435,6 +435,7 @@ const ORDEM_CURVA = ['A+', 'A-', 'B+', 'B-', 'C+', 'C-', 'S'];
 const curvaDoItem = (cv, it) => (it.tab === 'ficha' && it.data?.anuncios?.length
   ? it.data.anuncios.map((id) => cv.get(id) || 'S').sort((a, b) => ORDEM_CURVA.indexOf(a) - ORDEM_CURVA.indexOf(b))[0]
   : cv.get(it.ad_id) || cv.get(it.data?.origem_ad) || 'S');
+export const curvaDoItemExport = (cv, it) => curvaDoItem(cv, it);
 let autoBusy = false;
 export async function autoAprovar(companyId) {
   if (autoBusy) return 0;
@@ -620,6 +621,25 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/envio-agora', T, wrap(async (req, res) => {
     if (req.user.role !== 'admin') throw new HttpError(403, 'Só administradores');
     res.json({ ok: true, ...(await enviarFila(req.user.company_id, req.user.name)) });
+  }));
+  // aprovar / recusar o envio de um anúncio (depois de ver a prévia do que muda) e refazer a prévia
+  app.post('/api/agents/envios/:id/aprovar', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    if (!it.data?.previa) throw new HttpError(409, 'Espere a prévia do que muda antes de aprovar');
+    if (!(await aprovarEnvio(it.id, req.user.name))) throw new HttpError(409, 'Este envio não está na fila');
+    done(req.user); res.json({ ok: true });
+  }));
+  app.post('/api/agents/envios/:id/recusar', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    if (!(await reprovarEnvio(it.id, req.user.name, txt(req.body?.motivo, 500)))) throw new HttpError(409, 'Este envio não está na fila');
+    done(req.user); res.json({ ok: true });
+  }));
+  app.post('/api/agents/envios/:id/previa', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    res.json({ ok: true, previa: await prepararEnvio(it.id) });
   }));
   app.post('/api/agents/run', T, wrap(async (req, res) => {
     if (req.user.role !== 'admin') throw new HttpError(403, 'Só administradores');
