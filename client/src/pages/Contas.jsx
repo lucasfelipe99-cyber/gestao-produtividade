@@ -56,7 +56,7 @@ export default function Contas() {
       ) : (<div key={one.id}>
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
-        {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
+        {aba === 'texto' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para escrever o título e a descrição, avalia o que o Claude entregou e, se achar erro, pede a correção. Só chega para você o que ele já conferiu, com a nota. Só é gerado para SKU que já tem a ficha do produto aprovada.</div><AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} /></>}
         {aba === 'ficha' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer a ficha, avalia como analista o que o Claude entregou e, se achar erro, pede a correção ao Claude. Só quando estiver certa ela chega para você, com a nota e o parecer do Grok.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
         {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
@@ -168,6 +168,24 @@ function ParteValor({ k, v }) {
   if (typeof v === 'object') return <pre className="gc-json">{JSON.stringify(v, null, 1)}</pre>;
   return <div style={{ whiteSpace: 'pre-wrap' }}>{String(v)}</div>;
 }
+function ClaudeGrok({ it }) {
+  return (<>
+      {(it.data?.execucoes_claude || []).length > 0 && <p className="small">Feita pelo <b>Claude</b>: {it.data.execucoes_claude.length === 1 ? '1 execução' : `${it.data.execucoes_claude.length} execuções (com correções pedidas pelo Grok)`} · US$ {it.data.execucoes_claude.reduce((a, x) => a + (x.custo_usd || 0), 0).toFixed(4)}</p>}
+      {(it.data?.revisoes || []).length > 0 && (
+        <div className="gc-live small">
+          <b>Avaliação do Grok (analista)</b>
+          {[...it.data.revisoes].reverse().map((p) => (
+            <div key={p.rodada} style={{ marginTop: 6 }}>
+              <b>{it.data.revisoes.length > 1 ? `Rodada ${p.rodada}: ` : ''}</b> {p.aprovado ? <span style={{ color: '#00854d' }}>aprovou</span> : <span style={{ color: '#c4273f' }}>reprovou</span>}{p.nota != null && ` · nota ${p.nota}`} <span className="muted">· {fmtDateTime(p.em)}</span>
+              {p.resumo && <div>{p.resumo}</div>}
+              {p.problemas.length > 0 && <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.problemas.map((x, k) => <li key={k}><b>{x.campo}</b>{x.gravidade === 'grave' && <span className="tag danger" style={{ marginLeft: 4 }}>grave</span>}: {x.problema}{x.correcao && <span className="muted"> → {x.correcao}</span>}</li>)}</ul>}
+            </div>
+          ))}
+        </div>
+      )}
+  </>);
+}
+
 function AnuncioDetail({ it, onClose }) {
   const d = it.data || {};
   const sit = it.partes_sit || { propostas: [], aguardando: [] };
@@ -181,6 +199,7 @@ function AnuncioDetail({ it, onClose }) {
   return (
     <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
       <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
+      {it.tab === 'texto' && <ClaudeGrok it={it} />}
       {it.kind === 'lacuna' && <p className="small">Está no ar em outro canal ({d.titulo_origem}) e não existe no {it.channel_name}. {d.grok?.motivo && <>Grok: {d.grok.motivo}</>}</p>}
       {(d.melhorias || []).length > 0 && <div className="gc-live small"><b>Pontos de melhoria:</b> {d.melhorias.map((m) => `${PARTE_NOME[m.item] || m.item}: ${m.o_que_melhorar}`).join(' · ')}</div>}
       {d.draft ? (<>
@@ -258,19 +277,7 @@ function FichaDetail({ it, onClose }) {
   return (
     <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
       <p><Stage s={it.stage} /> {it.data?.alerta && <span className="tag danger">{it.data.alerta}</span>} <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
-      {(it.data?.execucoes_claude || []).length > 0 && <p className="small">Feita pelo <b>Claude</b>: {it.data.execucoes_claude.length === 1 ? '1 execução' : `${it.data.execucoes_claude.length} execuções (com correções pedidas pelo Grok)`} · US$ {it.data.execucoes_claude.reduce((a, x) => a + (x.custo_usd || 0), 0).toFixed(4)}</p>}
-      {(it.data?.revisoes || []).length > 0 && (
-        <div className="gc-live small">
-          <b>Avaliação do Grok (analista)</b>
-          {[...it.data.revisoes].reverse().map((p) => (
-            <div key={p.rodada} style={{ marginTop: 6 }}>
-              <b>{it.data.revisoes.length > 1 ? `Rodada ${p.rodada}: ` : ''}</b> {p.aprovado ? <span style={{ color: '#00854d' }}>aprovou</span> : <span style={{ color: '#c4273f' }}>reprovou</span>}{p.nota != null && ` · nota ${p.nota}`} <span className="muted">· {fmtDateTime(p.em)}</span>
-              {p.resumo && <div>{p.resumo}</div>}
-              {p.problemas.length > 0 && <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{p.problemas.map((x, k) => <li key={k}><b>{x.campo}</b>{x.gravidade === 'grave' && <span className="tag danger" style={{ marginLeft: 4 }}>grave</span>}: {x.problema}{x.correcao && <span className="muted"> → {x.correcao}</span>}</li>)}</ul>}
-            </div>
-          ))}
-        </div>
-      )}
+      <ClaudeGrok it={it} />
       {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k.replace(/_/g, ' ')}</th><td><FichaValor v={v} /></td></tr>)}</tbody></table>
         : <p className="muted small">O agente ainda não entregou a ficha.</p>}
       <History h={it.history} />

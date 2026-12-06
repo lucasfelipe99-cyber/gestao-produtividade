@@ -23,7 +23,7 @@ const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).d
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
 export const FUNCS = { avaliacao: [], ficha: ['ficha'], ficha_revisor: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
-export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto (Grok aciona o Claude e avalia)', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto (Grok aciona o Claude e avalia)', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição (Grok aciona o Claude e avalia)', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
@@ -64,6 +64,7 @@ export async function guiaDoAgente(companyId, func) {
 
 // ---- revisão da ficha: o Claude faz, o Grok (analista) confere antes de ir para o gestor ----
 export const REVISAO = 'revisao_grok';
+export const COM_CLAUDE = ['ficha', 'texto'];
 function normParecer(b, rodada, quem, aprovadoPadrao) {
   const problemas = (Array.isArray(b.problemas) ? b.problemas : []).slice(0, 80).map((p) => ({
     campo: String(p?.campo || '').slice(0, 80), problema: String(p?.problema || '').slice(0, 800), correcao: p?.correcao ? String(p.correcao).slice(0, 800) : null,
@@ -256,12 +257,13 @@ export function registerAgentApi(app) {
     let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
     let avaliada = false;
-    if (it.tab === 'ficha') {
-      if (!b.ficha || typeof b.ficha !== 'object' || Array.isArray(b.ficha)) throw new HttpError(400, 'Mande a ficha do produto em "ficha" (objeto com os campos)');
-      data.ficha = b.ficha; data.feita_por = (it.data?.execucoes_claude || []).length ? 'Claude' : req.agent.name;
+    if (it.tab === 'ficha') { if (!b.ficha || typeof b.ficha !== 'object' || Array.isArray(b.ficha)) throw new HttpError(400, 'Mande a ficha do produto em "ficha" (objeto com os campos)'); data.ficha = b.ficha; }
+    // ficha e título/descrição: o agente (Grok) aciona o Claude, avalia o que ele fez e entrega com a avaliação
+    if (COM_CLAUDE.includes(it.tab)) {
+      data.feita_por = (it.data?.execucoes_claude || []).length ? 'Claude' : req.agent.name;
       const av = b.avaliacao || b.parecer;
       if (av && typeof av === 'object') {
-        if (av.nota == null) throw new HttpError(400, 'Na "avaliacao", informe a "nota" (0 a 100) que você deu à ficha do Claude');
+        if (av.nota == null) throw new HttpError(400, 'Na "avaliacao", informe a "nota" (0 a 100) que você deu ao que o Claude fez');
         const parecer = normParecer(av, (it.data?.revisoes || []).length + 1, req.agent.name, true);
         data.revisoes = [...(it.data?.revisoes || []), parecer]; data.parecer_grok = parecer; avaliada = true;
       }
@@ -278,7 +280,7 @@ export function registerAgentApi(app) {
     const revisar = it.tab === 'ficha' && !avaliada && await temRevisor(it.company_id);
     const stage = it.tab === 'foto' ? 'aprovar_fotos' : revisar ? REVISAO : 'aguardando_aprovacao';
     await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
-      [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + (avaliada ? ` — avaliou a ficha do Claude: nota ${data.parecer_grok.nota}` : '') + (revisar ? ' — com o Grok para revisão' : ' — aguardando o gestor'))]);
+      [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + (avaliada ? ` — avaliou o que o Claude fez: nota ${data.parecer_grok.nota}` : '') + (revisar ? ' — com o Grok para revisão' : ' — aguardando o gestor'))]);
     if (revisar) avisarAgente(it.company_id, 'ficha_revisor', { para_revisar: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
     broadcast(it.company_id, { type: 'gc' });
     import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
