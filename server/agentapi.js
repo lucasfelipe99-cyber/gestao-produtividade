@@ -397,10 +397,16 @@ export function registerAgentKeys(app, { adminOnly }) {
   }));
   app.get('/api/ad-evaluations', wrap(async (req, res) => {
     const u = req.user;
-    const rows = await Q(`SELECT e.id, e.ad_id, e.agent_name, e.changes, e.notes, e.skipped, e.created_at, e.undone_at, a.sku, a.ad_code, a.title, a.business_id, b.name AS business_name, c.name AS channel_name, c.color AS channel_color
-      FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id
-      WHERE e.company_id=$1 ORDER BY e.id DESC LIMIT 500`, [u.company_id]);
-    res.json(rows.filter((r) => !u.scope || u.scope.includes(r.business_id)));
+    // só a última vistoria de cada anúncio, com o checklist atual e tudo o que foi pedido nela
+    const rows = await Q(`SELECT * FROM (SELECT DISTINCT ON (e.ad_id) e.id, e.ad_id, e.agent_name, e.changes, e.skipped, e.created_at, e.undone_at,
+        a.sku, a.ad_code, a.title, a.link, a.checks, a.business_id, a.channel_id, b.name AS business_name, c.name AS channel_name, c.color AS channel_color,
+        (SELECT count(*) FROM ad_evaluations x WHERE x.ad_id=e.ad_id)::int AS vistorias,
+        (SELECT coalesce(json_agg(json_build_object('id', d.id, 'item', d.item, 'o_que_melhorar', d.o_que_melhorar, 'prioridade', d.prioridade, 'destino', d.destino, 'status', d.status, 'motivo', d.motivo) ORDER BY d.id), '[]')
+           FROM demand_suggestions d WHERE d.evaluation_id=e.id) AS pedidos
+      FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id AND NOT a.archived JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id
+      WHERE e.company_id=$1 ORDER BY e.ad_id, e.id DESC) t ORDER BY created_at DESC LIMIT 400`, [u.company_id]);
+    const pairs = await channelPairs(u);
+    res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id)).map((r) => ({ ...r, pedidos: r.pedidos.map((d) => ({ ...d, destino_nome: DESTINO_NOME[d.destino] || d.destino })) })));
   }));
   // desfazer uma avaliação: volta cada item ao que era, se ninguém mexeu nele depois
   app.post('/api/ad-evaluations/:id/undo', adminOnly, wrap(async (req, res) => {

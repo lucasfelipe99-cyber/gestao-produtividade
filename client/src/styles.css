@@ -1375,3 +1375,13 @@ input.bad { border-color: #e2445c; }
 .gc-parte.aprovado { border-color: #b7ebcf; background: #f6fdf9; }
 .gc-parte.reprovado { border-color: #e6e9ef; background: #fafafa; opacity: .85; }
 .gc-parte-h { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+
+.gc-vist { margin-bottom: 10px; border-left: 4px solid #579bfc; }
+.gc-vist-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.gc-vist-h .ellip { max-width: 420px; }
+.gc-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.gc-chip { font-size: 11.5px; padding: 2px 7px; border-radius: 10px; background: #f1f2f6; color: #676879; border: 1px solid transparent; }
+.gc-chip.ok { background: #e5f7ee; color: #00854d; } .gc-chip.m { background: #fff3e0; color: #b26a00; } .gc-chip.na { background: #eceef3; color: #8a90a6; }
+.gc-chip.novo { border-color: currentColor; font-weight: 600; }
+.gc-ped td { padding-top: 5px; padding-bottom: 5px; }
+.gc-adrow td { background: #f5f6f8; border-top: 2px solid #e6e9ef; font-size: 12.5px; padding-top: 7px; padding-bottom: 7px; }

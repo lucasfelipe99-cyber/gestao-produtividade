@@ -162,7 +162,7 @@ Envia a avaliação de um anúncio.
     { "item": "titulo", "o_que_melhorar": "Incluir marca e voltagem", "prioridade": "alta", "palavras_chave": "bateria moto 12v" },
     { "item": "capa", "o_que_melhorar": "Fundo branco e produto ocupando 85% da imagem", "prioridade": "alta" }
   ],
-  "notas": "Curva A, 340 vendas/30d; capa derruba o clique."
+  "notas": "sem dados de cupom/relâmpago"
 }
 ```
 Resposta:
@@ -181,7 +181,7 @@ Resposta:
 4. Para cada anúncio:
    1. Chame `GET /anuncios/:id/plataforma` para ler o anúncio ao vivo. Depois avalie os 17 itens com as regras do item 3.
    2. Monte os `checks` e as `melhorias`. Cada M precisa de uma melhoria.
-   3. Escreva em `notas` um resumo curto: por que, curva, vendas e o que não deu para ver.
+   3. **Não escreva texto de resumo.** O gestor vê o checklist e os pedidos de cada anúncio. Use `notas` só se não deu para avaliar algum item, numa frase curta (ex.: "sem dados de cupom/relâmpago").
    4. Envie `POST /anuncios/:id/avaliacao` com o `cliente_id`.
 5. Terminou o cliente: descarte o contexto dele e volte ao passo 1 para o próximo. O pedido fecha sozinho como "Concluído" quando todos os anúncios dele forem avaliados.
 
@@ -197,7 +197,7 @@ Resposta:
 
 ## 7. O que o gestor vê
 
-- **Agentes → Avaliar anúncios:** os pedidos com o andamento e tudo o que você marcou, com suas notas. O gestor pode **desfazer** qualquer avaliação.
+- **Agentes → Avaliar anúncios:** um quadro por anúncio com a última vistoria: o checklist (o que você marcou vem destacado) e os pedidos. O gestor pode **desfazer** a vistoria.
 - **Página Anúncios:** os quadradinhos preenchidos, e ao passar o mouse aparece "por Agente Avaliar anúncios".
 - **Agentes → Avaliar anúncios → Demandas sugeridas:** os seus pontos de melhoria, esperando o gestor aprovar ou recusar.
 - **Agentes → Criar anúncio, Fotos, Clips, Ads e Promoções:** as demandas que o gestor aprovou, para o agente de cada área trabalhar.

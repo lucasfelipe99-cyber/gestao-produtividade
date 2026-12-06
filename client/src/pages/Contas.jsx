@@ -384,35 +384,54 @@ function TabFunil({ one }) {
 // ---------- Avaliar anúncios: o que o agente marcou no checklist da página Anúncios ----------
 const CK_LABEL = { anuncio: 'No ar', titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica', categoria: 'Categoria', capa: 'Capa', ambientada: 'Ambientada', beneficios: 'Benefícios', objecao: 'Objeções', como_usar: 'Como usar', extra: 'Img. extra', video: 'Vídeo', ads: 'ADS', afiliados: 'Afiliados', promocao: 'Promoção', cupom: 'Cupom', relampago: 'Relâmpago' };
 const ST_LABEL = { ok: '✓', m: 'M', na: 'N/A' };
+const CK_ORDEM = ['anuncio', 'titulo', 'descricao', 'ficha', 'categoria', 'capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra', 'video', 'ads', 'afiliados', 'promocao', 'cupom', 'relampago'];
+const DS_ST = { aguardando: ['Aguardando você', 'purple'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'] };
 function Avaliacoes() {
   const { isAdmin } = useApp();
   const { data } = useData('/ad-evaluations');
+  const [q, setQ] = useState('');
   if (!data) return <Loading />;
-  const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou neste anúncio? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
-  const comMud = data.filter((e) => (e.changes || []).length);
+  const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
+  const decide = async (ids, ok) => { try { await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok } }); emitLocal(); } catch (er) { toast(er.message, 'error'); } };
+  const lista = data.filter((e) => !q.trim() || `${e.sku} ${e.ad_code} ${e.title} ${e.business_name}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <div>
       <PedirAvaliacao />
       <DemandasSugeridas />
-      <h3>O que o agente marcou</h3>
-      <div className="gc-rules small">O agente <b>Avaliar anúncios</b> olha cada anúncio (a planilha e o que está na plataforma) e marca o checklist da página Anúncios: <b>✓</b> feito, <b>M</b> precisa melhorar, <b>N/A</b> não se aplica. Ele <b>nunca troca</b> o que uma pessoa marcou. Se não concordar, desfaça a avaliação.</div>
-      {!comMud.length ? <Empty>O agente ainda não marcou nada.</Empty> : (
-        <div className="card table-wrap">
-          <table className="simple">
-            <thead><tr><th>Quando</th><th>Cliente · canal</th><th>Anúncio</th><th>O que marcou</th><th>Observação do agente</th><th /></tr></thead>
-            <tbody>{comMud.map((e) => (
-              <tr key={e.id} style={e.undone_at ? { opacity: 0.5 } : null}>
-                <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.agent_name}</div></td>
-                <td className="small"><b>{e.business_name}</b> <span className="chan" style={{ background: e.channel_color }}>{e.channel_name}</span></td>
-                <td className="small"><span className="mono">{e.sku || '—'}</span> {e.ad_code && <span className="mono muted">{e.ad_code}</span>}<div className="ellip">{e.title}</div></td>
-                <td className="small">{e.changes.map((c) => <div key={c.k}>{CK_LABEL[c.k] || c.k}: {c.de?.s ? ST_LABEL[c.de.s] : 'pendente'} → <b>{c.para ? ST_LABEL[c.para] : 'pendente'}</b></div>)}</td>
-                <td className="small muted">{e.notes}</td>
-                <td className="nowrap">{e.undone_at ? <span className="small muted">desfeita</span> : isAdmin && <button className="btn sm" onClick={() => undo(e)}>Desfazer</button>}</td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div>
-      )}
+      <div className="row gap" style={{ alignItems: 'baseline' }}><h3>Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
+      <p className="small muted" style={{ marginTop: -4 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
+      {!lista.length ? <Empty>Nenhum anúncio vistoriado ainda.</Empty> : lista.map((e) => {
+        const mudou = new Set((e.changes || []).map((c) => c.k));
+        return (
+          <div key={e.id} className="card pad gc-vist" style={e.undone_at ? { opacity: 0.55 } : null}>
+            <div className="gc-vist-h">
+              <span className="chan" style={{ background: e.channel_color }}>{e.channel_name}</span>
+              <b>{e.business_name}</b> · <span className="mono">{e.sku || '—'}</span> {e.ad_code && (e.link ? <a className="mono small" href={e.link} target="_blank" rel="noreferrer">{e.ad_code}</a> : <span className="mono small muted">{e.ad_code}</span>)}
+              <span className="ellip">{e.title}</span>
+              <span className="grow" />
+              <span className="small muted nowrap">vistoria de {fmtDateTime(e.created_at)}{e.vistorias > 1 ? ` · ${e.vistorias}ª` : ''}</span>
+              {e.undone_at ? <span className="small muted">desfeita</span> : isAdmin && mudou.size > 0 && <button className="btn sm" onClick={() => undo(e)}>Desfazer</button>}
+            </div>
+            <div className="gc-chips">{CK_ORDEM.map((k) => { const st = e.checks?.[k]?.s; return (
+              <span key={k} className={'gc-chip ' + (st || 'pend') + (mudou.has(k) ? ' novo' : '')} title={mudou.has(k) ? 'Marcado nesta vistoria' : e.checks?.[k]?.name ? `Marcado por ${e.checks[k].name}` : 'Pendente'}>{CK_LABEL[k]} <b>{st === 'ok' ? '✓' : st === 'm' ? 'M' : st === 'na' ? 'N/A' : '—'}</b></span>
+            ); })}</div>
+            {e.pedidos.length > 0 && (
+              <table className="simple gc-ped">
+                <tbody>{e.pedidos.map((d) => (
+                  <tr key={d.id}>
+                    <td className="small" style={{ width: 120 }}><b>{CK_LABEL[d.item] || d.item}</b></td>
+                    <td className="small">{d.o_que_melhorar}</td>
+                    <td className="small nowrap">{d.destino_nome}</td>
+                    <td className="nowrap"><span className={'tag ' + (d.prioridade === 'alta' ? 'danger' : '')}>{PRIO[d.prioridade]?.[0] || d.prioridade}</span></td>
+                    <td className="nowrap small">{d.status === 'aguardando' ? <><button className="btn sm" onClick={() => decide([d.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([d.id], true)}>Aprovar</button></> : <span className={'gc-st ' + DS_ST[d.status][1]}>{DS_ST[d.status][0]}</span>}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            )}
+            {e.pedidos.some((d) => d.status === 'aguardando') && e.pedidos.filter((d) => d.status === 'aguardando').length > 1 && <p className="small" style={{ margin: '6px 0 0' }}><button className="link small" onClick={() => decide(e.pedidos.filter((d) => d.status === 'aguardando').map((d) => d.id), true)}>Aprovar todos os pedidos deste anúncio</button></p>}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -502,17 +521,21 @@ function DemandasSugeridas() {
         <div key={cli} className="card table-wrap gc-ch">
           <div className="gc-ch-h"><b>{cli}</b> <span className="muted small">{rows.length} demanda(s)</span></div>
           <table className="simple">
-            <thead><tr>{st === 'aguardando' && <th><input type="checkbox" checked={rows.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...rows.map((r) => r.id)])] : sel.filter((x) => !rows.some((r) => r.id === x)))} /></th>}<th>Anúncio</th><th>O que melhorar</th><th>Vai para</th><th>Prioridade</th><th>{st === 'aguardando' ? '' : 'Quem decidiu'}</th></tr></thead>
-            <tbody>{rows.map((x) => (
+            <thead><tr>{st === 'aguardando' && <th><input type="checkbox" checked={rows.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...rows.map((r) => r.id)])] : sel.filter((x) => !rows.some((r) => r.id === x)))} /></th>}<th /><th>O que melhorar</th><th>Vai para</th><th>Prioridade</th><th>{st === 'aguardando' ? '' : 'Quem decidiu'}</th></tr></thead>
+            <tbody>{Object.values(rows.reduce((g, x) => { (g[x.ad_id] = g[x.ad_id] || []).push(x); return g; }, {})).map((grupo) => [
+              <tr key={'h' + grupo[0].ad_id} className="gc-adrow"><td colSpan={st === 'aguardando' ? 6 : 5}>
+                {st === 'aguardando' && <input type="checkbox" style={{ marginRight: 8 }} checked={grupo.every((r) => sel.includes(r.id))} onChange={(e) => setSel(e.target.checked ? [...new Set([...sel, ...grupo.map((r) => r.id)])] : sel.filter((y) => !grupo.some((r) => r.id === y)))} />}
+                <span className="chan" style={{ background: grupo[0].channel_color }}>{grupo[0].channel_name}</span> <b className="mono">{grupo[0].sku || '—'}</b> <span className="mono muted">{grupo[0].ad_code}</span> · {grupo[0].title} <span className="muted small">({grupo.length} pedido(s))</span></td></tr>,
+              ...grupo.map((x) => (
               <tr key={x.id}>
                 {st === 'aguardando' && <td><input type="checkbox" checked={sel.includes(x.id)} onChange={() => setSel(sel.includes(x.id) ? sel.filter((y) => y !== x.id) : [...sel, x.id])} /></td>}
-                <td className="small"><span className="chan" style={{ background: x.channel_color }}>{x.channel_name}</span> <span className="mono">{x.sku || '—'}</span> <span className="mono muted">{x.ad_code}</span><div className="ellip">{x.title}</div></td>
+                <td />
                 <td className="small"><b>{CK_LABEL[x.item] || x.item}:</b> {x.o_que_melhorar}{x.palavras_chave && <div className="muted">Palavras-chave: {x.palavras_chave}</div>}</td>
                 <td className="small">{x.destino_nome}</td>
                 <td><span className={'tag ' + (PRIO[x.prioridade]?.[1] || '')}>{PRIO[x.prioridade]?.[0] || x.prioridade}</span></td>
                 <td className="nowrap small">{st === 'aguardando' ? <><button className="btn sm" onClick={() => decide([x.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([x.id], true)}>Aprovar</button></> : <>{x.decided_name} · {fmtDateTime(x.decided_at)}{x.motivo && <div className="muted">{x.motivo}</div>}</>}</td>
               </tr>
-            ))}</tbody>
+            ))])}</tbody>
           </table>
         </div>
       ))}
