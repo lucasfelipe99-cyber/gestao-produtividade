@@ -1,0 +1,97 @@
+// Clips: o agente (Grok) acha vídeos que já existem do produto (orgânicos, de uso, institucionais, demonstração…),
+// uns 5 por produto. O gestor aprova ou recusa cada um; recusou, o agente acha outro. Aprovado → o sistema baixa
+// e salva na pasta do SKU no Drive do cliente (subpasta "Clips").
+import { pool, broadcast } from './db.js';
+import { salvarVideoNoDrive } from './drive.js';
+
+export const META_VIDEOS = 5;
+export const MAX_VIDEOS = 20;   // limite de sugestões por produto, para não ficar procurando para sempre
+export const TIPOS_VIDEO = ['organico', 'uso', 'institucional', 'demonstracao', 'unboxing', 'review', 'tutorial', 'resultado', 'outro'];
+const one = async (sql, p) => (await pool.query(sql, p)).rows[0];
+const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
+
+// status antigos (autorização) → novos
+const st = (v) => (v.status === 'autorizado' ? 'aprovado' : v.status === 'pedir_autorizacao' ? 'pendente' : v.status || 'pendente');
+export function normUrl(u) {
+  try {
+    const x = new URL(String(u).trim());
+    const host = x.hostname.replace(/^www\.|^m\./, '');
+    if (/youtube\.com$/.test(host) && x.searchParams.get('v')) return `youtube:${x.searchParams.get('v')}`;
+    if (host === 'youtu.be') return `youtube:${x.pathname.slice(1)}`;
+    if (/youtube\.com$/.test(host) && x.pathname.startsWith('/shorts/')) return `youtube:${x.pathname.split('/')[2]}`;
+    return `${host}${x.pathname.replace(/\/$/, '')}`.toLowerCase();
+  } catch { return String(u || '').trim().toLowerCase(); }
+}
+export function situacaoClip(data) {
+  const vids = (data?.videos || []).map((v) => ({ ...v, status: st(v) }));
+  const meta = Number(data?.meta_videos) || META_VIDEOS;
+  const pendentes = vids.filter((v) => v.status === 'pendente').length;
+  const aprovados = vids.filter((v) => v.status === 'aprovado').length;
+  const recusados = vids.filter((v) => v.status === 'recusado').length;
+  return { meta, pendentes, aprovados, recusados, total: vids.length, faltam: Math.max(0, meta - pendentes - aprovados), esgotou: vids.length >= MAX_VIDEOS };
+}
+// em que etapa o item fica depois de uma entrega ou decisão
+export function etapaClip(data) {
+  const s = situacaoClip(data);
+  if (s.pendentes) return 'aguardando_aprovacao';
+  if (s.aprovados >= s.meta) return 'aprovado';
+  if (s.esgotou) return s.aprovados ? 'aprovado' : 'descartado';
+  return 'pesquisa';
+}
+
+// o agente manda vídeos: entra só o que falta para chegar a 5, sem repetir nem voltar com recusado
+export function juntarVideos(data, videos, quem) {
+  const atuais = (data?.videos || []).map((v) => ({ ...v, status: st(v) }));
+  const vistos = new Set(atuais.map((v) => normUrl(v.url)));
+  let vaga = situacaoClip({ ...data, videos: atuais }).faltam;
+  const aceitos = [], ignorados = [];
+  for (const v of (Array.isArray(videos) ? videos : []).slice(0, 20)) {
+    const url = String(v?.url || '').trim();
+    if (!/^https:\/\//i.test(url)) { ignorados.push({ url, motivo: 'link inválido (precisa começar com https://)' }); continue; }
+    const n = normUrl(url);
+    if (vistos.has(n)) { const ant = atuais.find((x) => normUrl(x.url) === n); ignorados.push({ url, motivo: ant?.status === 'recusado' ? 'já foi recusado pelo gestor' : 'já está na lista' }); continue; }
+    if (atuais.length + aceitos.length >= MAX_VIDEOS) { ignorados.push({ url, motivo: `limite de ${MAX_VIDEOS} vídeos por produto` }); continue; }
+    if (vaga <= 0) { ignorados.push({ url, motivo: `já há ${META_VIDEOS} vídeos aguardando ou aprovados` }); continue; }
+    vistos.add(n); vaga--;
+    aceitos.push({
+      url, tipo: TIPOS_VIDEO.includes(v.tipo) ? v.tipo : 'outro', titulo: String(v.titulo || '').slice(0, 200), dono: String(v.dono || v.canal || '').slice(0, 160),
+      plataforma: String(v.plataforma || '').slice(0, 40), duracao_s: Number(v.duracao_s) || null, formato: ['vertical', 'horizontal', 'quadrado'].includes(v.formato) ? v.formato : null,
+      idioma: String(v.idioma || '').slice(0, 20) || null, publicado_em: v.publicado_em ? String(v.publicado_em).slice(0, 20) : null,
+      motivo: String(v.motivo || '').slice(0, 600), nota: Number.isFinite(Number(v.nota)) ? Math.max(0, Math.min(100, Number(v.nota))) : null,
+      direitos: String(v.direitos || '').slice(0, 300) || null, status: 'pendente', sugerido_em: new Date().toISOString(), sugerido_por: quem,
+    });
+  }
+  return { data: { ...data, videos: [...atuais, ...aceitos] }, aceitos, ignorados };
+}
+
+// fila de downloads (um de cada vez, para não pesar o servidor)
+const fila = []; let rodando = false;
+export function enfileirarDrive(itemId, k) { fila.push([itemId, k]); if (!rodando) rodar(); }
+async function marcar(itemId, k, drive, what) {
+  await pool.query(`UPDATE gc_items SET data = jsonb_set(data, $2::text[], $3::jsonb), history = history || $4::jsonb, updated_at=now() WHERE id=$1`,
+    [itemId, ['videos', String(k), 'drive'], JSON.stringify(drive), what ? hist('Sistema', what) : '[]']);
+}
+async function rodar() {
+  rodando = true;
+  while (fila.length) {
+    const [itemId, k] = fila.shift();
+    const it = await one('SELECT * FROM gc_items WHERE id=$1', [itemId]).catch(() => null);
+    const v = it?.data?.videos?.[k];
+    if (!v || st(v) !== 'aprovado') continue;
+    await marcar(itemId, k, { status: 'baixando', em: new Date().toISOString() });
+    broadcast(it.company_id, { type: 'gc' });
+    try {
+      const r = await salvarVideoNoDrive({ businessId: it.business_id, sku: it.sku, video: v, itemId, k });
+      await marcar(itemId, k, { status: 'salvo', ...r, em: new Date().toISOString() }, `Vídeo salvo no Drive do cliente: ${r.arquivo}`);
+    } catch (e) {
+      await marcar(itemId, k, { status: 'erro', erro: String(e.message).slice(0, 400), em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${String(e.message).slice(0, 200)}`);
+    }
+    broadcast(it.company_id, { type: 'gc' });
+  }
+  rodando = false;
+}
+// aprovados que ficaram sem salvar (ex.: o servidor reiniciou no meio)
+export async function retomarDownloads() {
+  const rows = (await pool.query(`SELECT id, data FROM gc_items WHERE tab='clip' AND data ? 'videos'`)).rows;
+  for (const it of rows) (it.data.videos || []).forEach((v, k) => { if (st(v) === 'aprovado' && (!v.drive || v.drive.status === 'baixando')) enfileirarDrive(it.id, k); });
+}

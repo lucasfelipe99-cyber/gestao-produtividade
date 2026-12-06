@@ -12,6 +12,7 @@ import { enc, dec, claudeParaAgente, settings, hasKey } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
 import { channelPairs, seesPair } from './scope.js';
+import { juntarVideos, etapaClip, situacaoClip } from './clips.js';
 import { LIBERADO_SQL, PRECISA_FICHA, temFicha, fichaDoSku, pedirFichas } from './fichas.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -23,7 +24,7 @@ const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).d
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
 export const FUNCS = { avaliacao: [], ficha: ['ficha'], ficha_revisor: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
-export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto (Grok aciona o Claude e avalia)', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição (Grok aciona o Claude e avalia)', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos (Grok Imagine)', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
+export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto (Grok aciona o Claude e avalia)', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição (Grok aciona o Claude e avalia)', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos (Grok Imagine)', clips: 'Clips (vídeos do produto)', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
@@ -261,6 +262,17 @@ export function registerAgentApi(app) {
     if (req.agent.func === 'ficha_revisor') throw new HttpError(403, 'O revisor não entrega ficha: use POST /itens/:id/revisao');
     if (WAIT.includes(it.stage) || FINAL.includes(it.stage) || it.stage === REVISAO) throw new HttpError(409, 'Este item não está esperando o agente');
     if (PRECISA_FICHA.includes(it.tab) && !(await temFicha(it.business_id, it.sku))) throw new HttpError(409, `O SKU ${it.sku || '(sem SKU)'} ainda não tem ficha do produto aprovada no sistema. Sem a ficha, isto não pode ser gerado: espere a ficha ser aprovada.`);
+    // clips: o agente manda os links dos vídeos que achou (até completar 5); o gestor aprova um a um
+    if (it.tab === 'clip') {
+      if (!Array.isArray(b.videos) || !b.videos.length) throw new HttpError(400, 'Mande os vídeos em "videos": [{ url, tipo, titulo, dono, plataforma, ... }]');
+      const { data, aceitos, ignorados } = juntarVideos(it.data || {}, b.videos, req.agent.name);
+      if (b.produto_resumo) data.produto_resumo = String(b.produto_resumo).slice(0, 1000);
+      const stage = aceitos.length ? etapaClip(data) : it.stage;
+      await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
+        [it.id, JSON.stringify(data), stage, hist(req.agent.who, `Sugeriu ${aceitos.length} vídeo(s)${ignorados.length ? ` (${ignorados.length} ignorado(s))` : ''}${b.resumo ? ': ' + String(b.resumo).slice(0, 300) : ''}`)]);
+      broadcast(it.company_id, { type: 'gc' });
+      return res.json({ ok: true, etapa: stage, aceitos: aceitos.length, ignorados, ...situacaoClip(data) });
+    }
     let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
     let avaliada = false;

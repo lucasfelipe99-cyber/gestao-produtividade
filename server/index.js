@@ -2193,6 +2193,7 @@ registerRoutines(app, { requireTab });
 registerPanel(app);
 registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
+import('./clips.js').then((m) => setTimeout(() => m.retomarDownloads().catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 registerAgentKeys(app, { adminOnly });
 registerRelatorios(app, { adminOnly });
 registerFichas(app);

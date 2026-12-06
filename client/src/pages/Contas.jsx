@@ -273,30 +273,63 @@ function FotoDetail({ it, onClose }) {
     </Modal>
   );
 }
+const TIPO_VIDEO = { organico: 'Orgânico', uso: 'Uso', institucional: 'Institucional', demonstracao: 'Demonstração', unboxing: 'Unboxing', review: 'Review', tutorial: 'Tutorial', resultado: 'Resultado', outro: 'Outro' };
+const stVideo = (v) => (v.status === 'autorizado' ? 'aprovado' : v.status === 'pedir_autorizacao' ? 'pendente' : v.status || 'pendente');
 function ClipDetail({ it, onClose }) {
   const d = it.data || {};
-  const vids = d.videos || [];
-  const authorize = async (k, ok) => {
-    let termo = null;
-    if (ok) { termo = window.prompt('Como foi a autorização do dono? (ex.: e-mail de fulano em 05/12, aceita uso no Mercado Livre)'); if (!termo) return; }
-    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo: termo, video: k } }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  const vids = (d.videos || []).map((v, k) => ({ ...v, k, st: stVideo(v) }));
+  const { data: drive } = useData('/drive/status');
+  const [verRecusados, setVerRecusados] = useState(false);
+  const meta = d.meta_videos || 5;
+  const aprovados = vids.filter((v) => v.st === 'aprovado').length;
+  const decidir = async (k, ok) => {
+    const motivo = ok
+      ? window.prompt('Direito de uso deste vídeo (obrigatório). Ex.: vídeo do fabricante/marca, vídeo do próprio cliente, autorização do dono por e-mail em 06/12.')
+      : window.prompt('Por que recusar? (o agente procura outro vídeo no lugar)', '');
+    if (motivo === null || (ok && !motivo.trim())) return;
+    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, video: k } }); emitLocal(); toast(ok ? 'Aprovado — o sistema vai salvar no Drive do cliente' : 'Recusado — o agente procura outro', 'success'); }
+    catch (e) { toast(e.message, 'error'); }
   };
+  const reenviar = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/drive`, { method: 'POST' }); emitLocal(); toast('Tentando salvar no Drive de novo', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const linha = (v) => (
+    <tr key={v.k}>
+      <td className="small" style={{ maxWidth: 380 }}>
+        <span className="tag">{TIPO_VIDEO[v.tipo] || v.tipo || 'Vídeo'}</span> <b>{v.titulo || '—'}</b>
+        <div><a href={v.url} target="_blank" rel="noreferrer">{v.url}</a></div>
+        <div className="muted">{[v.plataforma, v.dono, v.duracao_s ? `${v.duracao_s}s` : null, v.formato, v.idioma].filter(Boolean).join(' · ')}</div>
+        {v.motivo && <div className="muted">{v.motivo}</div>}
+        {v.direitos && <div className="muted">Direitos (agente): {v.direitos}</div>}
+      </td>
+      <td><b>{v.nota ?? '—'}</b></td>
+      <td className="small">
+        {v.st === 'pendente' && <><button className="btn sm primary" onClick={() => decidir(v.k, true)}>Aprovar</button> <button className="btn sm" onClick={() => decidir(v.k, false)}>Recusar</button></>}
+        {v.st === 'aprovado' && <><span className="gc-st green">Aprovado</span><div className="muted">{v.direito_uso || v.termo} · {v.decidido_por || v.por}</div></>}
+        {v.st === 'recusado' && <><span className="gc-st gray">Recusado</span><div className="muted">{v.motivo_recusa || v.termo || ''}</div></>}
+      </td>
+      <td className="small">
+        {v.st !== 'aprovado' ? <span className="muted">—</span>
+          : !v.drive ? <span className="muted">na fila para baixar</span>
+          : v.drive.status === 'baixando' ? <span>⏳ baixando e salvando…</span>
+          : v.drive.status === 'salvo' ? <><a href={v.drive.link} target="_blank" rel="noreferrer">📁 Salvo no Drive</a><div className="muted">{v.drive.arquivo}</div></>
+          : <><span style={{ color: '#c4273f' }}>Erro: {v.drive.erro}</span> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></>}
+      </td>
+    </tr>
+  );
+  const ativos = vids.filter((v) => v.st !== 'recusado'), recusados = vids.filter((v) => v.st === 'recusado');
   return (
-    <Modal title={`Clip · ${it.sku || ''} · ${it.ad_title || it.title}`} wide onClose={onClose} footer={<button className="btn" onClick={onClose}>Fechar</button>}>
-      <p><Stage s={it.stage} /></p>
-      {d.pesquisa && <div className="small gc-live"><b>Diferenciais:</b> {(d.pesquisa.diferenciais || []).join(' · ')}<ol>{(d.pesquisa.roteiro || []).map((r, k) => <li key={k}><b>{r.tempo}</b> {r.cena}</li>)}</ol></div>}
-      <p className="small muted">Só vídeo próprio ou autorizado: o link fica liberado depois que a autorização do dono é registrada.</p>
-      <table className="simple">
-        <thead><tr><th>Vídeo</th><th>Dono</th><th>Nota do Grok</th><th>Autorização</th></tr></thead>
-        <tbody>{vids.map((v, k) => (
-          <tr key={k}>
-            <td className="small">{v.status === 'autorizado' ? <a href={v.url} target="_blank" rel="noreferrer">{v.url}</a> : <span>{v.url}</span>}<div className="muted">{v.plataforma} · {v.motivo}</div></td>
-            <td className="small">{v.dono}</td><td><b>{v.nota}</b></td>
-            <td className="small">{v.status === 'autorizado' ? <><span className="gc-st green">Autorizado</span><div className="muted">{v.termo} · {v.por}</div></> : v.status === 'recusado' ? <span className="gc-st gray">Recusado</span>
-              : <><button className="btn sm primary" onClick={() => authorize(k, true)}>Registrar autorização</button> <button className="btn sm" onClick={() => authorize(k, false)}>Recusar</button></>}</td>
-          </tr>
-        ))}</tbody>
-      </table>
+    <Modal title={`Clips · ${it.sku || ''} · ${it.ad_title || it.title}`} wide onClose={onClose} footer={<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>}>
+      <p><Stage s={it.stage} /> <b>{aprovados} de {meta}</b> <span className="small muted">vídeos aprovados · {recusados.length} recusado(s)</span></p>
+      <div className="gc-rules small">O agente acha vídeos que já existem do produto (orgânicos, de uso, institucionais, demonstração). Assista, aprove ou recuse. <b>Aprovado</b>: o sistema baixa e salva na pasta do SKU no Drive do cliente (subpasta <b>Clips</b>). <b>Recusado</b>: o agente procura outro.
+        {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Drive ainda não está ligado: falta a conta de serviço do Google (GOOGLE_SERVICE_ACCOUNT_JSON) no Render.</div>}
+        {drive?.configurado && <div className="muted" style={{ marginTop: 4 }}>Compartilhe a pasta de cada cliente com <b>{drive.email}</b> (Editor) para o sistema conseguir salvar.</div>}
+      </div>
+      {!vids.length ? <p className="muted">O agente ainda não sugeriu vídeos.</p> : (
+        <table className="simple">
+          <thead><tr><th>Vídeo</th><th>Nota</th><th>Decisão</th><th>Drive</th></tr></thead>
+          <tbody>{ativos.map(linha)}{verRecusados && recusados.map(linha)}</tbody>
+        </table>
+      )}
+      {recusados.length > 0 && <button className="btn sm" onClick={() => setVerRecusados(!verRecusados)}>{verRecusados ? 'Esconder' : 'Ver'} recusados ({recusados.length})</button>}
       <History h={it.history} />
     </Modal>
   );

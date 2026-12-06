@@ -8,6 +8,8 @@ import { criarEnvio, enviarFila } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
+import { situacaoClip, etapaClip, enfileirarDrive } from './clips.js';
+import { driveStatus } from './drive.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -195,10 +197,7 @@ async function enviarAprovado(it, quem) {
     const fotos = (await Q(`SELECT id FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id])).map((f) => f.id);
     return criarEnvio(base, { fotos }, 'Fotos', quem, it.id);
   }
-  if (it.tab === 'clip') {
-    const video = (d.videos || []).filter((v) => v.status === 'autorizado').map((v) => v.url);
-    return criarEnvio(base, { video }, 'Clips', quem, it.id);
-  }
+  if (it.tab === 'clip') return null; // os vídeos aprovados vão para o Drive do cliente (pasta do SKU), não para a fila de envio
   if (it.tab === 'ficha') {
     // a ficha é do SKU: vai para todos os anúncios desse SKU do cliente
     const ads = await Q(`SELECT id, business_id, channel_id, sku, title FROM ads WHERE business_id=$1 AND lower(trim(sku))=lower(trim($2)) AND NOT archived`, [it.business_id, it.sku]);
@@ -245,14 +244,20 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
         set.data = { ...it.data, motivo_reprova: ok ? null : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
       } else throw new HttpError(400, 'Este item não está aguardando aprovação');
     } else if (it.tab === 'clip') {
+      // um vídeo por vez: aprovado → o sistema baixa e salva no Drive do cliente; recusado → o agente acha outro
       const k = Number(req.body?.video);
-      const vids = it.data?.videos || [];
-      if (Number.isInteger(k) && vids[k]) {
-        vids[k] = { ...vids[k], status: ok ? 'autorizado' : 'recusado', termo: motivo || null, em: new Date().toISOString(), por: u.name };
-        set.data = { ...it.data, videos: vids };
-        what = ok ? `Autorização registrada: ${vids[k].url}${motivo ? ' — ' + motivo : ''}` : `Vídeo recusado: ${vids[k].url}`;
-        if (vids.every((v) => v.status !== 'pedir_autorizacao')) set.stage = vids.some((v) => v.status === 'autorizado') ? live : 'pesquisa';
-      } else { set.stage = ok ? live : 'pesquisa'; what = ok ? 'Clip aprovado' : `Reprovado: ${motivo || '—'} — os agentes refazem`; }
+      const vids = [...(it.data?.videos || [])];
+      if (!Number.isInteger(k) || !vids[k]) throw new HttpError(400, 'Escolha o vídeo');
+      if (ok && !motivo) throw new HttpError(400, 'Diga o direito de uso do vídeo (ex.: vídeo do fabricante, do próprio cliente ou autorização do dono)');
+      vids[k] = { ...vids[k], status: ok ? 'aprovado' : 'recusado', [ok ? 'direito_uso' : 'motivo_recusa']: motivo || null, decidido_em: new Date().toISOString(), decidido_por: u.name };
+      const data = { ...it.data, videos: vids };
+      const s = situacaoClip(data);
+      set.data = data; set.stage = etapaClip(data);
+      what = ok ? `Vídeo aprovado (${motivo}) — o sistema vai baixar e salvar no Drive: ${vids[k].url}` : `Vídeo recusado: ${motivo || 'sem motivo'} — ${vids[k].url}`;
+      if (set.stage === 'pesquisa') { what += ` · o agente procura mais ${s.faltam}`; avisarAgente(it.company_id, 'clips', { videos_recusados: 1, faltam: s.faltam, cliente_id: it.business_id, item: it.id }).catch(() => {}); }
+      if (set.stage === 'aprovado') { what += ` · ${s.aprovados} vídeo(s) aprovados: produto concluído`; set.decided_by = u.id || null; }
+      if (set.stage === 'descartado') what += ` · limite de sugestões atingido sem nenhum vídeo aprovado`;
+      if (ok) setTimeout(() => enfileirarDrive(it.id, k), 500);
     } else if (it.tab === 'ficha') {
       if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Esta ficha não está aguardando aprovação');
       if (ok) { set.stage = 'aprovado'; what = 'Ficha do produto aprovada pelo gestor — vale para todos os anúncios deste SKU'; await salvarFicha(it, u.name); }
@@ -515,6 +520,17 @@ export function registerAgents(app, { requireTab }) {
     if (!it || !seesPair(await channelPairs(u), u, it.business_id, it.channel_id)) throw new HttpError(404, 'Item não encontrado');
     return it;
   };
+
+  // Drive: status da conta de serviço e reenvio de um vídeo que falhou
+  app.get('/api/drive/status', T, wrap(async (_req, res) => res.json(driveStatus())));
+  app.post('/api/agents/items/:id/videos/:k/drive', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    const k = parseInt(req.params.k, 10);
+    const v = it.data?.videos?.[k];
+    if (it.tab !== 'clip' || !v) throw new HttpError(404, 'Vídeo não encontrado');
+    if (!['aprovado', 'autorizado'].includes(v.status)) throw new HttpError(409, 'Só vídeo aprovado vai para o Drive');
+    enfileirarDrive(it.id, k); res.json({ ok: true });
+  }));
 
   // tentar novamente: devolve o item ao agente para refazer do zero (o que já foi aprovado continua travado; a versão anterior fica guardada)
   const INICIO = { texto: 'a_escrever', ficha: 'a_escrever', anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa' };
