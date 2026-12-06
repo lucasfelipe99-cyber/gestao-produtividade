@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pool, broadcast } from './db.js';
 import { CHECK_KEYS } from './ads.js';
-import { enc, dec } from './gestao.js';
+import { enc, dec, claudeParaAgente, settings, hasKey } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
 import { channelPairs, seesPair } from './scope.js';
@@ -167,7 +167,15 @@ const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.data->'refazer' AS refa
 export function registerAgentApi(app) {
   const r = '/api/agente';
   app.use(r, agentAuth);
-  app.get(`${r}/eu`, (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs, guia: `${r}/guia` }));
+  app.get(`${r}/eu`, wrap(async (req, res) => res.json({ nome: req.agent.name, provedor: req.agent.provider, funcao: req.agent.func, abas: req.agent.tabs, guia: `${r}/guia`,
+    claude: { disponivel: hasKey(await settings(req.agent.company_id), 'claude'), endpoint: `${r}/claude` } })));
+  // Claude do sistema para qualquer agente: a chave fica no Render, o agente usa pela chave dele; custo por agente e por cliente
+  app.post(`${r}/claude`, wrap(async (req, res) => {
+    const c = parseInt(req.body?.cliente_id, 10);
+    if (!c) throw new HttpError(400, 'Informe cliente_id: cada chamada ao Claude é de um cliente só (não misture clientes no mesmo pedido)');
+    if (!(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [c, req.agent.company_id]))) throw new HttpError(404, 'Cliente não encontrado');
+    res.json(await claudeParaAgente({ company_id: req.agent.company_id, id: null }, `agente:${req.agent.func}`, req.body || {}, { business_id: c }));
+  }));
   // o guia (.md) da função deste agente — leia antes de trabalhar; ?formato=json traz também quem editou e quando
   app.get(`${r}/guia`, wrap(async (req, res) => {
     const g = await guiaDoAgente(req.agent.company_id, req.agent.func);

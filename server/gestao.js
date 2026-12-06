@@ -131,6 +131,40 @@ export async function callClaude(u, func, userText, meta = {}) {
   }
 }
 
+// Claude para os agentes: o agente manda as mensagens dele e o sistema chama o Claude com a chave do Render.
+// A chave nunca sai do servidor; o custo fica registrado por agente (func 'agente:<funcao>') e por cliente.
+export async function claudeParaAgente(u, func, b, meta = {}) {
+  const s = await settings(u.company_id);
+  const key = keyFor(s, 'claude');
+  if (!key) throw new HttpError(503, 'O sistema ainda não tem a chave do Claude (ANTHROPIC_API_KEY no Render)');
+  await checkBudget(u, s);
+  let messages = Array.isArray(b.mensagens) ? b.mensagens : Array.isArray(b.messages) ? b.messages : null;
+  if (!messages && b.prompt) messages = [{ role: 'user', content: String(b.prompt) }];
+  if (!messages?.length) throw new HttpError(400, 'Mande "prompt" (texto) ou "mensagens" ([{ role, content }])');
+  const system = b.system || b.sistema;
+  const model = s.claude_model;
+  const body = { model, max_tokens: Math.min(16000, Math.max(1, parseInt(b.max_tokens, 10) || 4000)), messages,
+    ...(system ? { system: [{ type: 'text', text: String(system), cache_control: { type: 'ephemeral' } }] } : {}),
+    ...(b.temperature != null ? { temperature: Math.max(0, Math.min(1, Number(b.temperature))) } : {}) };
+  try {
+    const res = await fetch(`${process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'}/v1/messages`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
+      body: JSON.stringify(body), signal: AbortSignal.timeout(300000),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(`Claude ${res.status}: ${d?.error?.message || 'erro'}`), { st: res.status });
+    const us = d.usage || {}; const p = s.prices || {};
+    const inTok = (us.input_tokens || 0) + (us.cache_creation_input_tokens || 0); const cached = us.cache_read_input_tokens || 0;
+    const cost = (inTok * (p.claude_in || 0) + cached * (p.claude_in || 0) * 0.1 + (us.output_tokens || 0) * (p.claude_out || 0)) / 1e6;
+    await logCall(u, { provider: 'claude', func, model: d.model || model, in: inTok, out: us.output_tokens, cached, cost, business_id: meta.business_id });
+    return { texto: (d.content || []).filter((c) => c.type === 'text').map((c) => c.text).join(''), modelo: d.model || model, parada: d.stop_reason,
+      uso: { entrada: inTok, saida: us.output_tokens || 0, cache: cached, custo_usd: Number(cost.toFixed(6)) } };
+  } catch (e) {
+    await logCall(u, { provider: 'claude', func, model, ok: false, error: String(e.message).slice(0, 500), business_id: meta.business_id });
+    throw new HttpError(e.st === 429 || e.st === 529 ? 429 : 502, e.message);
+  }
+}
+
 // Grok (API da xAI, formato OpenAI). Cada chamada começa do zero: padrão da função + ficha enxuta.
 export async function callGrok(u, func, userText, meta = {}) {
   const s = await settings(u.company_id);

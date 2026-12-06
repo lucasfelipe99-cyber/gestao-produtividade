@@ -102,3 +102,24 @@ No `draft`, mande só as partes pedidas (`titulo` e/ou `descricao`).
 - Curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente.
 - Reprovado volta para você com o motivo, só aquela parte.
 - Aprovado vai para a **fila de envio**. O sistema sobe todo dia às 18h, junto com o que mais estiver aprovado para o anúncio. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
+
+---
+
+## Usar o Claude do sistema
+
+Você pode usar o **Claude da iComm** para o seu trabalho (analisar, escrever, conferir) sem ter a chave da Anthropic. A chave fica guardada no servidor. Você chama pelo sistema com a **sua** chave `gd_`, e o custo é registrado para o seu agente e para o cliente.
+
+`POST /claude`
+```json
+{
+  "cliente_id": 3,
+  "system": "Você é ... (opcional)",
+  "prompt": "texto do pedido",
+  "max_tokens": 4000
+}
+```
+- Para conversa com várias mensagens, ou para mandar imagens, use `"mensagens": [{ "role": "user", "content": ... }]` (formato da API da Anthropic) no lugar de `prompt`.
+- A resposta traz `texto`, `modelo` e `uso` (`entrada`, `saida`, `custo_usd`).
+- **Uma chamada é de um cliente só.** Nunca coloque dados de dois clientes no mesmo pedido.
+- Para saber se o Claude está disponível, use `GET /eu` (campo `claude.disponivel`).
+- Possíveis erros: `402` (limite mensal de IA atingido), `429` (muitas chamadas; espere e tente de novo), `503` (a chave do Claude ainda não foi cadastrada no sistema).

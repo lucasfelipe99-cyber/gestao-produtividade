@@ -89,7 +89,7 @@ export default function AiSettings() {
           <table className="simple">
             <thead><tr><th>IA</th><th>Função</th><th>Chamadas</th><th>Itens</th><th>Tokens (entrada · saída · cache)</th><th>Imagens</th><th>Custo</th><th>Erros</th></tr></thead>
             <tbody>{usage.data.rows.map((r) => (
-              <tr key={r.provider + r.func}><td><span className={'ai-who ' + r.provider}>{r.provider === 'claude' ? 'Claude' : 'Grok'}</span></td><td>{data.funcs.find((x) => x.key === r.func)?.label || r.func}</td><td>{r.calls}</td><td>{r.items}</td>
+              <tr key={r.provider + r.func}><td><span className={'ai-who ' + r.provider}>{r.provider === 'claude' ? 'Claude' : 'Grok'}</span></td><td>{data.funcs.find((x) => x.key === r.func)?.label || (r.func.startsWith('agente:') ? `Agente · ${FUNC_OPTS.find((x) => x[0] === r.func.slice(7))?.[1] || r.func.slice(7)}` : r.func)}</td><td>{r.calls}</td><td>{r.items}</td>
                 <td className="small">{(r.tin || 0).toLocaleString('pt-BR')} · {(r.tout || 0).toLocaleString('pt-BR')} · {(r.cached || 0).toLocaleString('pt-BR')}</td><td>{r.images || 0}</td><td><b>{usd(r.cost)}</b></td><td>{r.errors || ''}</td></tr>
             ))}</tbody>
           </table>

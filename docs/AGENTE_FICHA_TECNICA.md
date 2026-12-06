@@ -113,3 +113,24 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
   - vira a **ficha do SKU no sistema** (coluna "Ficha do produto" na página Anúncios), com versão e histórico;
   - entra na **fila de envio** de cada anúncio do SKU. O sistema sobe todo dia às 18h, junto com o que mais estiver aprovado.
 - **Trava de 7 dias:** depois de uma alteração, o anúncio fica 7 dias sem nova alteração. Hoje o envio ainda está em modo teste.
+
+---
+
+## Usar o Claude do sistema
+
+Você pode usar o **Claude da iComm** para o seu trabalho (analisar, escrever, conferir) sem ter a chave da Anthropic. A chave fica guardada no servidor. Você chama pelo sistema com a **sua** chave `gd_`, e o custo é registrado para o seu agente e para o cliente.
+
+`POST /claude`
+```json
+{
+  "cliente_id": 3,
+  "system": "Você é ... (opcional)",
+  "prompt": "texto do pedido",
+  "max_tokens": 4000
+}
+```
+- Para conversa com várias mensagens, ou para mandar imagens, use `"mensagens": [{ "role": "user", "content": ... }]` (formato da API da Anthropic) no lugar de `prompt`.
+- A resposta traz `texto`, `modelo` e `uso` (`entrada`, `saida`, `custo_usd`).
+- **Uma chamada é de um cliente só.** Nunca coloque dados de dois clientes no mesmo pedido.
+- Para saber se o Claude está disponível, use `GET /eu` (campo `claude.disponivel`).
+- Possíveis erros: `402` (limite mensal de IA atingido), `429` (muitas chamadas; espere e tente de novo), `503` (a chave do Claude ainda não foi cadastrada no sistema).
