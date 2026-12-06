@@ -64,6 +64,10 @@ export async function prepararEnvio(itemId) {
 
 // a fila antiga tinha uma linha por aprovação: junta numa só por anúncio (a mais recente de cada parte vale; nada se perde)
 export async function unificarEnvios() {
+  // travas de 7 dias criadas por envios em modo teste (nada mudou na plataforma): libera
+  const lib = await pool.query(`UPDATE ads a SET agent_lock_until=NULL WHERE a.agent_lock_until IS NOT NULL AND EXISTS (SELECT 1 FROM gc_items i WHERE i.ad_id=a.id AND i.tab='envio' AND i.stage='enviado' AND coalesce(i.data->>'real','false') <> 'true')
+    AND NOT EXISTS (SELECT 1 FROM gc_items i WHERE i.ad_id=a.id AND i.tab='envio' AND i.stage='enviado' AND i.data->>'real' = 'true')`);
+  if (lib.rowCount) { await pool.query(`UPDATE gc_items SET data = data - 'trava_ate' WHERE tab='envio' AND stage='na_fila' AND data ? 'trava_ate'`); console.log(`[envio] ${lib.rowCount} anúncio(s) liberados da trava de 7 dias criada em modo teste`); }
   // envios aprovados automaticamente pela curva (regra antiga) voltam a esperar o gestor
   await pool.query(`UPDATE gc_items SET data = data - 'aprovado_envio', history = history || $1::jsonb WHERE tab='envio' AND stage='na_fila' AND data->'aprovado_envio'->>'auto' = 'true'`, [hist('Sistema', 'Volta a esperar a aprovação do gestor: nada sobe sem ele aprovar')]);
   const grupos = await Q(`SELECT ad_id, array_agg(id ORDER BY id) AS ids FROM gc_items WHERE tab='envio' AND stage='na_fila' AND ad_id IS NOT NULL GROUP BY ad_id HAVING count(*) > 1`);
@@ -129,9 +133,9 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
     for (const it of lista) {
       await pool.query(`UPDATE gc_items SET stage='enviado', data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
         [it.id, JSON.stringify({ envio, enviado_em: new Date().toISOString(), real, junto_com: lista.length > 1 ? lista.map((x) => x.id) : undefined }),
-          hist(quem, `${real ? 'Enviado' : 'Envio em teste (nada mudou na plataforma)'}: ${Object.keys(it.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ')}${ad.ad_id ? ` — anúncio travado até ${ate.split('-').reverse().join('/')}` : ''}`)]);
+          hist(quem, `${real ? 'Enviado' : 'Envio em teste (nada mudou na plataforma)'}: ${Object.keys(it.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ')}${ad.ad_id && real ? ` — anúncio travado até ${ate.split('-').reverse().join('/')}` : ''}`)]);
     }
-    if (ad.ad_id) await pool.query('UPDATE ads SET agent_lock_until=$2 WHERE id=$1', [ad.ad_id, ate]);
+    if (ad.ad_id && real) await pool.query('UPDATE ads SET agent_lock_until=$2 WHERE id=$1', [ad.ad_id, ate]); // em modo teste nada mudou: não trava
     enviados += lista.length;
   }
   if (enviados || travados) broadcast(companyId, { type: 'gc' });
