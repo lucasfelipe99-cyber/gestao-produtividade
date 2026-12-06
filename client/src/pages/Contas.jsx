@@ -20,7 +20,7 @@ const STAGE = {
   analisar: ['Grok achando a causa', 'orange'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
-const KIND = { texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
+const KIND = { ficha: 'Ficha do produto', atualizar: 'Nova versão da ficha', texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
 
 export default function Contas() {
   const [guia, setGuia] = useState(false);
@@ -55,7 +55,7 @@ export default function Contas() {
         <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} />}
-        {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
+        {aba === 'anuncios' && <><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} /><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} title="Fichas do produto (uma por SKU)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
         {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
@@ -76,6 +76,8 @@ const decide = async (id, ok, extra = {}) => {
 const COLS = {
   anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}</span>],
     ['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Título', (i) => <span className="small">{i.data?.draft?.titulo ? <b>{i.data.draft.titulo}</b> : <span className="muted">{i.title}</span>}</span>]],
+  ficha: [['SKU', (i) => <b className="mono">{i.sku}</b>], ['Item', (i) => <span className="small">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
+    ['Campos', (i) => <span className="small">{i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>]],
   foto: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
     ['Faltam', (i) => <span className="small">{(i.data?.faltam || []).map((x) => x.l).join(', ')}</span>], ['Geradas', (i) => <span className="small">{(i.files || []).length}</span>]],
   clip: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
@@ -242,6 +244,19 @@ function ClipDetail({ it, onClose }) {
           </tr>
         ))}</tbody>
       </table>
+      <History h={it.history} />
+    </Modal>
+  );
+}
+function FichaDetail({ it, onClose }) {
+  const f = it.data?.ficha || {};
+  const lab = Object.fromEntries((it.data?.campos || []).map((x) => [x.k, x.l]));
+  const val = (v) => (Array.isArray(v) ? v.map((x) => (typeof x === 'object' ? Object.values(x).join(' — ') : String(x))).join('\n') : typeof v === 'object' && v ? Object.entries(v).map(([a, b]) => `${a}: ${b}`).join('\n') : String(v ?? ''));
+  return (
+    <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
+      <p><Stage s={it.stage} /> <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
+      {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k}</th><td style={{ whiteSpace: 'pre-wrap' }}>{val(v)}</td></tr>)}</tbody></table>
+        : <p className="muted small">O agente ainda não entregou a ficha.</p>}
       <History h={it.history} />
     </Modal>
   );

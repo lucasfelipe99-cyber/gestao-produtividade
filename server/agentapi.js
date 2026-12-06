@@ -21,7 +21,7 @@ const PEPPER = () => process.env.JWT_SECRET || 'dev';
 const hashKey = (k) => crypto.createHmac('sha256', PEPPER()).update(String(k)).digest('hex');
 const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: who, what }]);
 
-export const FUNCS = { avaliacao: [], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
+export const FUNCS = { avaliacao: [], texto: ['texto'], anuncios: ['anuncio', 'ficha'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['texto', 'anuncio', 'ficha', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
 export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', texto: 'Título e descrição', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos', clips: 'Clips', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
@@ -142,7 +142,8 @@ async function loadItem(req, escrita = false) {
   return it;
 }
 const ITEM_SQL = `SELECT i.id, i.tab, i.kind, i.stage, i.data->'refazer' AS refazer_so, i.ad_id AS anuncio_id, i.sku, i.title, i.data, i.business_id, i.business_id AS cliente_id, b.name AS cliente, i.channel_id, c.name AS canal,
-    a.ad_code, a.title AS anuncio_titulo, a.checks AS checklist, i.locked_until, i.decided_at, i.updated_at
+    a.ad_code, a.title AS anuncio_titulo, a.checks AS checklist, i.locked_until, i.decided_at, i.updated_at,
+    (SELECT ps.conteudo FROM product_sheets ps WHERE ps.business_id=i.business_id AND ps.sku_norm=lower(trim(i.sku))) AS ficha_produto
   FROM gc_items i LEFT JOIN businesses b ON b.id=i.business_id LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id`;
 
 export function registerAgentApi(app) {
@@ -198,6 +199,7 @@ export function registerAgentApi(app) {
     if (WAIT.includes(it.stage) || FINAL.includes(it.stage)) throw new HttpError(409, 'Este item não está esperando o agente');
     let data = { ...(it.data || {}), resultado: b.resultado ?? null, alerta: null, motivo_reprova: null };
     if (b.draft && typeof b.draft === 'object') data.draft = { ...(it.data?.draft || {}), ...b.draft };
+    if (it.tab === 'ficha') { if (!b.ficha || typeof b.ficha !== 'object' || Array.isArray(b.ficha)) throw new HttpError(400, 'Mande a ficha do produto em "ficha" (objeto com os campos)'); data.ficha = b.ficha; data.feita_por = req.agent.name; }
     if (it.tab === 'anuncio' || it.tab === 'texto') data = aplicarTravas(data); // partes já aprovadas não mudam; reprovadas voltam a aguardar
     const imgs = Array.isArray(b.imagens) ? b.imagens.slice(0, 12) : [];
     for (const [k, im] of imgs.entries()) {
@@ -260,6 +262,15 @@ export function registerAgentApi(app) {
       WHERE a.company_id=$1 AND NOT a.archived ${bid ? 'AND a.business_id=$4' : ''} ${ids.length ? `AND a.id = ANY($${bid ? 5 : 4}::int[])` : ''} ORDER BY a.id LIMIT $2 OFFSET $3`,
       [req.agent.company_id, lim, off, ...(bid ? [bid] : []), ...(ids.length ? [ids] : [])]);
     res.json({ itens_do_checklist: CHECK_KEYS, estados: { ok: 'feito', m: 'tem, mas precisa melhorar', na: 'não se aplica', pendente: 'falta' }, anuncios: rows });
+  }));
+  // ficha do produto de um SKU (a mesma para todos os anúncios desse SKU do cliente)
+  app.get(`${r}/ficha`, wrap(async (req, res) => {
+    if (!['avaliacao', 'texto', 'anuncios', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Esta chave não lê fichas');
+    const bid = parseInt(req.query.cliente_id, 10); const sku = String(req.query.sku || '').trim();
+    if (!bid || !sku) throw new HttpError(400, 'Informe cliente_id e sku');
+    const f = await one('SELECT sku, conteudo, versao, aprovada_por, aprovada_em FROM product_sheets WHERE company_id=$1 AND business_id=$2 AND sku_norm=lower($3)', [req.agent.company_id, bid, sku]);
+    if (!f) throw new HttpError(404, 'Este SKU ainda não tem ficha aprovada');
+    res.json({ cliente_id: bid, ...f });
   }));
   // um anúncio ao vivo na plataforma (só leitura): descrição, ficha técnica, categoria, fotos, vídeo, preço e status
   app.get(`${r}/anuncios/:id/plataforma`, wrap(async (req, res) => {

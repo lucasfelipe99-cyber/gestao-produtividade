@@ -113,6 +113,8 @@ export default function Ads() {
   const [scope, setScope] = useState(() => LS(`ads.scope.${me.id}`, 'client'));
   useEffect(() => saveLS(`ads.scope.${me.id}`, scope), [scope, me.id]);
   const sales = useData(`/sales/summary${month ? `?month=${month}` : ''}`);
+  const fichas = useData('/product-sheets');
+  const [ficha, setFicha] = useState(null);
   const biz = 'all'; // o cliente vem do seletor do topo
   const [f, setF] = useState({ channel: '', account: '', resp: '', cls: '', level: '', prio: '', q: '', pending: false, missing: '', curva: '' });
   const [sort, setSort] = useState({ k: 'prio', dir: 1 });
@@ -122,8 +124,8 @@ export default function Ads() {
   const [sel, setSel] = useState(() => new Set());
   const [hidden, setHidden] = useState(() => LS('ads.hidden', []));
   const [modal, setModal] = useState(null);
-  const [folded, setFolded] = useState(() => LS(`ads.folded.${me.id}`, []));
-  useEffect(() => saveLS(`ads.folded.${me.id}`, folded), [folded, me.id]);
+  // a tela sempre abre com os grupos (a partir de Vendas do mês) recolhidos: visão fechada primeiro
+  const [folded, setFolded] = useState(() => Object.keys(GROUPS));
   const fold = (g) => setFolded(folded.includes(g) ? folded.filter((x) => x !== g) : [...folded, g]);
   useEffect(() => saveLS('ads.biz', biz), [biz]);
   useEffect(() => saveLS('ads.hidden', hidden), [hidden]);
@@ -150,8 +152,13 @@ export default function Ads() {
     const key = scope === 'acc' ? (r) => `a${r.account_id}` : scope === 'mkt' ? (r) => `${r.business_id}:${r.channel_id}` : (r) => `b${r.business_id}`;
     const cv = curveOf(rows.filter((r) => r.hasSales), key, sd.settings || { a: 80, b: 95 });
     for (const r of rows) { r.curva = r.hasSales ? cv.get(r.id) : null; r.prio = prioOf(r.curva, r.score); }
-    return { rows, bizName, ch, acc, owner, pname, sd };
-  }, [data, businesses, channels, people, sales.data, scope]);
+    // ficha do produto: uma por SKU de cada cliente
+    const fk = (b, sku) => `${b}|${String(sku || '').trim().toLowerCase()}`;
+    const fPronta = new Map((fichas.data?.fichas || []).map((x) => [`${x.business_id}|${x.sku_norm}`, x]));
+    const fAberta = new Map((fichas.data?.abertos || []).map((x) => [`${x.business_id}|${x.sku_norm}`, x.stage]));
+    const fichaDe = (r) => ({ pronta: fPronta.get(fk(r.business_id, r.sku)), aberta: fAberta.get(fk(r.business_id, r.sku)) });
+    return { rows, bizName, ch, acc, owner, pname, sd, fichaDe, abrirFicha: (r) => setFicha(r) };
+  }, [data, businesses, channels, people, sales.data, scope, fichas.data]);
 
   if (!data || !ctx) return <Loading />;
   if (!data.ready) return <Empty>A base de anúncios ainda está sendo preparada. Atualize a página em alguns instantes.</Empty>;
@@ -236,6 +243,7 @@ export default function Ads() {
   const showClient = biz === 'all';
   const COLS = [
     ['cliente', 'Cliente', 120, true], ['mkt', 'Marketplace', 104, true], ['conta', 'Conta', 104, true], ['sku', 'SKU', 120, true], ['ad', 'Anúncio', 150, true],
+    ['fichaprod', 'Ficha do produto', 112],
     ['curva', 'Curva', 60], ['fat', 'Faturamento', 104], ['qty', 'Unid.', 60], ['visits', 'Visitas', 70], ['conv', 'Conv.', 62], ['margem', 'Margem', 96],
     ['score', 'Pontuação', 92], ['prio', 'Prioridade', 92],
     ...CHECKS.map(([k, l, , p]) => [k, l, 62, false, p]),
@@ -339,7 +347,10 @@ export default function Ads() {
       {sel.size > 0 && <BulkBar n={sel.size} people={people} isAdmin={isAdmin} total={sorted.length} onAll={() => setSel(new Set(sorted.map((r) => r.id)))} onClear={() => setSel(new Set())} bulk={bulk} onAvaliar={async () => {
         if (!confirm(`Pedir ao agente Avaliar anúncios para avaliar ${sel.size} anúncio(s)?`)) return;
         try { const r = await api('/eval-requests', { method: 'POST', body: { ad_ids: [...sel] } }); toast(r.pedidos.length > 1 ? `${r.total} anúncio(s) em ${r.pedidos.length} pedidos, um por cliente (${r.pedidos.map((p) => p.cliente).join(', ')})` : `${r.total} anúncio(s) na fila do agente — acompanhe em Agentes → Avaliar anúncios`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+      }} onFicha={async () => {
+        try { const r = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [...sel] } }); toast(`${r.criados} ficha(s) pedida(s) ao agente Criar anúncio${r.ja_abertos ? ` · ${r.ja_abertos} já estavam em produção` : ''}${r.sem_sku ? ` · ${r.sem_sku} anúncio(s) sem SKU` : ''}. Um pedido por SKU.`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
       }} />}
+      {ficha && <FichaModal r={ficha} onClose={() => setFicha(null)} />}
 
       {!sorted.length ? <Empty>Nenhum anúncio {inBiz.length ? 'com esses filtros' : 'cadastrado ainda — use "+ Anúncio" ou "Importar anúncios"'}.</Empty> : (
         <div className="sheet-wrap">
@@ -418,7 +429,7 @@ function MoreMenu({ isAdmin, onPick }) {
 
 function ColumnsMenu({ hidden, setHidden }) {
   const [open, setOpen] = useState(false);
-  const opts = [['cliente', 'Cliente'], ['conta', 'Conta'], ['curva', 'Curva'], ['fat', 'Faturamento'], ['qty', 'Unidades'], ['visits', 'Visitas'], ['conv', 'Conversão'], ['margem', 'Margem'], ['score', 'Pontuação'], ['prio', 'Prioridade'], ...CHECKS.map(([k, , l]) => [k, l]), ['resp', 'Responsável'], ['estr', 'Estratégico'], ['notes', 'Observações'], ['upd', 'Última atualização']];
+  const opts = [['cliente', 'Cliente'], ['conta', 'Conta'], ['fichaprod', 'Ficha do produto'], ['curva', 'Curva'], ['fat', 'Faturamento'], ['qty', 'Unidades'], ['visits', 'Visitas'], ['conv', 'Conversão'], ['margem', 'Margem'], ['score', 'Pontuação'], ['prio', 'Prioridade'], ...CHECKS.map(([k, , l]) => [k, l]), ['resp', 'Responsável'], ['estr', 'Estratégico'], ['notes', 'Observações'], ['upd', 'Última atualização']];
   return (
     <span className="menu-wrap">
       <button className="btn sm" onClick={() => setOpen(!open)}><Icon name="list" size={14} /> Colunas{hidden.length ? ` (${hidden.length} ocultas)` : ''}</button>
@@ -462,6 +473,9 @@ const Row = React.memo(function Row({ r, cols, stick, lastSticky, ctx, people, m
             {isNew(r.sku_info?.created_at) && <span className="novo-tag" title="SKU adicionado nos últimos 7 dias">NOVO</span>}
             {r.sku_info?.drive_link && <a className="drive-ic" href={r.sku_info.drive_link} target="_blank" rel="noreferrer" title="Pasta do Drive (fotos e vídeos)">📁</a>}</span>);
           case 'ad': return cell(k, w, <AdCell r={r} patch={patch} />, !r.ad_code ? 'miss' : '');
+          case 'fichaprod': { const fi = ctx.fichaDe(r); return cell(k, w, !r.sku ? <span className="muted small">sem SKU</span>
+            : <button className={'ficha-btn ' + (fi.pronta ? 'ok' : fi.aberta ? 'and' : '')} onClick={() => ctx.abrirFicha(r)} title="Ficha do produto (a mesma para todos os anúncios deste SKU)">
+              {fi.pronta ? `✓ Ficha v${fi.pronta.versao}` : fi.aberta === 'aguardando_aprovacao' ? 'Aguardando você' : fi.aberta ? 'Em produção' : 'Sem ficha'}</button>); }
           case 'cls': return cell(k, w, <select className="cls-sel" style={{ '--cc': CLASS[r.classification][1] }} value={r.classification} onChange={(e) => patch(r, { classification: e.target.value })}>
             {Object.entries(CLASS).map(([v, [l]]) => <option key={v} value={v}>{l}</option>)}</select>);
           case 'score': return cell(k, w, r.score == null ? <span className="muted">—</span>
@@ -520,7 +534,7 @@ function AdCell({ r, patch }) {
   );
 }
 
-function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk, onAvaliar }) {
+function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk, onAvaliar, onFicha }) {
   const [key, setKey] = useState('');
   return (
     <div className="bulk-bar">
@@ -540,6 +554,7 @@ function BulkBar({ n, total, people, isAdmin, onAll, onClear, bulk, onAvaliar })
         <button className="btn xs" onClick={() => bulk({ check: { key, state: null } }, 'voltaram para pendente')}>Pendente</button>
       </>}
       {isAdmin && <button className="btn xs" onClick={() => onAvaliar()}>Pedir avaliação ao agente</button>}
+      <button className="btn xs" onClick={() => onFicha()}>Pedir ficha do produto</button>
       {isAdmin && <button className="btn xs danger" onClick={() => confirm(`Arquivar ${n} anúncio(s)? Eles saem da planilha, mas continuam guardados.`) && bulk({ archived: true }, 'arquivados')}>Arquivar</button>}
       <span className="grow" />
       <button className="link small" onClick={onClear}>Limpar seleção</button>
@@ -1016,5 +1031,32 @@ function AbcSettings() {
         {isAdmin && v && <button className="btn primary sm" onClick={save}>Salvar curva</button>}
       </div>
     </div>
+  );
+}
+
+// ficha do produto: uma por SKU do cliente, a mesma para todos os anúncios desse SKU
+const valorFicha = (v) => (v == null || v === '' ? null : Array.isArray(v) ? v.map((x) => (typeof x === 'object' ? Object.values(x).join(' — ') : String(x))).join('\n') : typeof v === 'object' ? Object.entries(v).map(([a, b]) => `${a}: ${typeof b === 'object' ? JSON.stringify(b) : b}`).join('\n') : String(v));
+export function FichaModal({ r, onClose }) {
+  const { data } = useData(`/product-sheets/${r.business_id}/${encodeURIComponent(String(r.sku || '').trim())}`);
+  const pedir = async () => { try { const x = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [r.id] } }); toast(x.criados ? 'Pedido ao agente Criar anúncio' : 'Já está em produção', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
+  const f = data?.ficha; const c = f?.conteudo || {};
+  const campos = data?.campos || [];
+  const extras = Object.keys(c).filter((k) => !campos.some(([x]) => x === k));
+  return (
+    <Modal title={`Ficha do produto · ${r.sku}`} wide onClose={onClose} footer={<><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button>
+      {!data?.aberto && <button className="btn primary" onClick={pedir}>{f ? 'Pedir nova versão ao agente' : 'Pedir ficha ao agente'}</button>}</>}>
+      {!data ? <Loading /> : (<>
+        <p className="small muted" style={{ marginTop: 0 }}>Uma ficha por SKU do cliente, usada por todos os anúncios dele ({data.anuncios.map((a) => `${a.canal} ${a.ad_code || 'sem ID'}`).join(' · ') || '—'}). Feita pelo agente Criar anúncio com o Claude (e a JoomPulse) e aprovada antes de valer.
+          {data.aberto && <b> Há uma versão {data.aberto.stage === 'aguardando_aprovacao' ? 'esperando sua aprovação em Agentes → Criar anúncio' : 'em produção com o agente'}.</b>}</p>
+        {!f ? <Empty>Este SKU ainda não tem ficha.</Empty> : (
+          <>
+            <p className="small">Versão {f.versao} · aprovada por {f.aprovada_por || '—'} em {fmtDateTime(f.aprovada_em)} · feita por {f.feita_por || '—'}</p>
+            <table className="simple ficha-tab"><tbody>
+              {[...campos.filter(([k]) => valorFicha(c[k]) != null), ...extras.map((k) => [k, k])].map(([k, l]) => <tr key={k}><th style={{ width: 210 }}>{l}</th><td style={{ whiteSpace: 'pre-wrap' }}>{valorFicha(c[k])}</td></tr>)}
+            </tbody></table>
+          </>
+        )}
+      </>)}
+    </Modal>
   );
 }

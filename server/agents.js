@@ -7,6 +7,7 @@ import { channelPairs, seesPair } from './scope.js';
 import { simulateItem } from './relatorios.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
+import { salvarFicha } from './fichas.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -224,6 +225,10 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
         what = ok ? `Autorização registrada: ${vids[k].url}${motivo ? ' — ' + motivo : ''}` : `Vídeo recusado: ${vids[k].url}`;
         if (vids.every((v) => v.status !== 'pedir_autorizacao')) set.stage = vids.some((v) => v.status === 'autorizado') ? live : 'pesquisa';
       } else { set.stage = ok ? live : 'pesquisa'; what = ok ? 'Clip aprovado' : `Reprovado: ${motivo || '—'} — os agentes refazem`; }
+    } else if (it.tab === 'ficha') {
+      if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Esta ficha não está aguardando aprovação');
+      if (ok) { set.stage = 'aprovado'; what = 'Ficha do produto aprovada pelo gestor — vale para todos os anúncios deste SKU'; await salvarFicha(it, u.name); }
+      else { set.stage = 'a_escrever'; set.data = { ...it.data, motivo_reprova: `Gestor reprovou: ${motivo || 'sem motivo'}` }; what = `Ficha reprovada: ${motivo || '—'} — volta para o agente`; }
     } else if (it.tab === 'ads') {
       if (ok) { set.stage = 'aplicado'; set.locked_until = addDays(todayIn(u.timezone), 7); what = 'Contenção aprovada pelo gestor — SKU travado por 7 dias'; }
       else { set.stage = 'recusada'; what = `Recusada pelo gestor: ${motivo || '—'}`; }

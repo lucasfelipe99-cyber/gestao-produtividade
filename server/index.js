@@ -20,6 +20,7 @@ import { registerGestao, runCoupons } from './gestao.js';
 import { registerAgents, agentsTick, autoAprovarTodos } from './agents.js';
 import { registerAgentApi, registerAgentKeys } from './agentapi.js';
 import { registerRelatorios, rvTick } from './relatorios.js';
+import { registerFichas } from './fichas.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2191,6 +2192,7 @@ registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
 registerAgentKeys(app, { adminOnly });
 registerRelatorios(app, { adminOnly });
+registerFichas(app);
 app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Rota não encontrada')));
 app.use((err, _req, res, _next) => {
   if (err.code === '23505' && /one_active_timer/.test(err.constraint || '')) {

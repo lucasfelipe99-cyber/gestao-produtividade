@@ -1040,3 +1040,14 @@ CREATE TABLE IF NOT EXISTS agent_guides (
   updated_by INT REFERENCES users(id) ON DELETE SET NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   PRIMARY KEY (company_id, func)
 );
+
+-- v52: ficha do produto, uma por SKU de cada cliente (o mesmo SKU em vários anúncios usa a mesma ficha)
+CREATE TABLE IF NOT EXISTS product_sheets (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  sku TEXT NOT NULL, sku_norm TEXT NOT NULL,
+  conteudo JSONB NOT NULL DEFAULT '{}', versao INT NOT NULL DEFAULT 1, historico JSONB NOT NULL DEFAULT '[]',
+  feita_por TEXT, aprovada_por TEXT, aprovada_em TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (business_id, sku_norm)
+);

@@ -15,7 +15,7 @@ Você não sobe nada. Depois que o gestor aprova, o título e a descrição pass
 2. **Pode ver, não pode alterar.** Leia à vontade o anúncio e a plataforma pela API. Você só entrega o texto; quem decide é o gestor. Nada vai para o marketplace sem aprovação.
 3. **Escreva só o que foi pedido.** Os campos `data.faltam` e `data.melhorias` dizem o que fazer. Pedido só de título → entregue só o título. Pedido só de descrição → entregue só a descrição.
 4. **Refazer só o que foi reprovado.** Se o item vier com `refazer_so` (ex.: `["descricao"]`), mexa apenas nessas partes. O que já foi aprovado fica travado, e o sistema ignora se você mandar de novo. O motivo da reprovação vem em `data.motivo_reprova`.
-5. **Nunca invente dado técnico.** Medida, voltagem, peso, composição, garantia e certificação só entram se estiverem na ficha da plataforma, nos dados do anúncio ou no material do cliente. Se faltar, escreva sem esse dado e avise no `resumo`.
+5. **Nunca invente dado técnico.** Medida, voltagem, peso, composição, garantia e certificação só entram se estiverem na **ficha do produto** (a mesma para todos os anúncios do SKU), na ficha da plataforma ou no material do cliente. Se faltar, escreva sem esse dado e avise no `resumo`.
 6. **Use a JoomPulse em todo anúncio.** Busque as palavras-chave da categoria e os títulos dos concorrentes que mais vendem, e use isso. Não copie título de concorrente.
 
 ---
@@ -58,6 +58,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 | `GET /clientes` | clientes com trabalho para você e quantos itens cada um tem |
 | `GET /fila?cliente=ID` | os itens de um cliente: `id`, `cliente_id`, `anuncio_id`, `sku`, `canal`, `ad_code`, `anuncio_titulo`, `checklist`, `refazer_so` e `data` (com `faltam`, `melhorias`, `motivo_reprova` e `draft`) |
 | `GET /anuncios/:anuncio_id/plataforma` | o anúncio ao vivo: título, descrição, ficha, categoria, fotos e preço |
+| `GET /ficha?cliente_id=&sku=` | a **ficha do produto** aprovada do SKU (também vem em `ficha_produto` na fila). É a base dos dados técnicos: use primeiro o que está nela |
 | `POST /itens/:id/resultado` | entrega o texto e o item vai para a aprovação do gestor |
 | `POST /itens/:id/descartar` | quando não há o que melhorar (`{ "cliente_id", "motivo" }`) |
 
