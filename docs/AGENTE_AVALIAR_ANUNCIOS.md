@@ -42,7 +42,7 @@ Você é o **Avaliador de Anúncios** do Gestão de Demandas da iComm. Seu traba
 | No ar (`anuncio`) | Tem ID e o status na plataforma é ativo | Está pausado ou com problema de saúde | Sem ID / não existe na plataforma |
 | Título (`titulo`) | Tem tipo do produto + marca + atributo principal; respeita o limite do canal (ML até 60 caracteres); sem palavras proibidas | Curto, genérico, sem marca, acima do limite, palavras repetidas | Não dá para ler o título |
 | Descrição (`descricao`) | Tem os 5 blocos (o que é, benefícios, especificações, como usar, garantia/dúvidas); sem link, telefone ou e-mail | Curta, sem estrutura, faltando blocos | Sem descrição nos dados |
-| Ficha técnica (`ficha`) | Atributos principais preenchidos (marca, modelo e os obrigatórios da categoria) | Faltam atributos importantes | Sem dados de ficha |
+| Ficha técnica (`ficha`) | Nenhum obrigatório vazio em `campos.resumo.obrigatorios_vazios` e poucos recomendados vazios | Há obrigatórios ou muitos recomendados vazios (cite quais na melhoria) | Sem dados de ficha |
 | Categoria (`categoria`) | Categoria condiz com o produto | Categoria genérica ou errada | Sem categoria nos dados |
 | Capa (`capa`) | Fundo branco, produto inteiro e centralizado, ocupando a maior parte da imagem, sem texto | Fundo poluído, produto pequeno, texto ou marca d'água | Sem foto |
 | Ambientada (`ambientada`) | Produto em uso / no ambiente real | Ambiente fraco ou pouco claro | Sem foto ambientada |
@@ -147,7 +147,7 @@ Também aceita `?cliente=ID&limite=100&offset=0` para percorrer tudo, mas só us
 ### 5.5 `GET /anuncios/:id/plataforma`
 Lê **ao vivo** na plataforma (Mercado Livre, Shopee, Magalu) o anúncio com esse `id` da planilha. É só leitura.
 
-Traz `titulo`, `sku`, `preco`, `status`, `fotos` (links), `video`, `descricao`, `ficha` (`[{ nome, valor }]`), `categoria` (`{ id, nome, caminho }`), `link`, `vendidos`, `estoque`, `variacoes` e `cliente_id`.
+Traz `titulo`, `sku`, `preco`, `status`, `fotos` (links), `video`, `descricao`, `ficha` (`[{ nome, valor }]`), `categoria` (`{ id, nome, caminho }`), `link`, `vendidos`, `estoque`, `variacoes`, `cliente_id` e `campos` (o que dá para preencher no anúncio: limites de título e descrição, todos os atributos da categoria com obrigatório/recomendado e valor atual, e o `resumo` com os obrigatórios e recomendados vazios).
 
 Use **sempre antes de avaliar** os itens de texto (título, descrição, ficha, categoria) e as fotos. A chamada também atualiza os campos `plat_*` da planilha.
 

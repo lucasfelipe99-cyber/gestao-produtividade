@@ -36,7 +36,7 @@ Você **não escreve o texto você mesmo** e **não sobe nada**: quem escreve é
 
 ### 2.1 Título
 
-- **Mercado Livre:** até **60 caracteres**. **Shopee:** até **120**. Outros canais: use o limite que a plataforma mostrar.
+- Limite: o de `campos.limites.titulo_max` (no **Mercado Livre** costuma ser **60**, na **Shopee 120**). Se `titulo_editavel` for falso, avise no `resumo`.
 - Estrutura: **produto (o que é) + marca + modelo/atributo principal + diferencial** (tamanho, voltagem, quantidade, cor).
 - As palavras mais buscadas na JoomPulse vêm primeiro. Sem repetir palavra.
 - **Proibido:** "oferta", "promoção", "frete grátis", "melhor", "original" (quando não for marca), emojis, CAIXA ALTA inteira, símbolos, link, telefone e nome de outra marca.
@@ -56,6 +56,16 @@ Use sempre os **5 blocos**, com estes títulos:
 - Texto simples, sem HTML. Frases curtas.
 
 ### 2.3 Ficha técnica da plataforma
+
+**O que dá para fazer em cada campo vem da API.** Em `GET /anuncios/:anuncio_id/plataforma`, o bloco `campos` traz:
+- `limites`: `titulo_max` (o limite de título da categoria), `titulo_editavel` (no ML, anúncio que já vendeu ou de catálogo não troca o título), regras da descrição e `fotos_max`;
+- `atributos`: **todos os campos da categoria** que dá para preencher, cada um com `id`, `nome`, `obrigatorio`, `condicional`, `recomendado`, `tipo`, `unidades`, `valores_aceitos`, `tamanho_max` e `valor_atual` (o que está no ar hoje);
+- `resumo`: `obrigatorios_vazios` e `recomendados_vazios`, que são as **melhorias** mais diretas.
+
+Mande o bloco `campos` inteiro ao Claude, junto com a ficha do produto. O Claude preenche cada campo vazio que a ficha do produto permite e corrige os errados, usando só os `valores_aceitos` e as `unidades` do canal. No `resumo` da entrega, diga **quais campos melhorou** (ex.: "preenchidos 6 obrigatórios e 4 recomendados; corrigida a voltagem") e quais ficaram vazios por falta de dado na ficha do produto.
+
+Na Shopee, a lista completa de atributos da categoria ainda não vem pela API: use os atributos atuais (`campos.atributos`) e as regras do canal.
+
 
 - São os **atributos da categoria do anúncio naquele canal**. Leia a ficha atual em `GET /anuncios/:anuncio_id/plataforma` (campos `ficha` e `categoria`) e preencha os atributos da categoria. Comece pelos **obrigatórios**. A seção `regras_marketplace` da ficha do produto ajuda.
 - **Todo valor sai da ficha do produto** (marca, modelo, EAN, medidas, peso, voltagem, material, conteúdo da embalagem, garantia, especificações). Se a ficha do produto não tem o dado, **deixe o atributo de fora** e avise no `resumo`. Nunca invente.
@@ -81,7 +91,7 @@ O Claude devolve as palavras que usou e de onde vieram, de **5 a 15**. Mande-as 
 | 6 | **Os 5 blocos da descrição** | falta algum bloco, ou os títulos dos blocos não estão lá |
 | 7 | **Promessas** | promete o que o produto não faz, ou cita certificação sem registro na ficha |
 | 8 | **Só o pedido** | o Claude mexeu em parte que não foi pedida ou que já estava aprovada (`refazer_so`) |
-| 9 | **Ficha técnica da plataforma** | algum valor diverge da ficha do produto ou não está nela; falta atributo obrigatório da categoria que a ficha do produto tem; unidade ou formato fora do padrão do canal |
+| 9 | **Ficha técnica da plataforma** | algum valor diverge da ficha do produto ou não está nela; ficou vazio um campo de `campos.resumo` (obrigatório ou recomendado) que a ficha do produto tem; valor fora de `valores_aceitos` ou unidade fora de `unidades` |
 | 10 | **Cópia de concorrente** | o título é igual ou quase igual ao de um concorrente |
 | 11 | **Correções anteriores** | o Claude não corrigiu o que você apontou na rodada anterior |
 
@@ -116,7 +126,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
   "cliente_id": 3,
   "item_id": 120,
   "system": "Você é o Claude, redator de anúncios para marketplaces brasileiros. Use a JoomPulse para as palavras-chave mais buscadas e os concorrentes. Use só dados da ficha do produto; nunca invente. Siga o padrão: título = produto + marca + modelo/atributo + diferencial, dentro do limite do canal, sem termos proibidos; descrição nos 5 blocos (O que é, Benefícios, Especificações, Como usar, Garantia e dúvidas), texto simples, sem link, telefone ou e-mail. Ficha técnica da plataforma: atributos da categoria do canal, com valores só da ficha do produto, no formato [{ id, nome, valor }]. Responda só com JSON: { titulo, descricao, ficha, palavras_chave: [{ termo, fonte }] } (só as partes pedidas).",
-  "prompt": "Canal: Mercado Livre (limite 60)\nPedido: título, descrição e ficha técnica da plataforma\nMelhorias: [...]\nFicha do produto: {...}\nAnúncio hoje (com ficha e categoria da plataforma): {...}",
+  "prompt": "Canal: Mercado Livre\nPedido: título, descrição e ficha técnica da plataforma\nMelhorias: [...]\nFicha do produto: {...}\nCampos do anúncio (da API): {limites, atributos, resumo}\nAnúncio hoje: {titulo, descricao, ficha}",
   "max_tokens": 4000
 }
 ```
