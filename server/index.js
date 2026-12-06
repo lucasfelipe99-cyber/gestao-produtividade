@@ -2127,7 +2127,7 @@ const noteDay = async (db, noteId) => (await db.query(`SELECT to_char(${localDay
 
 setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
 setInterval(() => agentsTick(), 15 * 60 * 1000);
-setInterval(() => envioDiarioTick().catch((e) => console.error('[envio diário]', e.message)), 10 * 60 * 1000); // envio para as plataformas: todo dia às 18h
+setInterval(() => envioDiarioTick().catch((e) => console.error('[envio diário]', e.message)), 10 * 60 * 1000); // aprovado sobe na hora; isto sobe os que estavam na trava de 7 dias
 setInterval(() => autoAprovarTodos().catch((e) => console.error('[aprovação automática]', e.message)), 5 * 60 * 1000); // curvas B- para baixo: sem aprovação do gestor
 setInterval(() => rvTick().catch((e) => console.error('[relatorios]', e.message)), 10 * 60 * 1000); // anúncios das plataformas: toda madrugada // agentes: acham o trabalho e produzem; o gestor só aprova
 

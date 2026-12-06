@@ -59,6 +59,7 @@ export async function prepararEnvio(itemId) {
   if (!precisaAprovar(curva) && !d.aprovado_envio) { data.aprovado_envio = { por: `Automático (curva ${curvaLabel(curva)})`, em: new Date().toISOString(), auto: true }; what += ' — aprovado automaticamente pela curva'; }
   await pool.query('UPDATE gc_items SET data=$2, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify(data), hist('Sistema', what)]);
   broadcast(it.company_id, { type: 'gc' });
+  if (data.aprovado_envio?.auto) await enviarFila(it.company_id, 'Sistema (aprovado pela curva)', [it.id]);
   return previa;
 }
 
@@ -90,6 +91,7 @@ export async function aprovarEnvio(itemId, quem) {
   await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1',
     [it.id, JSON.stringify({ aprovado_envio: { por: quem, em: new Date().toISOString() } }), hist(quem, 'Aprovou o envio para a plataforma (viu a prévia do que muda)')]);
   broadcast(it.company_id, { type: 'gc' });
+  await enviarFila(it.company_id, quem, [it.id]); // aprovou, sobe na hora (se o anúncio não estiver na trava de 7 dias)
   return true;
 }
 export async function reprovarEnvio(itemId, quem, motivo) {
@@ -101,10 +103,10 @@ export async function reprovarEnvio(itemId, quem, motivo) {
 }
 
 // envio do dia: junta por anúncio, respeita a trava de 7 dias, envia (hoje em modo teste) e trava o anúncio
-export async function enviarFila(companyId, quem = 'Sistema') {
+export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
   const s = await settings(companyId);
   const itens = await Q(`SELECT i.*, a.ad_code, a.account_id, a.agent_lock_until FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id
-    WHERE i.company_id=$1 AND i.tab='envio' AND i.stage='na_fila' AND coalesce(i.data->>'aprovado_envio', '') <> '' ORDER BY i.id`, [companyId]);
+    WHERE i.company_id=$1 AND i.tab='envio' AND i.stage='na_fila' AND coalesce(i.data->>'aprovado_envio', '') <> '' ${soIds ? 'AND i.id = ANY($2)' : ''} ORDER BY i.id`, [companyId, ...(soIds ? [soIds] : [])]);
   const porAnuncio = {};
   for (const it of itens) (porAnuncio[it.ad_id ? `a${it.ad_id}` : `i${it.id}`] = porAnuncio[it.ad_id ? `a${it.ad_id}` : `i${it.id}`] || []).push(it);
   const dia = hoje();
@@ -135,15 +137,10 @@ export async function enviarFila(companyId, quem = 'Sistema') {
   return { enviados, travados };
 }
 
-// todo dia às 18h (horário de Brasília)
-let ultimoDia = null;
+// aprovado sobe na hora; este tick (a cada 10 min) sobe o que estava aprovado esperando a trava de 7 dias acabar
 export async function envioDiarioTick() {
-  const agora = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }));
-  const dia = hoje();
-  if (agora.getHours() < 18 || ultimoDia === dia) return;
-  ultimoDia = dia;
-  for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE tab='envio' AND stage='na_fila'`)) {
-    try { const r = await enviarFila(c.company_id, 'Envio diário (18h)'); console.log(`[envio diário] empresa ${c.company_id}: ${r.enviados} enviado(s), ${r.travados} esperando a trava de 7 dias`); }
-    catch (e) { console.error('[envio diário]', e.message); }
+  for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE tab='envio' AND stage='na_fila' AND coalesce(data->>'aprovado_envio', '') <> ''`)) {
+    try { const r = await enviarFila(c.company_id, 'Sistema (fim da trava de 7 dias)'); if (r.enviados) console.log(`[envio] empresa ${c.company_id}: ${r.enviados} enviado(s), ${r.travados} ainda na trava`); }
+    catch (e) { console.error('[envio]', e.message); }
   }
 }

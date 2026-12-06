@@ -97,7 +97,7 @@ Cada ponto de melhoria vira uma **demanda sugerida**. Ela **só vai para o outro
 - **Categoria** → agente Ficha técnica do produto (uma ficha por SKU).
 - **Título e descrição** → agente Título e descrição. O Claude reescreve usando a JoomPulse (palavras-chave e concorrentes).
 - **No ar** e anúncio que falta → Criar anúncio.
-- Depois de aprovado, **quem sobe é o sistema**, todo dia às 18h, com a trava de 7 dias entre alterações do mesmo anúncio.
+- Depois de aprovado, **quem sobe é o sistema**, depois que o gestor vê a prévia do que muda e aprova o envio, com a trava de 7 dias entre alterações do mesmo anúncio.
 - **Fotos** → Fotos.
 - **Atenção:** título, descrição, criar anúncio, fotos e clips **só são gerados depois que o SKU tem a ficha do produto aprovada no sistema**. Até lá, essas demandas ficam esperando a ficha.
 - **Vídeo** → Clips.

@@ -226,7 +226,7 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
 - O gestor aprova **cada parte separadamente**: título, descrição e ficha técnica da plataforma.
 - Curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente.
 - Reprovado volta para a sua fila com o motivo, só aquela parte. Acione o Claude para corrigir e entregue de novo.
-- Aprovado vai para a **fila de envio**. O sistema sobe todo dia às 18h, junto com o que mais estiver aprovado para o anúncio. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
+- Aprovado vai para a **fila de envio**. Antes de subir, o gestor vê a prévia do que muda na plataforma e aprova o envio (mesma regra das curvas); aprovado, o sistema sobe na hora, junto com o que mais estiver aprovado para o anúncio. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
 
 ---
 
