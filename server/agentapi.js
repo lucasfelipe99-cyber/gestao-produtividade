@@ -12,7 +12,7 @@ import { enc, dec, claudeParaAgente, settings, hasKey } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
 import { channelPairs, seesPair } from './scope.js';
-import { juntarVideos, etapaClip, situacaoClip } from './clips.js';
+import { juntarVideos, etapaClip, situacaoClip, receberArquivoDeVideo } from './clips.js';
 import { LIBERADO_SQL, PRECISA_FICHA, temFicha, fichaDoSku, pedirFichas } from './fichas.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -323,6 +323,31 @@ export function registerAgentApi(app) {
     broadcast(it.company_id, { type: 'gc' });
     import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
     res.json({ ok: true, etapa: stage });
+  }));
+  // clips: vídeos aprovados que o servidor não conseguiu baixar — o agente baixa do lado dele e manda o arquivo
+  app.get(`${r}/videos-para-baixar`, wrap(async (req, res) => {
+    if (!['clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Só o agente de Clips');
+    const cli = parseInt(req.query.cliente, 10) || null;
+    const rows = await Q(`SELECT id, business_id, sku, data FROM gc_items WHERE company_id=$1 AND tab='clip' AND stage <> 'descartado' AND data ? 'videos' ${cli ? 'AND business_id=$2' : ''}`, [req.agent.company_id, ...(cli ? [cli] : [])]);
+    const out = [];
+    for (const it of rows) (it.data.videos || []).forEach((v, k) => {
+      if (['aprovado', 'autorizado'].includes(v.status) && v.drive?.status === 'aguardando_agente')
+        out.push({ item: it.id, cliente_id: it.business_id, sku: it.sku, video: k, url: v.url, tipo: v.tipo, titulo: v.titulo, erro: v.drive.erro, enviar_em: `${r}/itens/${it.id}/videos/${k}/arquivo?cliente_id=${it.business_id}` });
+    });
+    res.json(out);
+  }));
+  app.post(`${r}/itens/:id/videos/:k/arquivo`, wrap(async (req, res) => {
+    if (!['clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Só o agente de Clips');
+    const it = await one('SELECT * FROM gc_items WHERE id=$1 AND company_id=$2 AND tab=$3', [parseInt(req.params.id, 10) || 0, req.agent.company_id, 'clip']);
+    if (!it) throw new HttpError(404, 'Item não encontrado');
+    const mime = String(req.headers['content-type'] || '').split(';')[0];
+    const cli = parseInt(req.query.cliente_id ?? req.body?.cliente_id, 10);
+    if (!cli) throw new HttpError(400, 'Informe cliente_id (na URL: ?cliente_id=…) — é a trava para não misturar clientes');
+    if (cli !== Number(it.business_id)) throw new HttpError(409, `cliente_id ${cli} não é o cliente deste item. Nada foi gravado.`);
+    if (Number(req.headers['content-length'] || 0) > 400 * 1024 * 1024) throw new HttpError(400, 'Vídeo acima de 400 MB');
+    const fonte = mime === 'application/json' ? { url: String(req.body?.url_arquivo || '') } : { stream: req, mime };
+    try { res.json({ ok: true, ...(await receberArquivoDeVideo(it, parseInt(req.params.k, 10), fonte, req.agent.name)) }); }
+    catch (e) { throw new HttpError(e.status || 500, e.message); }
   }));
   // quando o item não precisa ser feito (ex.: o produto já existe no canal)
   app.post(`${r}/itens/:id/descartar`, wrap(async (req, res) => {

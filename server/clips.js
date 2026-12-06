@@ -2,7 +2,9 @@
 // uns 5 por produto. O gestor aprova ou recusa cada um; recusou, o agente acha outro. Aprovado → o sistema baixa
 // e salva na pasta do SKU no Drive do cliente (subpasta "Clips").
 import { pool, broadcast } from './db.js';
-import { salvarVideoNoDrive } from './drive.js';
+import { salvarVideoNoDrive, salvarArquivoDeVideo, TMP_CLIPS, baixarVideo } from './drive.js';
+import fs from 'node:fs';
+import path from 'node:path';
 
 // erro do baixador → mensagem curta para o gestor
 export function erroAmigavel(msg) {
@@ -96,7 +98,11 @@ async function rodar() {
     } catch (e) {
       if (e.semDrive) { await marcar(itemId, k, { status: 'aguardando_drive', erro: e.message, em: new Date().toISOString() }); broadcast(it.company_id, { type: 'gc' }); fila.length = 0; break; }
       const msg = erroAmigavel(e.message);
-      await marcar(itemId, k, { status: 'erro', erro: msg, em: new Date().toISOString() }, `Não consegui salvar o vídeo no Drive: ${msg}`);
+      // download bloqueado pela plataforma: avisa o agente para ele baixar do lado dele e mandar o arquivo
+      const bloqueado = /bloqueou|exige login/i.test(msg);
+      await marcar(itemId, k, { status: bloqueado ? 'aguardando_agente' : 'erro', erro: msg, em: new Date().toISOString() },
+        bloqueado ? `O servidor não conseguiu baixar (${msg.split('.')[0]}) — avisei o agente para baixar e enviar o arquivo` : `Não consegui salvar o vídeo no Drive: ${msg}`);
+      if (bloqueado) import('./agentapi.js').then((m) => m.avisarAgente(it.company_id, 'clips', { download_falhou: 1, cliente_id: it.business_id, item: it.id, video: k, url: v.url, enviar_em: `/api/agente/itens/${it.id}/videos/${k}/arquivo` })).catch(() => {});
     }
     broadcast(it.company_id, { type: 'gc' });
   }
@@ -104,8 +110,16 @@ async function rodar() {
 }
 // aprovados que ficaram sem salvar (ex.: o servidor reiniciou no meio)
 export async function retomarDownloads() {
-  const rows = (await pool.query(`SELECT id, data FROM gc_items WHERE tab='clip' AND data ? 'videos'`)).rows;
-  for (const it of rows) (it.data.videos || []).forEach((v, k) => { if (st(v) === 'aprovado' && (!v.drive || ['baixando', 'aguardando_drive'].includes(v.drive.status))) enfileirarDrive(it.id, k); });
+  const rows = (await pool.query(`SELECT id, company_id, business_id, data FROM gc_items WHERE tab='clip' AND data ? 'videos'`)).rows;
+  for (const it of rows) (it.data.videos || []).forEach((v, k) => {
+    if (st(v) === 'aprovado' && (!v.drive || ['baixando', 'aguardando_drive'].includes(v.drive.status))) enfileirarDrive(it.id, k);
+    // erros antigos de bloqueio da plataforma: passa para o agente baixar
+    if (st(v) === 'aprovado' && v.drive?.status === 'erro' && /not a bot|sign in to confirm|bloqueou|exige login/i.test(v.drive.erro || '')) {
+      const msg = erroAmigavel(v.drive.erro);
+      marcar(it.id, k, { ...v.drive, status: 'aguardando_agente', erro: msg }, 'O servidor não conseguiu baixar — avisei o agente para baixar e enviar o arquivo')
+        .then(() => import('./agentapi.js')).then((m) => m.avisarAgente(it.company_id, 'clips', { download_falhou: 1, cliente_id: it.business_id, item: it.id, video: k, url: v.url })).catch(() => {});
+    }
+  });
 }
 
 // pedidos de clips antigos eram por anúncio: junta os do mesmo SKU num só (os vídeos de todos ficam no que sobra)
@@ -125,4 +139,42 @@ export async function unificarPorSku() {
       [fica.id, JSON.stringify(data), etapaClip(data), hist('Sistema', `Recebeu os pedidos de vídeos do mesmo SKU (${g.ids.filter((x) => x !== fica.id).map((x) => '#' + x).join(', ')})`)]);
   }
   return grupos.length;
+}
+
+// recebe o arquivo do vídeo (do gestor ou do agente) e salva no Drive do cliente
+export async function receberArquivoDeVideo(it, k, { stream, url, mime }, quem) {
+  const v = it.data?.videos?.[k];
+  if (!v) throw Object.assign(new Error('Vídeo não encontrado'), { status: 404 });
+  if (!['aprovado', 'autorizado'].includes(v.status)) throw Object.assign(new Error('O vídeo precisa estar aprovado pelo gestor'), { status: 409 });
+  fs.mkdirSync(TMP_CLIPS, { recursive: true });
+  let arquivo, ext, tipo = mime;
+  if (url) {
+    if (!/^https:\/\//i.test(url)) throw Object.assign(new Error('Mande um link https do arquivo do vídeo'), { status: 400 });
+    const b = await baixarVideo(url, `ag-${it.id}-${k}-${Date.now()}`);
+    arquivo = b.arquivo; ext = b.ext; tipo = b.mime;
+  } else {
+    if (!String(mime || '').startsWith('video/')) throw Object.assign(new Error('Envie um arquivo de vídeo (mp4, mov ou webm)'), { status: 400 });
+    ext = /webm/.test(mime) ? 'webm' : /quicktime/.test(mime) ? 'mov' : 'mp4';
+    arquivo = path.join(TMP_CLIPS, `up-${it.id}-${k}-${Date.now()}.${ext}`);
+    let tam = 0;
+    await new Promise((ok, falha) => {
+      const w = fs.createWriteStream(arquivo);
+      stream.on('data', (c) => { tam += c.length; if (tam > 400 * 1024 * 1024) { stream.destroy(); w.destroy(); falha(Object.assign(new Error('Vídeo acima de 400 MB'), { status: 400 })); } });
+      stream.pipe(w); w.on('finish', ok); w.on('error', falha); stream.on('error', falha);
+    });
+    if (!tam) { fs.rmSync(arquivo, { force: true }); throw Object.assign(new Error('Arquivo vazio'), { status: 400 }); }
+  }
+  await marcar(it.id, k, { status: 'baixando', em: new Date().toISOString() });
+  broadcast(it.company_id, { type: 'gc' });
+  try {
+    const r = await salvarArquivoDeVideo({ companyId: it.company_id, businessId: it.business_id, sku: it.sku, video: v, arquivo, mime: tipo, ext });
+    await marcar(it.id, k, { status: 'salvo', ...r, enviado_por: quem, em: new Date().toISOString() }, `${quem} enviou o arquivo do vídeo; salvo no Drive: ${r.arquivo}`);
+    broadcast(it.company_id, { type: 'gc' });
+    return r;
+  } catch (e) {
+    const msg = erroAmigavel(e.message);
+    await marcar(it.id, k, { status: 'erro', erro: msg, em: new Date().toISOString() });
+    broadcast(it.company_id, { type: 'gc' });
+    throw Object.assign(new Error(msg), { status: 502 });
+  }
 }

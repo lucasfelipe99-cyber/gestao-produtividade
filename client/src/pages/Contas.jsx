@@ -348,7 +348,8 @@ function ClipSku({ it, onHist }) {
     if (!v.drive) return <span className="muted">na fila para baixar</span>;
     if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
     if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
-    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a></>;
+    if (v.drive.status === 'aguardando_agente') return <><span>⏳ O servidor não conseguiu baixar: <b>avisei o agente</b>, ele vai baixar e enviar o arquivo.</span><div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /></div></>;
+    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}</>;
     return <><span style={{ color: '#c4273f' }}>Não baixou</span><div className="muted" style={{ maxWidth: 260 }}>{msgErroVideo(v.drive.erro)}</div>
       <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></div></>;
   };

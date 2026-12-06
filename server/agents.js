@@ -8,10 +8,8 @@ import { criarEnvio, enviarFila } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
-import { situacaoClip, etapaClip, enfileirarDrive, erroAmigavel } from './clips.js';
-import { driveStatus, enfileirarFotos, salvarArquivoDeVideo, TMP_CLIPS } from './drive.js';
-import fs from 'node:fs';
-import path from 'node:path';
+import { situacaoClip, etapaClip, enfileirarDrive, erroAmigavel, receberArquivoDeVideo } from './clips.js';
+import { driveStatus, enfileirarFotos } from './drive.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -539,30 +537,10 @@ export function registerAgents(app, { requireTab }) {
   // o gestor envia o arquivo do vídeo (quando a plataforma bloqueia o download pelo servidor)
   app.post('/api/agents/items/:id/videos/:k/arquivo', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
-    const k = parseInt(req.params.k, 10);
-    const v = it.data?.videos?.[k];
-    if (it.tab !== 'clip' || !v) throw new HttpError(404, 'Vídeo não encontrado');
-    if (!['aprovado', 'autorizado'].includes(v.status)) throw new HttpError(409, 'Aprove o vídeo antes de enviar o arquivo');
-    const mime = String(req.headers['content-type'] || '').split(';')[0];
-    if (!mime.startsWith('video/')) throw new HttpError(400, 'Envie um arquivo de vídeo (mp4, mov ou webm)');
-    const tam = Number(req.headers['content-length'] || 0);
-    if (tam > 400 * 1024 * 1024) throw new HttpError(400, 'Vídeo acima de 400 MB');
-    const ext = /webm/.test(mime) ? 'webm' : /quicktime/.test(mime) ? 'mov' : 'mp4';
-    fs.mkdirSync(TMP_CLIPS, { recursive: true });
-    const arquivo = path.join(TMP_CLIPS, `up-${it.id}-${k}-${Date.now()}.${ext}`);
-    await new Promise((ok, falha) => { const w = fs.createWriteStream(arquivo); req.pipe(w); w.on('finish', ok); w.on('error', falha); req.on('error', falha); });
-    const marcar = (drive, what) => pool.query(`UPDATE gc_items SET data = jsonb_set(data, $2::text[], $3::jsonb), history = history || $4::jsonb, updated_at=now() WHERE id=$1`,
-      [it.id, ['videos', String(k), 'drive'], JSON.stringify(drive), what ? hist(req.user.name, what) : '[]']);
-    await marcar({ status: 'baixando', em: new Date().toISOString() });
-    done(req.user);
-    try {
-      const r = await salvarArquivoDeVideo({ companyId: it.company_id, businessId: it.business_id, sku: it.sku, video: v, arquivo, mime, ext });
-      await marcar({ status: 'salvo', ...r, em: new Date().toISOString() }, `Enviou o arquivo do vídeo; salvo no Drive: ${r.arquivo}`);
-      done(req.user); res.json({ ok: true, ...r });
-    } catch (e) {
-      await marcar({ status: 'erro', erro: erroAmigavel(e.message), em: new Date().toISOString() });
-      done(req.user); throw new HttpError(502, erroAmigavel(e.message));
-    }
+    if (it.tab !== 'clip') throw new HttpError(404, 'Item não encontrado');
+    if (Number(req.headers['content-length'] || 0) > 400 * 1024 * 1024) throw new HttpError(400, 'Vídeo acima de 400 MB');
+    try { res.json({ ok: true, ...(await receberArquivoDeVideo(it, parseInt(req.params.k, 10), { stream: req, mime: String(req.headers['content-type'] || '').split(';')[0] }, req.user.name)) }); }
+    catch (e) { throw new HttpError(e.status || 500, e.message); }
   }));
   app.post('/api/agents/items/:id/videos/:k/drive', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
