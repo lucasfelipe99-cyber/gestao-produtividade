@@ -289,6 +289,8 @@ function ClipsBoard() {
   for (const i of data) { const k = `${i.business_id}|${String(i.sku || '').trim().toLowerCase()}`; if (!porSku[k] || i.id > porSku[k].id) porSku[k] = i; }
   const itens = Object.values(porSku).filter((i) => i.stage !== 'descartado');
   const feito = (i) => ['aprovado', 'no_ar', 'concluido'].includes(i.stage);
+  const foraModelo = itens.reduce((n, i) => n + (i.data?.videos || []).filter((v) => v.drive?.status === 'salvo' && !v.drive.ajuste).length, 0);
+  const todosNoModelo = async () => { try { const r = await api('/agents/clips/ml-todos', { method: 'POST', body: { cliente: itens[0]?.business_id } }); emitLocal(); toast(`${r.na_fila} vídeo(s) indo para o modelo do clip do ML`, 'success'); } catch (e) { toast(e.message, 'error'); } };
   const grupos = { precisa: itens.filter((i) => !feito(i)), feitos: itens.filter(feito) };
   const b = busca.trim().toLowerCase();
   const lista = grupos[view].filter((i) => !b || `${i.sku} ${i.ad_title || i.title}`.toLowerCase().includes(b))
@@ -302,6 +304,7 @@ function ClipsBoard() {
           {[['precisa', 'Precisam de vídeos'], ['feitos', 'Concluídos']].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l} <b>{grupos[k].length}</b></button>)}
         </div>
         <input placeholder="Buscar SKU ou produto" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ minWidth: 240 }} />
+        {foraModelo > 0 && <button className="btn sm primary" onClick={todosNoModelo}>Colocar no modelo ML os já baixados ({foraModelo})</button>}
       </div>
       {!lista.length ? <Empty>{view === 'precisa' ? 'Nenhum SKU precisando de vídeos.' : 'Nenhum SKU concluído ainda.'}</Empty>
         : lista.map((i) => <ClipSku key={i.id} it={i} onHist={() => setHist(i)} />)}
@@ -343,13 +346,15 @@ function ClipSku({ it, onHist }) {
     catch (e) { toast(e.message, 'error'); }
   };
   const reenviar = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/drive`, { method: 'POST' }); emitLocal(); toast('Baixando de novo', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const noModelo = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/ml`, { method: 'POST' }); emitLocal(); toast('Colocando no modelo do clip do ML', 'success'); } catch (e) { toast(e.message, 'error'); } };
   const drive = (v) => {
     if (v.st !== 'aprovado') return null;
     if (!v.drive) return <span className="muted">na fila para baixar</span>;
     if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
     if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
     if (v.drive.status === 'aguardando_agente') return <><span>⏳ O servidor não conseguiu baixar: <b>avisei o agente</b>, ele vai baixar e enviar o arquivo.</span><div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /></div></>;
-    if (v.drive.status === 'salvo') return <><a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}{v.drive.ajuste && <div className="muted" title={`Original: ${v.drive.ajuste.original}`}>Pronto p/ ML: {v.drive.ajuste.final}{v.drive.ajuste.cortado ? ` · ${v.drive.ajuste.cortado}` : ''}{v.drive.ajuste.fundo_desfocado ? ' · fundo desfocado' : ''}</div>}{v.drive.ajuste?.aviso && <div style={{ color: '#c4273f' }}>{v.drive.ajuste.aviso}</div>}</>;
+    if (v.drive.status === 'ajustando') return <span>⏳ colocando no modelo do ML…</span>;
+    if (v.drive.status === 'salvo') return <>{v.drive.ajuste ? <div><span className="gc-st green">✓ OK · modelo ML</span></div> : <div style={{ marginBottom: 4 }}><button className="btn sm primary" onClick={() => noModelo(v.k)}>Colocar no modelo ML</button>{v.drive.erro_ajuste && <div style={{ color: '#c4273f' }}>{v.drive.erro_ajuste}</div>}</div>}<a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}{v.drive.ajuste && <div className="muted" title={`Original: ${v.drive.ajuste.original}`}>Pronto p/ ML: {v.drive.ajuste.final}{v.drive.ajuste.cortado ? ` · ${v.drive.ajuste.cortado}` : ''}{v.drive.ajuste.fundo_desfocado ? ' · fundo desfocado' : ''}</div>}{v.drive.ajuste?.aviso && <div style={{ color: '#c4273f' }}>{v.drive.ajuste.aviso}</div>}</>;
     return <><span style={{ color: '#c4273f' }}>Não baixou</span><div className="muted" style={{ maxWidth: 260 }}>{msgErroVideo(v.drive.erro)}</div>
       <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></div></>;
   };

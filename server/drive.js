@@ -182,7 +182,8 @@ async function enviarArquivo(companyId, pastaId, nome, mime, arquivo) {
     body: JSON.stringify({ name: nome, parents: [pastaId] }) });
   if (!ini.ok) { const j = await ini.json().catch(() => ({})); throw new Error(`O Drive recusou o envio: ${j.error?.message || ini.status}`); }
   const loc = ini.headers.get('location');
-  const up = await fetch(loc, { method: 'PUT', headers: { 'content-type': mime, 'content-length': String(tam) }, body: fs.createReadStream(arquivo), duplex: 'half' });
+  const rs = fs.createReadStream(arquivo); rs.on('error', () => {}); // o arquivo temporário pode ser apagado antes de o stream terminar: nunca derruba o servidor
+  const up = await fetch(loc, { method: 'PUT', headers: { 'content-type': mime, 'content-length': String(tam) }, body: rs, duplex: 'half' });
   const j = await up.json().catch(() => ({}));
   if (!up.ok || !j.id) throw new Error(`Falha ao enviar o vídeo ao Drive: ${j.error?.message || up.status}`);
   return j;
@@ -284,6 +285,27 @@ export async function prepararParaML(arquivo, video = {}) {
 }
 
 const limpo = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+
+// vídeo que já está no Drive (salvo antes do ajuste): baixa do Drive, deixa no modelo do clip do ML, salva e manda o antigo para a lixeira
+export async function ajustarVideoDoDrive({ companyId, video, itemId, k }) {
+  const id = video.drive?.id;
+  if (!id) throw new Error('O vídeo não tem arquivo no Drive');
+  fs.mkdirSync(TMP, { recursive: true });
+  const meta = await (await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?fields=id,name,parents,mimeType&supportsAllDrives=true`)).json().catch(() => ({}));
+  if (!meta.id) throw new Error('Não achei o arquivo no Drive (foi apagado ou a conta não tem acesso)');
+  const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`);
+  if (!r.ok) throw new Error(`Não consegui baixar o vídeo do Drive (${r.status})`);
+  const orig = path.join(TMP, `drv-${itemId}-${k}-${Date.now()}.${(meta.name || '').split('.').pop() || 'mp4'}`);
+  fs.writeFileSync(orig, Buffer.from(await r.arrayBuffer()));
+  let atual = orig;
+  try {
+    const ml = await prepararParaML(orig, video); atual = ml.arquivo;
+    const nome = `${String(meta.name || 'clip').replace(/\.[^.]+$/, '').replace(/ \(ML 9x16\)$/, '')} (ML 9x16).mp4`;
+    const f = await enviarArquivo(companyId, meta.parents?.[0], nome, ml.mime, ml.arquivo);
+    await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }).catch(() => {});
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, ajuste: ml.ajuste };
+  } finally { fs.rmSync(orig, { force: true }); fs.rmSync(atual, { force: true }); }
+}
 
 // o gestor enviou o arquivo do vídeo (baixado no computador dele): salva na pasta do SKU / Clips
 export async function salvarArquivoDeVideo({ companyId, businessId, sku, video, arquivo, mime, ext }) {

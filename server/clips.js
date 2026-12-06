@@ -2,7 +2,7 @@
 // uns 5 por produto. O gestor aprova ou recusa cada um; recusou, o agente acha outro. Aprovado → o sistema baixa
 // e salva na pasta do SKU no Drive do cliente (subpasta "Clips").
 import { pool, broadcast } from './db.js';
-import { salvarVideoNoDrive, salvarArquivoDeVideo, TMP_CLIPS, baixarVideo } from './drive.js';
+import { salvarVideoNoDrive, salvarArquivoDeVideo, TMP_CLIPS, baixarVideo, ajustarVideoDoDrive } from './drive.js';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -79,6 +79,7 @@ export function juntarVideos(data, videos, quem) {
 // fila de downloads (um de cada vez, para não pesar o servidor)
 const fila = []; let rodando = false;
 export function enfileirarDrive(itemId, k) { fila.push([itemId, k]); if (!rodando) rodar(); }
+export function enfileirarAjuste(itemId, k) { fila.push([itemId, k, 'ajuste']); if (!rodando) rodar(); }
 async function marcar(itemId, k, drive, what) {
   await pool.query(`UPDATE gc_items SET data = jsonb_set(data, $2::text[], $3::jsonb), history = history || $4::jsonb, updated_at=now() WHERE id=$1`,
     [itemId, ['videos', String(k), 'drive'], JSON.stringify(drive), what ? hist('Sistema', what) : '[]']);
@@ -86,10 +87,23 @@ async function marcar(itemId, k, drive, what) {
 async function rodar() {
   rodando = true;
   while (fila.length) {
-    const [itemId, k] = fila.shift();
+    const [itemId, k, tipo] = fila.shift();
     const it = await one('SELECT * FROM gc_items WHERE id=$1', [itemId]).catch(() => null);
     const v = it?.data?.videos?.[k];
     if (!v || st(v) !== 'aprovado') continue;
+    if (tipo === 'ajuste') {
+      if (v.drive?.status !== 'salvo' || v.drive?.ajuste) continue;
+      await marcar(itemId, k, { ...v.drive, status: 'ajustando' });
+      broadcast(it.company_id, { type: 'gc' });
+      try {
+        const r = await ajustarVideoDoDrive({ companyId: it.company_id, video: v, itemId, k });
+        await marcar(itemId, k, { ...v.drive, ...r, status: 'salvo', em: new Date().toISOString() }, `Vídeo colocado no modelo do clip do ML: ${r.ajuste.final}`);
+      } catch (e) {
+        await marcar(itemId, k, { ...v.drive, status: 'salvo', erro_ajuste: erroAmigavel(e.message) }, `Não consegui colocar no modelo do ML: ${erroAmigavel(e.message)}`);
+      }
+      broadcast(it.company_id, { type: 'gc' });
+      continue;
+    }
     await marcar(itemId, k, { status: 'baixando', em: new Date().toISOString() });
     broadcast(it.company_id, { type: 'gc' });
     try {

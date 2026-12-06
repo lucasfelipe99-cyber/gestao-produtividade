@@ -8,7 +8,7 @@ import { criarEnvio, enviarFila } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
-import { situacaoClip, etapaClip, enfileirarDrive, erroAmigavel, receberArquivoDeVideo } from './clips.js';
+import { situacaoClip, etapaClip, enfileirarDrive, enfileirarAjuste, erroAmigavel, receberArquivoDeVideo } from './clips.js';
 import { driveStatus, enfileirarFotos } from './drive.js';
 import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
@@ -541,6 +541,27 @@ export function registerAgents(app, { requireTab }) {
     if (Number(req.headers['content-length'] || 0) > 400 * 1024 * 1024) throw new HttpError(400, 'Vídeo acima de 400 MB');
     try { res.json({ ok: true, ...(await receberArquivoDeVideo(it, parseInt(req.params.k, 10), { stream: req, mime: String(req.headers['content-type'] || '').split(';')[0] }, req.user.name)) }); }
     catch (e) { throw new HttpError(e.status || 500, e.message); }
+  }));
+  // colocar no modelo do clip do ML os vídeos que já estavam no Drive (um, ou todos os do cliente com k = todos)
+  app.post('/api/agents/items/:id/videos/:k/ml', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    const v = it.data?.videos?.[parseInt(req.params.k, 10)];
+    if (it.tab !== 'clip' || !v) throw new HttpError(404, 'Vídeo não encontrado');
+    if (v.drive?.status !== 'salvo') throw new HttpError(409, 'O vídeo ainda não está no Drive');
+    if (v.drive?.ajuste) return res.json({ ok: true, ja_no_modelo: true });
+    enfileirarAjuste(it.id, parseInt(req.params.k, 10)); res.json({ ok: true });
+  }));
+  app.post('/api/agents/clips/ml-todos', T, wrap(async (req, res) => {
+    const u = req.user;
+    const rows = await Q(`SELECT id, business_id, channel_id, data FROM gc_items WHERE company_id=$1 AND tab='clip' AND stage <> 'descartado' AND data ? 'videos'`, [u.company_id]);
+    const pairs = await channelPairs(u);
+    let n = 0;
+    for (const it of rows) {
+      if (req.body?.cliente && it.business_id !== Number(req.body.cliente)) continue;
+      if (!seesPair(pairs, u, it.business_id, it.channel_id) && pairs) continue;
+      (it.data.videos || []).forEach((v, k) => { if (v.drive?.status === 'salvo' && !v.drive.ajuste) { enfileirarAjuste(it.id, k); n++; } });
+    }
+    res.json({ ok: true, na_fila: n });
   }));
   app.post('/api/agents/items/:id/videos/:k/drive', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
