@@ -136,6 +136,40 @@ export async function simularAnuncio(base, dados) {
   return { teste: true, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, mudaria: r.mudaria || [], avisos: r.avisos || [], link: r.link || null };
 }
 
+// link público e assinado de uma foto aprovada (a plataforma precisa baixar a imagem); vale 7 dias
+import crypto from 'node:crypto';
+const assinarFoto = (id, exp) => crypto.createHmac('sha256', process.env.JWT_SECRET || 'gd').update(`foto:${id}:${exp}`).digest('base64url').slice(0, 32);
+export function linkPublicoFoto(id) {
+  const base = (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://gestao-produtividade.onrender.com').replace(/\/$/, '');
+  const exp = Math.floor(Date.now() / 1000) + 7 * 86400;
+  return `${base}/api/public/foto/${id}?e=${exp}&s=${assinarFoto(id, exp)}`;
+}
+export function registerFotoPublica(app) {
+  app.get('/api/public/foto/:id', async (req, res) => {
+    const id = parseInt(req.params.id, 10); const exp = parseInt(req.query.e, 10);
+    if (!id || !exp || exp < Date.now() / 1000 || req.query.s !== assinarFoto(id, exp)) return res.status(403).send('Link inválido ou expirado');
+    const f = await one(`SELECT mime, data FROM gc_files WHERE id=$1 AND status='aprovada'`, [id]).catch(() => null);
+    if (!f) return res.status(404).send('Foto não encontrada');
+    res.set('Content-Type', f.mime || 'image/jpeg').set('Cache-Control', 'private, max-age=3600').send(f.data);
+  });
+}
+
+// ENVIO DE VERDADE: aplica na plataforma o que o gestor aprovou (só com a subida ligada em Configurações)
+export async function enviarAnuncioDeVerdade(base, dados) {
+  const acc = base.account_id ? await one('SELECT * FROM mkt_accounts WHERE id=$1', [base.account_id])
+    : await one('SELECT * FROM mkt_accounts WHERE business_id=$1 AND channel_id=$2 AND active AND rv_conta IS NOT NULL ORDER BY position, id LIMIT 1', [base.business_id, base.channel_id]);
+  if (!rvEnabled()) return { ok: false, erro: 'Ligação com o Relatório de Vendas não configurada' };
+  if (!acc?.rv_conta) return { ok: false, erro: 'A conta deste canal ainda não está ligada ao Relatório de Vendas' };
+  if (!COM_API.includes(acc.rv_canal)) return { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir fica manual' };
+  if (!base.ad_code) return { ok: false, erro: 'Anúncio novo: a criação pela API ainda não está ligada (só alteração de anúncio existente)' };
+  const d = { ...dados };
+  if (Array.isArray(d.fotos)) d.fotos = d.fotos.map((f) => (typeof f === 'number' ? linkPublicoFoto(f) : f));
+  try {
+    const r = await rv('POST', '/anuncios/enviar', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, item_id: base.ad_code, dados: d, confirmar: true }, 300000);
+    return { teste: false, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, aplicado: r.aplicado || [], mudaria: (r.aplicado || []).map((x) => ({ campo: x.campo, de: x.de, para: x.para, ok: x.ok, erro: x.erro })), avisos: r.avisos || [], link: r.link || null };
+  } catch (e) { return { teste: false, ok: false, erro: e.message, mudaria: [] }; }
+}
+
 export async function simulateItem(itemId) {
   const it = await one(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [itemId]);
   if (!it) return null;

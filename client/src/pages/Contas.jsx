@@ -813,7 +813,8 @@ function Envios({ one }) {
                   </td>
                   <td className="small" style={{ verticalAlign: 'top' }}>
                     {v === 'aprovar' && <>{d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar e subir</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}{d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
-                    {v === 'na_fila' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div><div>{d.trava_ate ? <span className="gc-st orange">Sobe quando a trava acabar: {d.trava_ate.split('-').reverse().join('/')}</span> : 'Subindo…'}</div></>}
+                    {d.erro_envio && <div style={{ color: '#c4273f', marginTop: 4 }}>Não subiu: {d.erro_envio}</div>}
+                    {v === 'na_fila' && <>{d.erro_envio && <div style={{ color: '#c4273f' }}>Não subiu: {d.erro_envio} <span className="muted">(tenta de novo em 1 h, ou “Enviar agora”)</span></div>}<span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div><div>{d.trava_ate ? <span className="gc-st orange">Sobe quando a trava acabar: {d.trava_ate.split('-').reverse().join('/')}</span> : 'Subindo…'}</div></>}
                     {v === 'enviado' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div></>}
                   </td>
                 </tr>

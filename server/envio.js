@@ -4,7 +4,7 @@
 // Regra dos 7 dias: depois de uma alteração, o anúncio fica 7 dias sem nova alteração (para medir o efeito); o que chegar nesse
 // período espera na fila e sai no primeiro envio depois da trava.
 import { pool, broadcast } from './db.js';
-import { simulateItem, simularAnuncio } from './relatorios.js';
+import { simulateItem, simularAnuncio, enviarAnuncioDeVerdade } from './relatorios.js';
 import { precisaAprovar, curvaLabel } from './curva.js';
 import { settings } from './gestao.js';
 
@@ -111,7 +111,7 @@ export async function reprovarEnvio(itemId, quem, motivo) {
 export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
   const s = await settings(companyId);
   const itens = await Q(`SELECT i.*, a.ad_code, a.account_id, a.agent_lock_until FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id
-    WHERE i.company_id=$1 AND i.tab='envio' AND i.stage='na_fila' AND coalesce(i.data->>'aprovado_envio', '') <> '' ${soIds ? 'AND i.id = ANY($2)' : ''} ORDER BY i.id`, [companyId, ...(soIds ? [soIds] : [])]);
+    WHERE i.company_id=$1 AND i.tab='envio' AND i.stage='na_fila' AND coalesce(i.data->>'aprovado_envio', '') <> '' ${soIds ? 'AND i.id = ANY($2)' : String(quem).startsWith('Sistema') ? `AND (i.data->>'erro_envio_em' IS NULL OR (i.data->>'erro_envio_em')::timestamptz < now() - interval '1 hour')` : ''} ORDER BY i.id`, [companyId, ...(soIds ? [soIds] : [])]);
   const porAnuncio = {};
   for (const it of itens) (porAnuncio[it.ad_id ? `a${it.ad_id}` : `i${it.id}`] = porAnuncio[it.ad_id ? `a${it.ad_id}` : `i${it.id}`] || []).push(it);
   const dia = hoje();
@@ -127,8 +127,17 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
     const partes = {}; for (const it of lista) Object.assign(partes, it.data?.envio_partes || {});
     const principal = lista[lista.length - 1];
     await pool.query('UPDATE gc_items SET data = data || $2::jsonb WHERE id=$1', [principal.id, JSON.stringify({ envio_partes: partes })]);
-    const envio = await simulateItem(principal.id); // modo teste: mostra o que mudaria, nada sobe
-    const real = !!s.upload_enabled && false;          // envio real entra quando a escrita nas APIs estiver liberada
+    // subida ligada em Configurações → aplica na plataforma; desligada → modo teste (mostra o que mudaria, nada sobe)
+    let envio, real = false;
+    if (s.upload_enabled) {
+      const base = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [principal.id]))[0];
+      envio = await enviarAnuncioDeVerdade(base, partes);
+      real = !!envio.ok;
+      if (!envio.ok) { // não subiu: continua na fila, com o erro à vista
+        for (const it of lista) await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ erro_envio: envio.erro, erro_envio_em: new Date().toISOString() }), hist(quem, `Não subiu na plataforma: ${envio.erro}`)]);
+        continue;
+      }
+    } else envio = await simulateItem(principal.id);
     const ate = maisDias(dia, 7);
     for (const it of lista) {
       await pool.query(`UPDATE gc_items SET stage='enviado', data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,

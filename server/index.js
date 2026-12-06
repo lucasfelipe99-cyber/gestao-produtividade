@@ -20,7 +20,7 @@ import { registerGestao, runCoupons } from './gestao.js';
 import { registerAgents, agentsTick, autoAprovarTodos } from './agents.js';
 import { registerDrive } from './drive.js';
 import { registerAgentApi, registerAgentKeys } from './agentapi.js';
-import { registerRelatorios, rvTick } from './relatorios.js';
+import { registerRelatorios, rvTick, registerFotoPublica } from './relatorios.js';
 import { registerFichas } from './fichas.js';
 import { envioDiarioTick } from './envio.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
@@ -262,6 +262,7 @@ app.post('/api/integration/dashboard-updated', wrap(async (req, res) => {
 
 // agentes externos entram com a chave gerada pelo app (antes do login por cookie)
 registerAgentApi(app);
+registerFotoPublica(app); // link assinado das fotos aprovadas, para a plataforma baixar (sem login)
 app.use('/api', auth, ensureAutomation);
 // isolamento entre clientes: login de cliente (só leitura), registro de outro cliente e filtro final das respostas
 app.use('/api', clientGuard, recordGuard, responseFilter);
