@@ -1385,3 +1385,4 @@ input.bad { border-color: #e2445c; }
 .gc-chip.novo { border-color: currentColor; font-weight: 600; }
 .gc-ped td { padding-top: 5px; padding-bottom: 5px; }
 .gc-adrow td { background: #f5f6f8; border-top: 2px solid #e6e9ef; font-size: 12.5px; padding-top: 7px; padding-bottom: 7px; }
+.gc-pick-cli { border-left: 4px solid #fdab3d; } .gc-cli-now { margin: -4px 0 10px; color: #676879; }

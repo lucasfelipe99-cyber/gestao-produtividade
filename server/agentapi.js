@@ -336,20 +336,31 @@ export function registerAgentKeys(app, { adminOnly }) {
     const k = await one(`SELECT max(last_used_at) AS last FROM agent_keys WHERE company_id=$1 AND func IN ('avaliacao','todas') AND revoked_at IS NULL`, [u.company_id]);
     res.json({ pedidos: vis, agente_ultimo_contato: k?.last || null });
   }));
+  // um pedido é sempre de UM cliente: anúncios de vários clientes viram um pedido por cliente
   app.post('/api/eval-requests', adminOnly, wrap(async (req, res) => {
     const u = req.user; const b = req.body || {};
-    const bid = parseInt(b.business_id, 10) || null;
+    let bid = parseInt(b.business_id, 10) || null;
     if (bid && !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, u.company_id]))) throw new HttpError(400, 'Cliente inválido');
     const ids = Array.isArray(b.ad_ids) ? [...new Set(b.ad_ids.map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 20000) : [];
-    const e = { company_id: u.company_id, business_id: bid, ad_ids: ids.length ? ids : null, created_at: new Date() };
-    const { total } = await progresso(e);
-    if (!total) throw new HttpError(400, 'Nenhum anúncio para avaliar com essa escolha');
-    const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-      [u.company_id, bid, e.ad_ids, total, u.id]);
+    if (!bid && !ids.length) throw new HttpError(400, 'Escolha um cliente no seletor lá em cima');
+    const grupos = {};
+    if (ids.length) {
+      for (const r of await Q(`SELECT id, business_id FROM ads WHERE company_id=$1 AND id = ANY($2::int[]) AND NOT archived ${bid ? 'AND business_id=$3' : ''}`, bid ? [u.company_id, ids, bid] : [u.company_id, ids]))
+        (grupos[r.business_id] = grupos[r.business_id] || []).push(r.id);
+    } else grupos[bid] = null;
+    const criados = [];
+    for (const [cli, adIds] of Object.entries(grupos)) {
+      const e = { company_id: u.company_id, business_id: Number(cli), ad_ids: adIds, created_at: new Date() };
+      const { total } = await progresso(e);
+      if (!total) continue;
+      const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [u.company_id, e.business_id, adIds, total, u.id]);
+      const nome = (await one('SELECT name FROM businesses WHERE id=$1', [e.business_id]))?.name;
+      avisarAgente(u.company_id, 'avaliacao', { pedido: row.id, cliente_id: e.business_id, cliente: nome, anuncios: total, pedido_por: u.name }).catch(() => {});
+      criados.push({ id: row.id, cliente: nome, total });
+    }
+    if (!criados.length) throw new HttpError(400, 'Nenhum anúncio para avaliar com essa escolha');
     broadcast(u.company_id, { type: 'gc' });
-    const cli = bid ? (await one('SELECT name FROM businesses WHERE id=$1', [bid]))?.name : null;
-    avisarAgente(u.company_id, 'avaliacao', { pedido: row.id, cliente_id: bid, cliente: cli || 'Todos os clientes', anuncios: total, pedido_por: u.name }).catch(() => {});
-    res.json({ ok: true, id: row.id, total });
+    res.json({ ok: true, id: criados[0].id, total: criados.reduce((a, c) => a + c.total, 0), pedidos: criados });
   }));
   app.post('/api/eval-requests/:id/cancel', adminOnly, wrap(async (req, res) => {
     await pool.query(`UPDATE eval_requests SET status='cancelado', cancelled_by=$3, finished_at=now() WHERE id=$1 AND company_id=$2 AND status IN ('pendente','em_andamento')`,

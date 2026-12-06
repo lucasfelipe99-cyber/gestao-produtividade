@@ -46,13 +46,21 @@ export default function Contas() {
         </div>
       )}
       {guia && <GuiaModal func={ABA_FUNC[aba]} onClose={() => setGuia(false)} />}
-      {aba === 'avaliar' && <Avaliacoes />}
-      {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
-      {aba === 'promocoes' && <TabPromo one={one} />}
-      {aba === 'ads' && <TabAds />}
-      {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
-      {aba === 'clips' && <AgentList tab="clip" cols={COLS.clip} Detail={ClipDetail} />}
-      {aba === 'funil' && <TabFunil one={one} />}
+      {!one ? (
+        <div className="card pad gc-pick-cli">
+          <b>Escolha um cliente no seletor lá em cima.</b>
+          <p className="muted small" style={{ margin: '4px 0 0' }}>Os agentes trabalham um cliente de cada vez, e a tela mostra só o cliente escolhido, para nunca misturar anúncios, fotos, vídeos e pedidos de clientes diferentes.</p>
+        </div>
+      ) : (<div key={one.id}>
+        <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
+        {aba === 'avaliar' && <Avaliacoes one={one} />}
+        {aba === 'anuncios' && <AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} />}
+        {aba === 'promocoes' && <TabPromo one={one} />}
+        {aba === 'ads' && <TabAds one={one} />}
+        {aba === 'fotos' && <AgentList tab="foto" cols={COLS.foto} Detail={FotoDetail} />}
+        {aba === 'clips' && <AgentList tab="clip" cols={COLS.clip} Detail={ClipDetail} />}
+        {aba === 'funil' && <TabFunil one={one} />}
+      </div>)}
     </div>
   );
 }
@@ -257,7 +265,7 @@ function TabPromo({ one }) {
   const ads = useData('/ads');
   const [c, setC] = useState({ business_id: '', channel_id: '', account_id: '', percent: 5, renew: 'diario', run_time: '00:05' });
   const combos = (tg.data?.combos || []);
-  const bid = one ? one.id : Number(c.business_id) || null;
+  const bid = one.id;
   const myCh = combos.filter((x) => x.business_id === bid).map((x) => channels.find((ch) => ch.id === x.channel_id)).filter(Boolean);
   const accs = (ads.data?.accounts || []).filter((a) => a.business_id === bid && a.channel_id === Number(c.channel_id) && a.active);
   const add = async () => {
@@ -271,7 +279,6 @@ function TabPromo({ one }) {
       <h3>Cupons</h3>
       <div className="card pad">
         <div className="row gap wrap">
-          {!one && <select value={c.business_id} onChange={(e) => setC({ ...c, business_id: e.target.value, channel_id: '', account_id: '' })}><option value="">Cliente…</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>}
           <select value={c.channel_id} onChange={(e) => setC({ ...c, channel_id: e.target.value, account_id: '' })}><option value="">Canal…</option>{myCh.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
           <select value={c.account_id} onChange={(e) => setC({ ...c, account_id: e.target.value })}><option value="">Conta principal</option>{accs.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           <label className="small">Desconto % <input type="number" style={{ width: 60 }} value={c.percent} onChange={(e) => setC({ ...c, percent: e.target.value })} /></label>
@@ -306,7 +313,7 @@ function TabPromo({ one }) {
 }
 
 // ---------- Ads: regras por cliente e por canal ----------
-function TabAds() {
+function TabAds({ one }) {
   const { businesses, channels } = useApp();
   const tg = useData('/agents/targets');
   if (!tg.data) return <Loading />;
@@ -321,7 +328,7 @@ function TabAds() {
       <div className="gc-rules small">O app <b>nunca</b> mexe no gasto sozinho. Depois de qualquer mudança o SKU fica <b>travado 7 dias</b>. A regra do canal vale primeiro; o campo vazio usa a regra geral do cliente. Sem ACOS máximo, vale o de equilíbrio (margem antes do Ads).</div>
       <div className="card table-wrap" style={{ marginBottom: 12 }}>
         <table className="simple"><thead><tr><th>Regras</th>{K.map(([, l]) => <th key={l}>{l}</th>)}</tr></thead>
-          <tbody>{businesses.filter((b) => admin || combos.some((x) => x.business_id === b.id)).map((b) => (
+          <tbody>{businesses.filter((b) => b.id === one.id).map((b) => (
             <React.Fragment key={b.id}>
               <tr className="gc-trow"><td><b>{b.name}</b> <span className="muted small">(geral)</span></td>{K.map(([k]) => cell(b.id, null, cl(b.id), k, admin))}</tr>
               {combos.filter((x) => x.business_id === b.id).map((x) => { const ch = channels.find((cc) => cc.id === x.channel_id); return (
@@ -386,17 +393,17 @@ const CK_LABEL = { anuncio: 'No ar', titulo: 'Título', descricao: 'Descrição'
 const ST_LABEL = { ok: '✓', m: 'M', na: 'N/A' };
 const CK_ORDEM = ['anuncio', 'titulo', 'descricao', 'ficha', 'categoria', 'capa', 'ambientada', 'beneficios', 'objecao', 'como_usar', 'extra', 'video', 'ads', 'afiliados', 'promocao', 'cupom', 'relampago'];
 const DS_ST = { aguardando: ['Aguardando você', 'purple'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'] };
-function Avaliacoes() {
+function Avaliacoes({ one }) {
   const { isAdmin } = useApp();
   const { data } = useData('/ad-evaluations');
   const [q, setQ] = useState('');
   if (!data) return <Loading />;
   const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
   const decide = async (ids, ok) => { try { await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok } }); emitLocal(); } catch (er) { toast(er.message, 'error'); } };
-  const lista = data.filter((e) => !q.trim() || `${e.sku} ${e.ad_code} ${e.title} ${e.business_name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const lista = data.filter((e) => e.business_id === one.id).filter((e) => !q.trim() || `${e.sku} ${e.ad_code} ${e.title} ${e.business_name}`.toLowerCase().includes(q.trim().toLowerCase()));
   return (
     <div>
-      <PedirAvaliacao />
+      <PedirAvaliacao one={one} />
       <div className="row gap" style={{ alignItems: 'baseline' }}><h3>Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
       <p className="small muted" style={{ marginTop: -4 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
       {!lista.length ? <Empty>Nenhum anúncio vistoriado ainda.</Empty> : lista.map((e) => {
@@ -436,12 +443,12 @@ function Avaliacoes() {
 }
 
 const REQ_ST = { pendente: ['Na fila do agente', 'purple'], em_andamento: ['Avaliando', 'orange'], concluido: ['Concluído', 'green'], cancelado: ['Cancelado', 'gray'] };
-function PedirAvaliacao() {
-  const { isAdmin, businesses, channels } = useApp();
+function PedirAvaliacao({ one }) {
+  const { isAdmin, channels } = useApp();
   const reqs = useData('/eval-requests');
   const ads = useData('/ads');
-  const [f, setF] = useState({ business_id: '', modo: 'todos', q: '', sel: [] });
-  const bid = Number(f.business_id) || null;
+  const [f, setF] = useState({ modo: 'todos', q: '', sel: [] });
+  const bid = one.id;
   const lista = (ads.data?.ads || []).filter((a) => !bid || a.business_id === bid);
   const achados = f.q.trim().length < 2 ? [] : lista.filter((a) => `${a.sku} ${a.ad_code} ${a.title}`.toLowerCase().includes(f.q.trim().toLowerCase())).slice(0, 30);
   const chName = (id) => (channels || []).find((c) => c.id === id)?.name || '';
@@ -460,7 +467,6 @@ function PedirAvaliacao() {
           <h3 style={{ marginTop: 0 }}>Pedir avaliação</h3>
           <p className="small muted" style={{ marginTop: 0 }}>O agente só avalia o que você pedir aqui (ou nos selecionados da página Anúncios).</p>
           <div className="row gap wrap">
-            <select value={f.business_id} onChange={(e) => setF({ ...f, business_id: e.target.value, sel: [] })}><option value="">Todos os clientes</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
             <div className="mini-seg"><button className={f.modo === 'todos' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'todos' })}>Todos os anúncios</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
             <button className="btn primary" onClick={pedir}>Avaliar {total} anúncio(s)</button>
           </div>
@@ -476,14 +482,14 @@ function PedirAvaliacao() {
           )}
         </div>
       )}
-      {d && d.pedidos.length > 0 && (
+      {d && d.pedidos.filter((e) => e.business_id === bid).length > 0 && (
         <div className="card table-wrap">
           <table className="simple">
             <thead><tr><th>Pedido</th><th>O quê</th><th>Andamento</th><th>Situação</th><th /></tr></thead>
-            <tbody>{d.pedidos.map((e) => (
+            <tbody>{d.pedidos.filter((e) => e.business_id === bid).map((e) => (
               <tr key={e.id}>
                 <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.requested_name}</div></td>
-                <td className="small">{e.business_name || 'Todos os clientes'} · {e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
+                <td className="small">{e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
                 <td className="small" style={{ minWidth: 160 }}><div className="progress" style={{ height: 6, background: '#eef0f4', borderRadius: 4 }}><div style={{ width: `${e.total ? Math.round((e.feitos / e.total) * 100) : 0}%`, height: 6, background: '#00c875', borderRadius: 4 }} /></div>{e.feitos} de {e.total}</td>
                 <td><span className={`gc-st ${REQ_ST[e.status]?.[1] || 'gray'}`}>{REQ_ST[e.status]?.[0] || e.status}</span></td>
                 <td>{isAdmin && ['pendente', 'em_andamento'].includes(e.status) && <button className="btn sm" onClick={async () => { await api(`/eval-requests/${e.id}/cancel`, { method: 'POST' }); emitLocal(); }}>Cancelar</button>}</td>

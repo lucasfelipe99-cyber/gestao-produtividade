@@ -338,7 +338,7 @@ export default function Ads() {
 
       {sel.size > 0 && <BulkBar n={sel.size} people={people} isAdmin={isAdmin} total={sorted.length} onAll={() => setSel(new Set(sorted.map((r) => r.id)))} onClear={() => setSel(new Set())} bulk={bulk} onAvaliar={async () => {
         if (!confirm(`Pedir ao agente Avaliar anúncios para avaliar ${sel.size} anúncio(s)?`)) return;
-        try { const r = await api('/eval-requests', { method: 'POST', body: { ad_ids: [...sel] } }); toast(`${r.total} anúncio(s) na fila do agente — acompanhe em Agentes → Avaliar anúncios`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+        try { const r = await api('/eval-requests', { method: 'POST', body: { ad_ids: [...sel] } }); toast(r.pedidos.length > 1 ? `${r.total} anúncio(s) em ${r.pedidos.length} pedidos, um por cliente (${r.pedidos.map((p) => p.cliente).join(', ')})` : `${r.total} anúncio(s) na fila do agente — acompanhe em Agentes → Avaliar anúncios`, 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); }
       }} />}
 
       {!sorted.length ? <Empty>Nenhum anúncio {inBiz.length ? 'com esses filtros' : 'cadastrado ainda — use "+ Anúncio" ou "Importar anúncios"'}.</Empty> : (
