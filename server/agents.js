@@ -7,6 +7,7 @@ import { channelPairs, seesPair } from './scope.js';
 import { simulateItem } from './relatorios.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte } from './partes.js';
+import { abcDaEmpresa, curvasPorCliente, precisaAprovar, curvaLabel } from './curva.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -33,15 +34,7 @@ async function adMetrics(companyId) {
     FROM ads a JOIN sales_daily s ON s.ad_id=a.id AND s.day > now()::date - 30
     WHERE a.company_id=$1 AND NOT a.archived GROUP BY a.id`, [companyId]);
 }
-function curves(rows) {
-  const by = {}; for (const r of rows) (by[r.business_id] = by[r.business_id] || []).push(r);
-  const out = new Map();
-  for (const list of Object.values(by)) {
-    const total = list.reduce((a, r) => a + Math.max(0, r.fat || 0), 0); let acc = 0;
-    for (const r of [...list].sort((a, b) => b.fat - a.fat)) { acc += Math.max(0, r.fat || 0); out.set(r.ad_id, total && acc / total <= 0.8 ? 'A' : total && acc / total <= 0.95 ? 'B' : 'C'); }
-  }
-  return out;
-}
+const curves = (rows, abc) => curvasPorCliente(rows, abc);
 async function targetsOf(companyId) {
   const cli = new Map((await Q('SELECT * FROM gc_targets WHERE company_id=$1', [companyId])).map((t) => [t.business_id, t]));
   const ch = new Map((await Q('SELECT * FROM gc_channel_targets WHERE company_id=$1', [companyId])).map((t) => [`${t.business_id}:${t.channel_id}`, t]));
@@ -111,7 +104,7 @@ export async function scanCompany(companyId) {
   }
   // Ads: o que fugiu do objetivo (ACOS acima do máximo, gasto sem venda, curva A sem verba)
   const m = await adMetrics(companyId);
-  const cv = curves(m);
+  const cv = curves(m, await abcDaEmpresa(companyId));
   const tg = await targetsOf(companyId);
   const adById = new Map(ads.map((a) => [a.id, a]));
   for (const r of m) {
@@ -125,7 +118,7 @@ export async function scanCompany(companyId) {
     if (tacos != null && t.tacos_max != null && tacos > t.tacos_max / 100) flags.push(`TACoS ${(tacos * 100).toFixed(1)}% acima de ${t.tacos_max}%`);
     if (roas != null && t.roas_min != null && roas < t.roas_min) flags.push(`ROAS ${roas.toFixed(1)} abaixo de ${t.roas_min}`);
     if (r.ads_cost > 0 && !r.ads_rev) flags.push(`Gasto de R$ ${r.ads_cost.toFixed(2)} sem venda por Ads`);
-    if (cv.get(r.ad_id) === 'A' && !r.ads_cost) flags.push('Curva A sem verba de Ads');
+    if (String(cv.get(r.ad_id) || '').startsWith('A') && !r.ads_cost) flags.push('Curva A sem verba de Ads');
     if (!flags.length) continue;
     const a = adById.get(r.ad_id); if (!a) continue;
     if (await one(`SELECT 1 FROM gc_items WHERE tab='ads' AND ad_id=$1 AND locked_until > now()::date`, [r.ad_id])) continue; // trava de 7 dias
@@ -158,6 +151,65 @@ function porCliente(list, n) {
   const g = {}; for (const x of list) (g[x.business_id] = g[x.business_id] || []).push(x);
   const out = []; for (const items of Object.values(g)) for (let i = 0; i < items.length; i += n) out.push(items.slice(i, i + n));
   return out;
+}
+
+// decisão de um item (pelo gestor ou automática pela curva). u = { id, name, company_id, timezone }
+export async function decidir(it, u, { ok, motivo = null, parte = '', video } = {}) {
+    const req = { body: { parte, video } };
+    const s = await settings(u.company_id);
+    const live = 'aprovado';
+    let set = { decided_by: u.id || null, decided_at: new Date() }, what;
+    if (it.tab === 'anuncio') {
+      if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Este item não está aguardando aprovação');
+      // cada parte (título, descrição, ficha, categoria, variações) é aprovada separadamente
+      const parte = String(req.body?.parte || '');
+      const props = partesPropostas(it);
+      if (!props.includes(parte)) throw new HttpError(400, `Aprove cada parte separadamente (${props.map(nomeParte).join(', ') || 'nenhuma parte'})`);
+      if (it.data?.partes?.[parte]) throw new HttpError(400, `${nomeParte(parte)} já foi decidido`);
+      const data = { ...it.data, partes: { ...(it.data.partes || {}), [parte]: { s: ok ? 'aprovado' : 'reprovado', valor: ok ? it.data.draft?.[parte] : undefined, motivo: ok ? null : motivo || null, by: u.name, at: new Date().toISOString() } } };
+      const st = situacao({ ...it, data });
+      set.data = data;
+      what = ok ? `${nomeParte(parte)} aprovado pelo gestor` : `${nomeParte(parte)} reprovado: ${motivo || '—'}`;
+      if (!st.aguardando.length) {
+        if (st.reprovadas.length) {
+          set.stage = 'a_escrever';
+          set.data = { ...data, refazer: st.reprovadas, motivo_reprova: `Refazer só: ${st.reprovadas.map((k) => `${nomeParte(k)} (${data.partes[k].motivo || 'sem motivo'})`).join('; ')}. Não mexa em: ${st.aprovadas.map(nomeParte).join(', ') || '—'}` };
+          what += ` — ${st.reprovadas.map(nomeParte).join(', ')} volta(m) para o agente; o resto fica aprovado`;
+        } else if (st.aprovadas.length) { set.stage = live; what += ' — todas as partes aprovadas'; }
+      }
+    } else if (it.tab === 'foto') {
+      if (it.stage === 'aprovar_capa') {
+        await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
+        set.stage = ok ? 'outras' : 'capa'; what = ok ? 'Capa aprovada — o Grok segue com as outras fotos' : `Capa reprovada: ${motivo || '—'} — o Grok gera só a capa de novo`;
+        if (!ok) set.data = { ...it.data, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
+      } else if (it.stage === 'aprovar_fotos') {
+        await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
+        set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
+      } else throw new HttpError(400, 'Este item não está aguardando aprovação');
+    } else if (it.tab === 'clip') {
+      const k = Number(req.body?.video);
+      const vids = it.data?.videos || [];
+      if (Number.isInteger(k) && vids[k]) {
+        vids[k] = { ...vids[k], status: ok ? 'autorizado' : 'recusado', termo: motivo || null, em: new Date().toISOString(), por: u.name };
+        set.data = { ...it.data, videos: vids };
+        what = ok ? `Autorização registrada: ${vids[k].url}${motivo ? ' — ' + motivo : ''}` : `Vídeo recusado: ${vids[k].url}`;
+        if (vids.every((v) => v.status !== 'pedir_autorizacao')) set.stage = vids.some((v) => v.status === 'autorizado') ? live : 'pesquisa';
+      } else { set.stage = ok ? live : 'pesquisa'; what = ok ? 'Clip aprovado' : `Reprovado: ${motivo || '—'} — os agentes refazem`; }
+    } else if (it.tab === 'ads') {
+      if (ok) { set.stage = 'aplicado'; set.locked_until = addDays(todayIn(u.timezone), 7); what = 'Contenção aprovada pelo gestor — SKU travado por 7 dias'; }
+      else { set.stage = 'recusada'; what = `Recusada pelo gestor: ${motivo || '—'}`; }
+    } else if (it.tab === 'promo') {
+      set.stage = ok ? 'aprovada' : 'escolher'; what = ok ? 'Promoção aprovada pelo gestor' : `Recusada: ${motivo || '—'} — volta para o Grok`;
+      if (!ok) set.data = { ...it.data, recusas: [...(it.data.recusas || []), motivo || ''] };
+    } else if (it.tab === 'oportunidade') {
+      set.stage = ok ? 'aprovada' : 'recusada'; what = ok ? 'Oportunidade aprovada — entrou como anúncio a subir' : `Recusada: ${motivo || '—'}`;
+      if (ok) await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, sku, title, stage, data, history, created_by) VALUES ($1,'anuncio','oportunidade',$2,$3,$4,$5,'a_escrever',$6,$7,$8)`,
+        [u.company_id, it.business_id, it.channel_id, it.sku, it.title, JSON.stringify({ contexto: JSON.stringify(it.data).slice(0, 1500) }), hist(u.name, 'Oportunidade aprovada'), u.id]);
+    } else throw new HttpError(400, 'Item inválido');
+    if (!u.id) what = String(what).replace(/pelo gestor/g, 'automaticamente');
+    await push(it.id, u.name, what, set);
+    // aprovado → teste de envio pelo Relatório de Vendas (modo teste: nada muda na plataforma)
+    if (set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
 }
 
 export async function processCompany(companyId, budget) {
@@ -275,7 +327,7 @@ export async function processCompany(companyId, budget) {
         const after = (r.margem - r.fat * desconto) / (r.fat * (1 - desconto));
         const min = t.margem_min != null ? t.margem_min / 100 : 0;
         if (after < min) { await push(it.id, 'App', `Não cabe: margem com 10% de desconto ${(after * 100).toFixed(1)}% (mín. ${(min * 100).toFixed(1)}%)`, { stage: 'fora_margem', data: { ...it.data, margem_com_desconto: after, margem_min: min } }); continue; }
-        await push(it.id, 'App', `Cabe: margem com 10% de desconto ${(after * 100).toFixed(1)}%`, { stage: 'escolher', data: { ...it.data, desconto: 10, margem_atual: r.margem / r.fat, margem_com_desconto: after, margem_min: min, fat30: r.fat, qty30: r.qty, curva: curves([...m.values()]).get(it.ad_id) } });
+        await push(it.id, 'App', `Cabe: margem com 10% de desconto ${(after * 100).toFixed(1)}%`, { stage: 'escolher', data: { ...it.data, desconto: 10, margem_atual: r.margem / r.fat, margem_com_desconto: after, margem_min: min, fat30: r.fat, qty30: r.qty, curva: curves([...m.values()], await abcDaEmpresa(companyId)).get(it.ad_id) } });
       }
     }
   });
@@ -300,6 +352,58 @@ export async function processCompany(companyId, budget) {
 
 // ---------- agendador ----------
 let running = false;
+// ---------- aprovação automática pela curva: B-, C+, C- e sem curva não precisam do gestor ----------
+export async function curvaDosItens(companyId) {
+  const m = await adMetrics(companyId);
+  return curvasPorCliente(m, await abcDaEmpresa(companyId));
+}
+const curvaDoItem = (cv, it) => cv.get(it.ad_id) || cv.get(it.data?.origem_ad) || (it.ad_id || it.data?.origem_ad ? 'S' : 'S');
+let autoBusy = false;
+export async function autoAprovar(companyId) {
+  if (autoBusy) return 0;
+  autoBusy = true;
+  let n = 0;
+  try {
+    const cv = await curvaDosItens(companyId);
+    const quem = (c) => ({ id: null, name: c === 'S' ? 'Automático (sem curva)' : `Automático (curva ${c})`, company_id: companyId, timezone: 'America/Sao_Paulo' });
+    // itens esperando aprovação (vídeos de terceiros ficam com o gestor: precisam da autorização do dono)
+    for (const it of await Q(`SELECT * FROM gc_items WHERE company_id=$1 AND tab <> 'clip' AND stage IN ('aguardando_aprovacao','aprovar_capa','aprovar_fotos') ORDER BY id`, [companyId])) {
+      const c = curvaDoItem(cv, it);
+      if (precisaAprovar(c)) continue;
+      try {
+        if (it.tab === 'anuncio') {
+          for (const p of situacao(it).aguardando) {
+            const cur = (await Q('SELECT * FROM gc_items WHERE id=$1', [it.id]))[0];
+            if (cur.stage !== 'aguardando_aprovacao') break;
+            await decidir(cur, quem(c), { ok: true, parte: p });
+          }
+        } else await decidir(it, quem(c), { ok: true });
+        await pool.query("UPDATE gc_items SET data = data || $2::jsonb WHERE id=$1", [it.id, JSON.stringify({ auto_aprovado: { curva: c, em: new Date().toISOString() } })]);
+        n++;
+      } catch (e) { console.error('[aprovação automática]', it.id, e.message); }
+    }
+    // demandas sugeridas pelo avaliador
+    const { criarDemanda } = await import('./agentapi.js');
+    for (const sg of await Q(`SELECT * FROM demand_suggestions WHERE company_id=$1 AND status='aguardando'`, [companyId])) {
+      const c = cv.get(sg.ad_id) || 'S';
+      if (precisaAprovar(c)) continue;
+      try {
+        const gid = await criarDemanda(sg, c === 'S' ? 'Automático (sem curva)' : `Automático (curva ${c})`);
+        await pool.query(`UPDATE demand_suggestions SET status='aprovada', motivo=$2, decided_at=now(), gc_item_id=$3 WHERE id=$1`, [sg.id, c === 'S' ? 'Aprovada automaticamente (sem curva)' : `Aprovada automaticamente (curva ${c})`, gid]);
+        n++;
+      } catch (e) { console.error('[demanda automática]', sg.id, e.message); }
+    }
+    if (n) broadcast(companyId, { type: 'gc' });
+  } finally { autoBusy = false; }
+  return n;
+}
+export async function autoAprovarTodos() {
+  for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE stage IN ('aguardando_aprovacao','aprovar_capa','aprovar_fotos')
+    UNION SELECT DISTINCT company_id FROM demand_suggestions WHERE status='aguardando'`)) {
+    try { const n = await autoAprovar(c.company_id); if (n) console.log(`[aprovação automática] empresa ${c.company_id}: ${n} item(ns) pela curva`); } catch (e) { console.error('[aprovação automática]', e.message); }
+  }
+}
+
 export async function agentsTick(force = null) {
   if (running) return; running = true;
   try {
@@ -326,12 +430,13 @@ export function registerAgents(app, { requireTab }) {
     const u = req.user;
     const tab = String(req.query.tab || '');
     const pairs = await channelPairs(u);
+    const cv = await curvaDosItens(u.company_id);
     const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.title AS ad_title,
         d.name AS decided_name, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
-      .map((r) => (r.tab === 'anuncio' ? { ...r, partes_sit: situacao(r) } : r)));
+      .map((r) => ({ ...r, curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(r.tab === 'anuncio' ? { partes_sit: situacao(r) } : {}) })));
   }));
 
   const loadVisible = async (u, id) => {
@@ -344,61 +449,7 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/items/:id/decide', T, wrap(async (req, res) => {
     const u = req.user;
     const it = await loadVisible(u, int(req.params.id));
-    const ok = !!req.body?.ok;
-    const motivo = txt(req.body?.motivo, 1000);
-    const s = await settings(u.company_id);
-    const live = s.upload_enabled ? 'aprovado' : 'aprovado';
-    let set = { decided_by: u.id, decided_at: new Date() }, what;
-    if (it.tab === 'anuncio') {
-      if (it.stage !== 'aguardando_aprovacao') throw new HttpError(400, 'Este item não está aguardando aprovação');
-      // cada parte (título, descrição, ficha, categoria, variações) é aprovada separadamente
-      const parte = String(req.body?.parte || '');
-      const props = partesPropostas(it);
-      if (!props.includes(parte)) throw new HttpError(400, `Aprove cada parte separadamente (${props.map(nomeParte).join(', ') || 'nenhuma parte'})`);
-      if (it.data?.partes?.[parte]) throw new HttpError(400, `${nomeParte(parte)} já foi decidido`);
-      const data = { ...it.data, partes: { ...(it.data.partes || {}), [parte]: { s: ok ? 'aprovado' : 'reprovado', valor: ok ? it.data.draft?.[parte] : undefined, motivo: ok ? null : motivo || null, by: u.name, at: new Date().toISOString() } } };
-      const st = situacao({ ...it, data });
-      set.data = data;
-      what = ok ? `${nomeParte(parte)} aprovado pelo gestor` : `${nomeParte(parte)} reprovado: ${motivo || '—'}`;
-      if (!st.aguardando.length) {
-        if (st.reprovadas.length) {
-          set.stage = 'a_escrever';
-          set.data = { ...data, refazer: st.reprovadas, motivo_reprova: `Refazer só: ${st.reprovadas.map((k) => `${nomeParte(k)} (${data.partes[k].motivo || 'sem motivo'})`).join('; ')}. Não mexa em: ${st.aprovadas.map(nomeParte).join(', ') || '—'}` };
-          what += ` — ${st.reprovadas.map(nomeParte).join(', ')} volta(m) para o agente; o resto fica aprovado`;
-        } else if (st.aprovadas.length) { set.stage = live; what += ' — todas as partes aprovadas'; }
-      }
-    } else if (it.tab === 'foto') {
-      if (it.stage === 'aprovar_capa') {
-        await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
-        set.stage = ok ? 'outras' : 'capa'; what = ok ? 'Capa aprovada — o Grok segue com as outras fotos' : `Capa reprovada: ${motivo || '—'} — o Grok gera só a capa de novo`;
-        if (!ok) set.data = { ...it.data, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
-      } else if (it.stage === 'aprovar_fotos') {
-        await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
-        set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
-      } else throw new HttpError(400, 'Este item não está aguardando aprovação');
-    } else if (it.tab === 'clip') {
-      const k = Number(req.body?.video);
-      const vids = it.data?.videos || [];
-      if (Number.isInteger(k) && vids[k]) {
-        vids[k] = { ...vids[k], status: ok ? 'autorizado' : 'recusado', termo: motivo || null, em: new Date().toISOString(), por: u.name };
-        set.data = { ...it.data, videos: vids };
-        what = ok ? `Autorização registrada: ${vids[k].url}${motivo ? ' — ' + motivo : ''}` : `Vídeo recusado: ${vids[k].url}`;
-        if (vids.every((v) => v.status !== 'pedir_autorizacao')) set.stage = vids.some((v) => v.status === 'autorizado') ? live : 'pesquisa';
-      } else { set.stage = ok ? live : 'pesquisa'; what = ok ? 'Clip aprovado' : `Reprovado: ${motivo || '—'} — os agentes refazem`; }
-    } else if (it.tab === 'ads') {
-      if (ok) { set.stage = 'aplicado'; set.locked_until = addDays(todayIn(u.timezone), 7); what = 'Contenção aprovada pelo gestor — SKU travado por 7 dias'; }
-      else { set.stage = 'recusada'; what = `Recusada pelo gestor: ${motivo || '—'}`; }
-    } else if (it.tab === 'promo') {
-      set.stage = ok ? 'aprovada' : 'escolher'; what = ok ? 'Promoção aprovada pelo gestor' : `Recusada: ${motivo || '—'} — volta para o Grok`;
-      if (!ok) set.data = { ...it.data, recusas: [...(it.data.recusas || []), motivo || ''] };
-    } else if (it.tab === 'oportunidade') {
-      set.stage = ok ? 'aprovada' : 'recusada'; what = ok ? 'Oportunidade aprovada — entrou como anúncio a subir' : `Recusada: ${motivo || '—'}`;
-      if (ok) await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, sku, title, stage, data, history, created_by) VALUES ($1,'anuncio','oportunidade',$2,$3,$4,$5,'a_escrever',$6,$7,$8)`,
-        [u.company_id, it.business_id, it.channel_id, it.sku, it.title, JSON.stringify({ contexto: JSON.stringify(it.data).slice(0, 1500) }), hist(u.name, 'Oportunidade aprovada'), u.id]);
-    } else throw new HttpError(400, 'Item inválido');
-    await push(it.id, u.name, what, set);
-    // aprovado → teste de envio pelo Relatório de Vendas (modo teste: nada muda na plataforma)
-    if (set.stage === 'aprovado' && ['anuncio', 'foto'].includes(it.tab)) simulateItem(it.id).catch((e) => console.error('[teste de envio]', e.message));
+    await decidir(it, u, { ok: !!req.body?.ok, motivo: txt(req.body?.motivo, 1000), parte: req.body?.parte, video: req.body?.video });
     done(u); res.json({ ok: true });
   }));
 

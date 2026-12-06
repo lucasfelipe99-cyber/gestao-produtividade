@@ -1,6 +1,7 @@
 // Gestão de Contas — Claude + App + Grok.
 // Princípio: IA só onde precisa pensar, código no resto. Claude e Grok não conversam direto: tudo passa pelo app,
 // cada chamada começa do zero com a ficha do item + o padrão (.md) daquela função, e o custo de cada etapa fica registrado.
+import { abcDaEmpresa, curvasPorCliente } from './curva.js';
 import crypto from 'node:crypto';
 import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
@@ -304,18 +305,14 @@ export function registerGestao(app, { requireTab }) {
     const ads = await Q(`SELECT id AS ad_id, business_id, channel_id, sku, title, ad_code FROM ads WHERE company_id=$1 AND NOT archived ${u.scope ? 'AND business_id = ANY($2::int[])' : ''}`, u.scope ? [u.company_id, u.scope] : [u.company_id]);
     const mm = new Map(m.map((r) => [r.ad_id, r]));
     const byBiz = {}; for (const r of m) (byBiz[r.business_id] = byBiz[r.business_id] || []).push(r);
-    const curve = new Map();
-    for (const rows of Object.values(byBiz)) {
-      const total = rows.reduce((a, r) => a + Math.max(0, r.fat || 0), 0); let acc = 0;
-      for (const r of [...rows].sort((a, b) => b.fat - a.fat)) { acc += Math.max(0, r.fat || 0); curve.set(r.ad_id, total && acc / total <= 0.8 ? 'A' : total && acc / total <= 0.95 ? 'B' : 'C'); }
-    }
+    const curve = curvasPorCliente(m, await abcDaEmpresa(u.company_id));
     const subir = await Q(`SELECT ad_id FROM gc_items WHERE company_id=$1 AND tab='anuncio' AND stage NOT IN ('no_ar','descartado')`, [u.company_id]);
     const subirSet = new Set(subir.map((x) => x.ad_id));
     const pairs = await channelPairs(u);
     const rows = ads.filter((a) => seesPair(pairs, u, a.business_id, a.channel_id)).map((a) => {
       const r = mm.get(a.ad_id) || {};
       const qty = r.qty || 0;
-      const etapa = !a.ad_code || subirSet.has(a.ad_id) ? 'a_subir' : qty > 15 && curve.get(a.ad_id) === 'A' ? 'quente' : qty > 15 ? 'morno' : 'frio';
+      const etapa = !a.ad_code || subirSet.has(a.ad_id) ? 'a_subir' : qty > 15 && String(curve.get(a.ad_id) || '').startsWith('A') ? 'quente' : qty > 15 ? 'morno' : 'frio';
       return { ...a, etapa, qty, fat: r.fat || 0, visitas: r.visits || 0, conversao: r.visits ? qty / r.visits : null, curva: curve.get(a.ad_id) || null, tacos: r.fat ? (r.ads_cost || 0) / r.fat : null };
     });
     res.json(rows);

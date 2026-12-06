@@ -35,7 +35,7 @@ export default function Contas() {
   return (
     <div className="page gc">
       <div className="page-head"><div><h1>Agentes · {cur[1]}</h1>
-        <p className="muted">Cada agente faz a sua parte usando o Claude. Você só aprova ou reprova.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
+        <p className="muted">Cada agente faz a sua parte usando o Claude. Você aprova o que é curva <b>A+, A- e B+</b>; B- para baixo e sem curva seguem automático.</p></div><button className="btn" onClick={() => setGuia(true)}>Guia do agente (.md)</button></div>
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
@@ -106,7 +106,7 @@ function AgentList({ tab, cols, Detail, title }) {
               <tr key={i.id} className="click" onClick={() => setOpen(i.id)}>
                 <td className="small"><b>{i.business_name}</b></td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
-                <td><Stage s={i.stage} />{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
+                <td><Stage s={i.stage} />{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: '#00a35c' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
                 {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}>{tab === 'anuncio' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
                 {view === 'feitos' && <td className="small muted">{i.decided_name ? `${i.decided_name} · ${fmtDateTime(i.decided_at)}` : 'Agentes'}</td>}
               </tr>

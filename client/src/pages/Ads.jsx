@@ -43,7 +43,10 @@ const GROUPS = {
 };
 const groupOf = (k) => (['curva', 'fat', 'qty', 'visits', 'conv', 'margem'].includes(k) ? 'vendas' : ['score', 'prio'].includes(k) ? 'ind' : ['resp', 'estr', 'notes', 'upd'].includes(k) ? 'gestao' : CHECKS.find((c) => c[0] === k)?.[3] || null);
 const PRIO = { 1: ['Urgente', '#e2445c'], 2: ['Alta', '#ff7a45'], 3: ['Média', '#fdab3d'], 4: ['Baixa', '#579bfc'], 5: ['Manutenção', '#00c875'] };
-export const CURVE = { A: ['A', '#00a35c'], B: ['B', '#fdab3d'], C: ['C', '#e2445c'], S: ['Sem venda', '#9aa0b4'] };
+export const CURVE = { 'A+': ['A+', '#007a45'], 'A-': ['A-', '#00a35c'], 'B+': ['B+', '#e0901d'], 'B-': ['B-', '#fdab3d'], 'C+': ['C+', '#e2445c'], 'C-': ['C-', '#f08a9a'], S: ['Sem curva', '#9aa0b4'] };
+// curvas que passam pela aprovação do gestor nos agentes (B- para baixo e sem curva os agentes seguem sozinhos)
+export const CURVA_APROVA = new Set(['A+', 'A-', 'B+']);
+const ABC_PADRAO = { ap: 50, a: 80, bp: 90, b: 95, cp: 98 };
 const brl = (v) => (v == null ? '—' : v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: v >= 1000 ? 0 : 2 }));
 const intf = (v) => (v == null ? '—' : Math.round(v).toLocaleString('pt-BR'));
 // curva ABC: ordena por faturamento; quem passa do limite fica na classe que estava sendo preenchida
@@ -55,7 +58,8 @@ export function curveOf(rows, keyFn, abc) {
     const sold = list.filter((r) => r.fat > 0).sort((x, y) => y.fat - x.fat);
     const total = sold.reduce((a, r) => a + r.fat, 0);
     let cum = 0;
-    for (const r of sold) { const before = (cum / total) * 100; out.set(r.id, before < abc.a ? 'A' : before < abc.b ? 'B' : 'C'); cum += r.fat; }
+    const t = { ...ABC_PADRAO, ...abc };
+    for (const r of sold) { const before = (cum / total) * 100; out.set(r.id, before < t.ap ? 'A+' : before < t.a ? 'A-' : before < t.bp ? 'B+' : before < t.b ? 'B-' : before < t.cp ? 'C+' : 'C-'); cum += r.fat; }
     for (const r of list) if (!out.has(r.id)) out.set(r.id, 'S');
   }
   return out;
@@ -80,7 +84,8 @@ export function scoreOf(ad, w) {
 }
 // prioridade (por enquanto só pela pontuação; depois entra a curva de vendas): nada feito = urgente
 // prioridade: cruza a curva de vendas com a pontuação (sem vendas importadas, usa só a pontuação)
-export const prioOf = (curve, score) => {
+export const prioOf = (curve0, score) => {
+  const curve = curve0 && curve0 !== 'S' ? curve0[0] : curve0;
   if (score == null || score >= 80) return 5;
   if (!curve) return score === 0 ? 1 : score < 40 ? 2 : 3;
   if (curve === 'A') return score < 60 ? 1 : 2;
@@ -160,13 +165,13 @@ export default function Ads() {
     && (!f.cls || r.classification === f.cls)
     && (!f.level || levelOf(r.score)?.[1] === f.level)
     && (!f.prio || r.prio === Number(f.prio))
-    && (!f.curva || r.curva === f.curva || (f.curva === 'Apend' && r.curva === 'A' && r.pending > 0))
+    && (!f.curva || r.curva === f.curva || (f.curva === 'Apend' && String(r.curva || '').startsWith('A') && r.pending > 0) || (f.curva === 'aprova' && CURVA_APROVA.has(r.curva)) || (f.curva === 'auto' && r.curva && !CURVA_APROVA.has(r.curva)))
     && (!f.pending || r.pending > 0)
     && (!f.missing || (f.missing === 'noid' ? !r.ad_code : !r.checks?.[f.missing] || r.checks[f.missing].s === 'm'))
     && (!qn || [r.sku, r.ad_code, r.title, r.link, r.notes].some((v) => (v || '').toLowerCase().includes(qn))));
   const val = {
     prio: (r) => r.prio * 1e12 - (r.fat || 0) * 100 + (r.score ?? 101),
-    curva: (r) => ({ A: 0, B: 1, C: 2, S: 3 }[r.curva] ?? 4) * 1e12 - (r.fat || 0), fat: (r) => r.fat, qty: (r) => r.qty, visits: (r) => r.visits, conv: (r) => r.conv ?? -1, margem: (r) => r.margem ?? -1e12, score: (r) => r.score ?? -1, cliente: (r) => ctx.bizName(r.business_id), mkt: (r) => ctx.ch(r.channel_id).name,
+    curva: (r) => ({ 'A+': 0, 'A-': 1, 'B+': 2, 'B-': 3, 'C+': 4, 'C-': 5, S: 6 }[r.curva] ?? 7) * 1e12 - (r.fat || 0), fat: (r) => r.fat, qty: (r) => r.qty, visits: (r) => r.visits, conv: (r) => r.conv ?? -1, margem: (r) => r.margem ?? -1e12, score: (r) => r.score ?? -1, cliente: (r) => ctx.bizName(r.business_id), mkt: (r) => ctx.ch(r.channel_id).name,
     conta: (r) => ctx.acc.get(r.account_id)?.name || '', sku: (r) => (r.sku || '').toLowerCase(), ad: (r) => r.ad_code || '', cls: (r) => ({ alta: 0, estrategico: 1, geral: 2 }[r.classification]),
     resp: (r) => ctx.pname(r.responsible_id), upd: (r) => r.updated_at, notes: (r) => r.notes || '',
     ...Object.fromEntries(CHECKS.map(([k]) => [k, (r) => ({ ok: 0, m: 0.5, na: 2 }[r.checks?.[k]?.s] ?? 1)])),
@@ -274,7 +279,7 @@ export default function Ads() {
       <div className="ads-kpis">
         <Kp l="Anúncios" v={ind.total} />
         {ctx.sd.month && <Kp l={`Faturamento ${ctx.sd.month.slice(5)}/${ctx.sd.month.slice(0, 4)}`} v={brl(filtered.reduce((a, r) => a + r.fat, 0))} c="#037f4c" s={refTxt} />}
-        {ctx.sd.month && <Kp l="Curva A com pendência" v={filtered.filter((r) => r.curva === 'A' && r.pending > 0).length} s={`de ${filtered.filter((r) => r.curva === 'A').length} curva A`} c="#00a35c" onClick={() => setFilter('curva', f.curva === 'Apend' ? '' : 'Apend')} on={f.curva === 'Apend'} />}
+        {ctx.sd.month && <Kp l="Curva A com pendência" v={filtered.filter((r) => String(r.curva || '').startsWith('A') && r.pending > 0).length} s={`de ${filtered.filter((r) => String(r.curva || '').startsWith('A')).length} curva A`} c="#00a35c" onClick={() => setFilter('curva', f.curva === 'Apend' ? '' : 'Apend')} on={f.curva === 'Apend'} />}
         <Kp l="No ar" v={ind.noar} s={`${pct(ind.noar)}%`} />
         <Kp l="Pontuação média" v={ind.media ?? '—'} c={levelOf(ind.media)?.[2]} s={levelOf(ind.media)?.[1]} />
         <Kp l="Críticos" v={ind.criticos} c="#e2445c" onClick={() => setFilter('level', f.level === 'Crítico' ? '' : 'Crítico')} on={f.level === 'Crítico'} />
@@ -313,7 +318,7 @@ export default function Ads() {
           {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         {ctx.sd.month && <select value={f.curva} onChange={(e) => setFilter('curva', e.target.value)}>
-          <option value="">Todas as curvas</option>{Object.entries(CURVE).map(([k, [l]]) => <option key={k} value={k}>Curva {l}</option>)}<option value="Apend">Curva A com pendência</option>
+          <option value="">Todas as curvas</option>{Object.entries(CURVE).map(([k, [l]]) => <option key={k} value={k}>Curva {l}</option>)}<option value="Apend">Curva A com pendência</option><option value="aprova">Vão para sua aprovação (A+, A-, B+)</option><option value="auto">Agentes seguem sozinhos (B- para baixo)</option>
         </select>}
         <select value={f.level} onChange={(e) => setFilter('level', e.target.value)}>
           <option value="">Todas as pontuações</option>{[...LEVELS].reverse().map(([min, l]) => <option key={l} value={l}>{l} ({min}+)</option>)}
@@ -461,7 +466,7 @@ const Row = React.memo(function Row({ r, cols, stick, lastSticky, ctx, people, m
             {Object.entries(CLASS).map(([v, [l]]) => <option key={v} value={v}>{l}</option>)}</select>);
           case 'score': return cell(k, w, r.score == null ? <span className="muted">—</span>
             : <span className="score" style={{ '--sc': lv[2] }} title={`${lv[1]}\n` + Object.entries(r.pillars).map(([p, [g, m]]) => `${PILLARS[p][0]}: ${g}/${m}`).join('\n') + `\n${r.pending} pendência(s)`}><b>{r.score}</b><i style={{ width: `${r.score}%` }} /></span>);
-          case 'curva': return cell(k, w, r.curva ? <span className="curve" style={{ '--cc': CURVE[r.curva][1] }} title={CURVE[r.curva][0] === 'Sem venda' ? 'Sem venda no mês' : `Curva ${r.curva}`}>{r.curva === 'S' ? '—' : r.curva}</span> : <span className="muted small">—</span>, 'num');
+          case 'curva': return cell(k, w, r.curva ? <span className="curve" style={{ '--cc': CURVE[r.curva][1] }} title={r.curva === 'S' ? 'Sem curva (sem venda no mês)' : `Curva ${r.curva}${CURVA_APROVA.has(r.curva) ? ' — vai para sua aprovação nos agentes' : ' — os agentes seguem sem sua aprovação'}`}>{r.curva === 'S' ? '—' : r.curva}</span> : <span className="muted small">—</span>, 'num');
           case 'fat': return cell(k, w, r.hasSales ? <b className={r.fat ? '' : 'muted'}>{brl(r.fat)}</b> : <span className="muted">—</span>, 'num');
           case 'qty': return cell(k, w, r.hasSales ? intf(r.qty) : '—', 'num');
           case 'visits': return cell(k, w, r.hasSales ? intf(r.visits) : '—', 'num');
@@ -998,17 +1003,16 @@ export function ImportSales({ onClose, biz }) {
 function AbcSettings() {
   const { isAdmin } = useApp();
   const { data } = useData('/sales/summary');
-  const cur = data?.settings || { a: 80, b: 95 };
+  const cur = { ...ABC_PADRAO, ...(data?.settings || {}) };
   const [v, setV] = useState(null);
   const val = v || cur;
-  const save = async () => { try { await api('/company-settings', { method: 'PUT', body: { abc: { a: Number(val.a), b: Number(val.b) } } }); toast('Percentuais da curva salvos', 'success'); setV(null); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
+  const save = async () => { try { await api('/company-settings', { method: 'PUT', body: { abc: { ap: Number(val.ap), a: Number(val.a), bp: Number(val.bp), b: Number(val.b), cp: Number(val.cp) } } }); toast('Percentuais da curva salvos', 'success'); setV(null); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className="imp-block">
       <b>Curva ABC</b> <small className="muted">— participação acumulada no faturamento (do maior para o menor)</small>
       <div className="row gap wrap" style={{ marginTop: 8 }}>
-        <label className="w-row">Curva A até <input type="number" min="1" max="99" disabled={!isAdmin} value={val.a} onChange={(e) => setV({ ...val, a: e.target.value })} /> %</label>
-        <label className="w-row">Curva B até <input type="number" min="2" max="99" disabled={!isAdmin} value={val.b} onChange={(e) => setV({ ...val, b: e.target.value })} /> %</label>
-        <span className="muted small">C = o restante · anúncios sem venda no mês ficam como "Sem venda"</span>
+        {[['ap', 'A+'], ['a', 'A-'], ['bp', 'B+'], ['b', 'B-'], ['cp', 'C+']].map(([k, l]) => <label key={k} className="w-row">{l} até <input type="number" min="1" max="99" style={{ width: 56 }} disabled={!isAdmin} value={val[k]} onChange={(e) => setV({ ...val, [k]: e.target.value })} /> %</label>)}
+        <span className="muted small">C- = o restante · sem venda no mês = sem curva. Nos agentes, <b>A+, A- e B+</b> vão para sua aprovação; <b>B- para baixo e sem curva</b> são aprovados automaticamente.</span>
         {isAdmin && v && <button className="btn primary sm" onClick={save}>Salvar curva</button>}
       </div>
     </div>

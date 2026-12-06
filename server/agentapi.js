@@ -66,7 +66,7 @@ const TAB_DE = (k) => (['capa', 'ambientada', 'beneficios', 'objecao', 'como_usa
   : ['promocao', 'cupom', 'relampago'].includes(k) ? 'promo' : 'anuncio');
 const DESTINO_NOME = { anuncio: 'Criar anúncio', foto: 'Fotos', clip: 'Clips', ads: 'Ads', promo: 'Promoções e cupons' };
 const FUNC_DA_TAB = { anuncio: 'anuncios', foto: 'fotos', clip: 'clips', promo: 'promocoes', ads: 'ads' };
-async function criarDemanda(sg, quem) {
+export async function criarDemanda(sg, quem) {
   const ad = await one('SELECT * FROM ads WHERE id=$1', [sg.ad_id]);
   if (!ad) throw new HttpError(404, 'Anúncio não existe mais');
   const tab = sg.destino;
@@ -210,6 +210,7 @@ export function registerAgentApi(app) {
     await pool.query('UPDATE gc_items SET data=$2, stage=$3, history = history || $4::jsonb, updated_at=now() WHERE id=$1',
       [it.id, JSON.stringify(data), stage, hist(req.agent.who, String(b.resumo || 'Entregou o resultado').slice(0, 500) + ' — aguardando o gestor')]);
     broadcast(it.company_id, { type: 'gc' });
+    import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
     res.json({ ok: true, etapa: stage });
   }));
   // quando o item não precisa ser feito (ex.: o produto já existe no canal)
@@ -301,6 +302,7 @@ export function registerAgentApi(app) {
     }
     await fecharPedidos(ad.company_id);
     broadcast(ad.company_id, { type: changes.length ? 'ads' : 'gc' });
+    if (filas) import('./agents.js').then((m) => m.autoAprovar(ad.company_id)).catch(() => {});
     res.json({ ok: true, avaliacao: ev.id, demandas_sugeridas: filas, aviso: filas ? 'As demandas sugeridas aguardam a aprovação do gestor antes de ir para os outros agentes' : undefined, mudou: changes.map((c) => ({ item: c.k, para: c.para || 'pendente' })), ignorados: skipped });
   }));
   app.use(r, (err, _req, res, _next) => res.status(err.status || 500).json({ erro: err.status ? err.message : 'Erro interno' }));

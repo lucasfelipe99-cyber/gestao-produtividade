@@ -1,5 +1,6 @@
 // Central de anúncios: cliente → marketplace → conta → anúncio
 // Tudo aqui usa tabelas novas (ads, mkt_accounts, sku_info…). A estrutura antiga (tarefas em grupo) não é alterada.
+import { normAbc } from './curva.js';
 import ExcelJS from 'exceljs';
 import { one, many, q, tx, broadcast } from './db.js';
 import { dashboardTenants, dashboardSalesRows, dashboardEnabled } from './dashboard.js';
@@ -832,7 +833,7 @@ export function registerAds(app, { requireTab }) {
     const u = req.user;
     const months = (await many(`SELECT DISTINCT to_char(day,'YYYY-MM') AS m FROM sales_daily WHERE company_id=$1 ORDER BY 1 DESC`, [u.company_id])).map((r) => r.m);
     const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : months[0] || null;
-    const settings = (await one('SELECT abc FROM company_settings WHERE company_id=$1', [u.company_id]))?.abc || { a: 80, b: 95 };
+    const settings = normAbc((await one('SELECT abc FROM company_settings WHERE company_id=$1', [u.company_id]))?.abc);
     if (!month) return res.json({ month: null, months, ref: {}, ads: {}, unlinked: [], settings });
     const p = [u.company_id, `${month}-01`];
     const [ads, ref, unlinked] = await Promise.all([
@@ -856,9 +857,10 @@ export function registerAds(app, { requireTab }) {
   app.put('/api/company-settings', T, wrap(async (req, res) => {
     const u = req.user;
     if (!isAdmin(u)) throw new HttpError(403, 'Só administradores');
-    const a = Number(req.body?.abc?.a), b = Number(req.body?.abc?.b);
-    if (!(a > 0 && b > a && b < 100)) throw new HttpError(400, 'Use percentuais com A < B < 100 (ex.: A 80, B 95)');
-    await q(`INSERT INTO company_settings (company_id, abc) VALUES ($1,$2) ON CONFLICT (company_id) DO UPDATE SET abc=EXCLUDED.abc`, [u.company_id, JSON.stringify({ a, b })]);
+    const v = ['ap', 'a', 'bp', 'b', 'cp'].map((k) => Number(req.body?.abc?.[k]));
+    const [ap, a, bp, b, cp] = v;
+    if (!(ap > 0 && a > ap && bp > a && b > bp && cp > b && cp < 100)) throw new HttpError(400, 'Use percentuais em ordem: A+ < A- < B+ < B- < C+ < 100 (ex.: 50, 80, 90, 95, 98)');
+    await q(`INSERT INTO company_settings (company_id, abc) VALUES ($1,$2) ON CONFLICT (company_id) DO UPDATE SET abc=EXCLUDED.abc`, [u.company_id, JSON.stringify({ ap, a, bp, b, cp })]);
     broadcast(u.company_id, { type: 'ads' });
     res.json({ ok: true });
   }));

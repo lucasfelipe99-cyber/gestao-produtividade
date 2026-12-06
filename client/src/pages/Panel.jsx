@@ -187,7 +187,7 @@ function Panel() {
       x.n++; if (r.score != null) { x.sum += r.score; x.cnt++; }
       if (r.prio === 1) x.urg++;
       if (!r.ad_code) x.noid++;
-      if (r.curva === 'A' && r.pending > 0) x.aPend++;
+      if (String(r.curva || '').startsWith('A') && r.pending > 0) x.aPend++;
       x.fat += r.fat;
       const k = (r.sku || '').trim().toLowerCase();
       if (k) { const m = x.skus.get(k) || { live: new Set(), any: new Set() }; m.any.add(r.channel_id); if (r.ad_code) m.live.add(r.channel_id); x.skus.set(k, m); }
