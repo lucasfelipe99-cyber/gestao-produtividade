@@ -36,7 +36,7 @@ const reqScope = (e) => ({ sql: `a.company_id=$1 AND NOT a.archived AND coalesce
 async function pendentesDoPedido(e, lim = 500) {
   const { sql, p } = reqScope(e);
   return Q(`SELECT a.id, a.business_id, b.name AS cliente FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}
-    AND NOT EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL) ORDER BY a.id LIMIT ${lim}`, [...p, e.created_at]);
+    AND NOT EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL) ORDER BY ${e.ad_ids?.length ? `array_position($${e.business_id ? 3 : 2}::int[], a.id)` : 'a.id'} LIMIT ${lim}`, [...p, e.created_at]);
 }
 async function progresso(e) {
   const { sql, p } = reqScope(e);
@@ -516,16 +516,47 @@ export function registerAgentKeys(app, { adminOnly }) {
     const k = await one(`SELECT max(last_used_at) AS last FROM agent_keys WHERE company_id=$1 AND func IN ('avaliacao','todas') AND revoked_at IS NULL`, [u.company_id]);
     res.json({ pedidos: vis, agente_ultimo_contato: k?.last || null });
   }));
+  // filtro do pedido: marketplaces, curvas (A+, A-, B+, B-, C+, C-, sem curva), status na plataforma e pular os avaliados há pouco.
+  // Devolve os anúncios na ordem de faturamento (quem fatura mais é avaliado primeiro).
+  const CURVAS_OK = ['A+', 'A-', 'B+', 'B-', 'C+', 'C-', 'S'];
+  const STATUS_OK = ['ativo', 'pausado', 'em_revisao', 'inativo'];
+  const normFiltro = (f = {}) => ({
+    canais: [...new Set((f.canais || []).map((x) => parseInt(x, 10)).filter(Boolean))],
+    curvas: (f.curvas || []).filter((c) => CURVAS_OK.includes(c)),
+    status: (f.status?.length ? f.status : ['ativo', 'pausado']).filter((x) => STATUS_OK.includes(x)),
+    pular_dias: Math.max(0, Math.min(365, parseInt(f.pular_dias ?? 15, 10) || 0)),
+  });
+  async function selecionar(u, bid, f) {
+    const { curvaDosItens } = await import('./agents.js');
+    const p = [u.company_id, bid, f.status];
+    let sql = `SELECT a.id FROM ads a WHERE a.company_id=$1 AND a.business_id=$2 AND NOT a.archived
+      AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado') AND (a.plat_status IS NULL OR a.plat_status = ANY($3::text[]))`;
+    if (f.canais.length) { p.push(f.canais); sql += ` AND a.channel_id = ANY($${p.length}::int[])`; }
+    if (f.pular_dias) { p.push(f.pular_dias); sql += ` AND NOT EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.undone_at IS NULL AND v.created_at > now() - ($${p.length} || ' days')::interval)`; }
+    const ids = (await Q(sql, p)).map((r) => r.id);
+    const fat = new Map((await Q(`SELECT ad_id, sum(gross+cancel)::float AS fat FROM sales_daily WHERE company_id=$1 AND business_id=$2 AND day > now()::date - 30 GROUP BY ad_id`, [u.company_id, bid])).map((r) => [r.ad_id, r.fat || 0]));
+    const cv = f.curvas.length ? await curvaDosItens(u.company_id) : null;
+    return ids.filter((id) => !cv || f.curvas.includes(cv.get(id) || 'S')).sort((x, y) => (fat.get(y) || 0) - (fat.get(x) || 0) || x - y);
+  }
+  app.post('/api/eval-requests/contar', adminOnly, wrap(async (req, res) => {
+    const bid = parseInt(req.body?.business_id, 10) || null;
+    if (!bid || !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, req.user.company_id]))) throw new HttpError(400, 'Escolha um cliente no seletor lá em cima');
+    res.json({ total: (await selecionar(req.user, bid, normFiltro(req.body?.filtro))).length });
+  }));
   // um pedido é sempre de UM cliente: anúncios de vários clientes viram um pedido por cliente
   app.post('/api/eval-requests', adminOnly, wrap(async (req, res) => {
     const u = req.user; const b = req.body || {};
     let bid = parseInt(b.business_id, 10) || null;
     if (bid && !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, u.company_id]))) throw new HttpError(400, 'Cliente inválido');
+    const filtro = b.filtro && bid && !b.ad_ids?.length ? normFiltro(b.filtro) : null;
+    if (filtro) b.ad_ids = await selecionar(u, bid, filtro);
+    if (filtro && !b.ad_ids.length) throw new HttpError(400, 'Nenhum anúncio com esse filtro');
     const ids = Array.isArray(b.ad_ids) ? [...new Set(b.ad_ids.map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 20000) : [];
     if (!bid && !ids.length) throw new HttpError(400, 'Escolha um cliente no seletor lá em cima');
     const grupos = {};
     if (ids.length) {
-      for (const r of await Q(`SELECT id, business_id FROM ads WHERE company_id=$1 AND id = ANY($2::int[]) AND NOT archived ${bid ? 'AND business_id=$3' : ''}`, bid ? [u.company_id, ids, bid] : [u.company_id, ids]))
+      const ordem = new Map(ids.map((id, n) => [id, n])); // mantém a ordem (no filtro: quem fatura mais primeiro)
+      for (const r of (await Q(`SELECT id, business_id FROM ads WHERE company_id=$1 AND id = ANY($2::int[]) AND NOT archived ${bid ? 'AND business_id=$3' : ''}`, bid ? [u.company_id, ids, bid] : [u.company_id, ids])).sort((x, y) => ordem.get(x.id) - ordem.get(y.id)))
         (grupos[r.business_id] = grupos[r.business_id] || []).push(r.id);
     } else grupos[bid] = null;
     const criados = [];
@@ -533,7 +564,7 @@ export function registerAgentKeys(app, { adminOnly }) {
       const e = { company_id: u.company_id, business_id: Number(cli), ad_ids: adIds, created_at: new Date() };
       const { total } = await progresso(e);
       if (!total) continue;
-      const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by) VALUES ($1,$2,$3,$4,$5) RETURNING id', [u.company_id, e.business_id, adIds, total, u.id]);
+      const row = await one('INSERT INTO eval_requests (company_id, business_id, ad_ids, total, requested_by, filtro) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [u.company_id, e.business_id, adIds, total, u.id, filtro ? JSON.stringify(filtro) : null]);
       const nome = (await one('SELECT name FROM businesses WHERE id=$1', [e.business_id]))?.name;
       avisarAgente(u.company_id, 'avaliacao', { pedido: row.id, cliente_id: e.business_id, cliente: nome, anuncios: total, pedido_por: u.name }).catch(() => {});
       criados.push({ id: row.id, cliente: nome, total });

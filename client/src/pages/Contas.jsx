@@ -1,7 +1,7 @@
 // Agentes: o sistema acha o trabalho, o Claude produz, o Grok confere e decide; o gestor só aprova ou reprova.
 import StatusAnuncio, { anuncioBloqueado } from '../components/StatusAnuncio.jsx';
 // Tudo separado por canal: cada colaborador vê só os canais em que é responsável; o administrador vê todos.
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Modal, Field, Loading, Empty } from '../ui.jsx';
@@ -715,20 +715,35 @@ function Avaliacoes({ one }) {
 }
 
 const REQ_ST = { pendente: ['Na fila do agente', 'purple'], em_andamento: ['Avaliando', 'orange'], concluido: ['Concluído', 'green'], cancelado: ['Cancelado', 'gray'] };
+const CURVAS_FILTRO = [['A+', 'A+'], ['A-', 'A-'], ['B+', 'B+'], ['B-', 'B-'], ['C+', 'C+'], ['C-', 'C-'], ['S', 'Sem curva']];
+const STATUS_FILTRO = [['ativo', 'Ativos'], ['pausado', 'Pausados'], ['em_revisao', 'Em revisão'], ['inativo', 'Inativos']];
+const descreveFiltro = (f, chName) => [f.canais?.length ? f.canais.map(chName).join(', ') : 'todos os marketplaces', f.curvas?.length ? `curva ${f.curvas.map((c) => (c === 'S' ? 'sem curva' : c)).join(', ')}` : 'todas as curvas',
+  (f.status || []).map((x) => STATUS_FILTRO.find((y) => y[0] === x)?.[1].toLowerCase() || x).join(' e '), f.pular_dias ? `sem os avaliados nos últimos ${f.pular_dias} dias` : null].filter(Boolean).join(' · ');
 function PedirAvaliacao({ one }) {
   const { isAdmin, channels } = useApp();
   const reqs = useData('/eval-requests', [], { live: ['gc', 'ads'] });
   const ads = useData('/ads', [], { live: ['ads'] });
-  const [f, setF] = useState({ modo: 'todos', q: '', sel: [] });
+  const [f, setF] = useState({ modo: 'filtro', q: '', sel: [], canais: [], curvas: [], status: ['ativo', 'pausado'], pular: true, pular_dias: 15 });
+  const [conta, setConta] = useState(null);
   const bid = one.id;
   const lista = (ads.data?.ads || []).filter((a) => !bid || a.business_id === bid);
   const achados = f.q.trim().length < 2 ? [] : lista.filter((a) => `${a.sku} ${a.ad_code} ${a.title}`.toLowerCase().includes(f.q.trim().toLowerCase())).slice(0, 30);
   const chName = (id) => (channels || []).find((c) => c.id === id)?.name || '';
-  const total = f.modo === 'escolher' ? f.sel.length : lista.length;
+  const canaisDoCliente = [...new Set(lista.map((a) => a.channel_id))].filter(Boolean).sort((x, y) => chName(x).localeCompare(chName(y)));
+  const filtro = { canais: f.canais, curvas: f.curvas, status: f.status, pular_dias: f.pular ? f.pular_dias : 0 };
+  const chave = JSON.stringify([bid, filtro]);
+  useEffect(() => {
+    if (f.modo !== 'filtro' || !bid || !isAdmin) return undefined;
+    setConta(null);
+    const t = setTimeout(() => { api('/eval-requests/contar', { method: 'POST', body: { business_id: bid, filtro } }).then((r) => setConta(r.total)).catch(() => setConta(0)); }, 300);
+    return () => clearTimeout(t);
+  }, [chave, f.modo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const total = f.modo === 'escolher' ? f.sel.length : conta;
+  const alterna = (k, v) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] });
   const pedir = async () => {
-    if (!total) return toast('Nenhum anúncio escolhido', 'error');
-    if (!confirm(`Pedir ao agente para avaliar ${total} anúncio(s)?`)) return;
-    try { const r = await api('/eval-requests', { method: 'POST', body: { business_id: bid, ad_ids: f.modo === 'escolher' ? f.sel : null } }); toast(`Pedido feito: ${r.total} anúncio(s) na fila do agente`, 'success'); setF({ ...f, sel: [], q: '' }); emitLocal(); }
+    if (!total) return toast('Nenhum anúncio com essa escolha', 'error');
+    if (!confirm(f.modo === 'filtro' ? `Pedir ao agente para avaliar ${total} anúncio(s)?\n${descreveFiltro(filtro, chName)}\nQuem fatura mais é avaliado primeiro.` : `Pedir ao agente para avaliar ${total} anúncio(s)?`)) return;
+    try { const r = await api('/eval-requests', { method: 'POST', body: f.modo === 'filtro' ? { business_id: bid, filtro } : { business_id: bid, ad_ids: f.sel } }); toast(`Pedido feito: ${r.total} anúncio(s) na fila do agente`, 'success'); setF({ ...f, sel: [], q: '' }); emitLocal(); }
     catch (e) { toast(e.message, 'error'); }
   };
   const d = reqs.data;
@@ -737,11 +752,25 @@ function PedirAvaliacao({ one }) {
       {isAdmin && (
         <div className="card pad">
           <h3 style={{ marginTop: 0 }}>Pedir avaliação</h3>
-          <p className="small muted" style={{ marginTop: 0 }}>O agente só avalia o que você pedir aqui (ou nos selecionados da página Anúncios).</p>
+          <p className="small muted" style={{ marginTop: 0 }}>O agente só avalia o que você pedir aqui (ou nos selecionados da página Anúncios). Dentro do pedido, quem fatura mais é avaliado primeiro.</p>
           <div className="row gap wrap">
-            <div className="mini-seg"><button className={f.modo === 'todos' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'todos' })}>Todos os anúncios</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
-            <button className="btn primary" onClick={pedir}>Avaliar {total} anúncio(s)</button>
+            <div className="mini-seg"><button className={f.modo === 'filtro' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'filtro' })}>Filtrar</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
+            <button className="btn primary" onClick={pedir} disabled={total == null}>{total == null ? 'Contando…' : `Avaliar ${total} anúncio(s)`}</button>
           </div>
+          {f.modo === 'filtro' && (
+            <div className="small" style={{ marginTop: 10, display: 'grid', gridTemplateColumns: '110px 1fr', gap: '8px 12px', alignItems: 'center' }}>
+              <b>Marketplace</b>
+              <div className="mini-seg"><button className={!f.canais.length ? 'on' : ''} onClick={() => setF({ ...f, canais: [] })}>Todos</button>{canaisDoCliente.map((c) => <button key={c} className={f.canais.includes(c) ? 'on' : ''} onClick={() => alterna('canais', c)}>{chName(c)}</button>)}</div>
+              <b>Curva</b>
+              <div className="mini-seg"><button className={!f.curvas.length ? 'on' : ''} onClick={() => setF({ ...f, curvas: [] })}>Todas</button>{CURVAS_FILTRO.map(([k, l]) => <button key={k} className={f.curvas.includes(k) ? 'on' : ''} onClick={() => alterna('curvas', k)}>{l}</button>)}</div>
+              <b>Status</b>
+              <div className="mini-seg">{STATUS_FILTRO.map(([k, l]) => <button key={k} className={f.status.includes(k) ? 'on' : ''} onClick={() => (f.status.length > 1 || !f.status.includes(k)) && alterna('status', k)}>{l}</button>)}</div>
+              <b>Já avaliados</b>
+              <label className="check"><input type="checkbox" checked={f.pular} onChange={(e) => setF({ ...f, pular: e.target.checked })} /> pular os avaliados nos últimos <input type="number" min="1" max="365" value={f.pular_dias} onChange={(e) => setF({ ...f, pular_dias: Math.max(1, parseInt(e.target.value, 10) || 15) })} style={{ width: 56 }} disabled={!f.pular} /> dias</label>
+              <span />
+              <span className="muted">A curva é de cada conta de cada marketplace (faturamento dos últimos 30 dias). Excluídos na plataforma nunca entram; anúncio sem status lido (canal sem API) entra.</span>
+            </div>
+          )}
           {f.modo === 'escolher' && (
             <div style={{ marginTop: 8 }}>
               <input placeholder="Buscar por SKU, ID ou título…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ width: 360 }} />
@@ -761,7 +790,7 @@ function PedirAvaliacao({ one }) {
             <tbody>{d.pedidos.filter((e) => e.business_id === bid).map((e) => (
               <tr key={e.id}>
                 <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.requested_name}</div></td>
-                <td className="small">{e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
+                <td className="small">{e.filtro ? descreveFiltro(e.filtro, chName) : e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
                 <td className="small" style={{ minWidth: 160 }}><div className="progress" style={{ height: 6, background: '#eef0f4', borderRadius: 4 }}><div style={{ width: `${e.total ? Math.round((e.feitos / e.total) * 100) : 0}%`, height: 6, background: '#00c875', borderRadius: 4 }} /></div>{e.feitos} de {e.total}</td>
                 <td><span className={`gc-st ${REQ_ST[e.status]?.[1] || 'gray'}`}>{REQ_ST[e.status]?.[0] || e.status}</span></td>
                 <td>{isAdmin && ['pendente', 'em_andamento'].includes(e.status) && <button className="btn sm" onClick={async () => { await api(`/eval-requests/${e.id}/cancel`, { method: 'POST' }); emitLocal(); }}>Cancelar</button>}</td>

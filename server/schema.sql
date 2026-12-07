@@ -1090,3 +1090,6 @@ ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_at TIMESTAMPTZ;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS sku_api TEXT;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS sku_manual BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS origem TEXT;
+
+-- v59: pedido de avaliação com filtro (marketplace, curva, status, pular avaliados recentes) — guardado para mostrar "o quê"
+ALTER TABLE eval_requests ADD COLUMN IF NOT EXISTS filtro JSONB;
