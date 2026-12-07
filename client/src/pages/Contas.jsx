@@ -76,8 +76,21 @@ const decide = async (id, ok, extra = {}) => {
   try { await api(`/agents/items/${id}/decide`, { method: 'POST', body: { ok, motivo, ...extra } }); emitLocal(); toast(ok ? 'Aprovado' : 'Reprovado — volta para o agente', 'success'); return true; }
   catch (e) { toast(e.message, 'error'); return false; }
 };
+// que partes do anúncio o item está melhorando (igual ao servidor: as pedidas na vistoria ou as que vieram no rascunho)
+const PARTE_CURTA = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
+function partesDoItem(i) {
+  if (i.tab !== 'texto' && i.tab !== 'anuncio') return [];
+  const d = i.data || {}, draft = d.draft || {};
+  const KEYS = i.tab === 'texto' ? ['titulo', 'descricao', 'ficha'] : ['titulo', 'descricao', 'ficha', 'categoria', 'variacoes'];
+  const tem = (v) => v != null && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+  const pedidas = [...new Set([...(d.faltam || []).map((x) => x.k), ...(d.melhorias || []).map((m) => m.item)].filter((k) => KEYS.includes(k)))];
+  const base = i.kind !== 'criar' && pedidas.length ? pedidas : KEYS;
+  const feitas = base.filter((k) => tem(draft[k]) || d.partes?.[k]);
+  return feitas.length ? feitas : base;
+}
 const COLS = {
-  anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}</span>],
+  anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}
+    {partesDoItem(i).length > 0 && <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>{partesDoItem(i).map((k) => { const s = i.data?.partes?.[k]?.s; return <span key={k} className={`tag ${s === 'aprovado' ? 'ok' : s === 'reprovado' ? 'danger' : ''}`} title={s ? `${PARTE_NOME[k] || k}: ${s}` : 'aguardando'}>{PARTE_CURTA[k] || k}</span>; })}</div>}</span>],
     ['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Título', (i) => <span className="small">{i.data?.draft?.titulo ? <b>{i.data.draft.titulo}</b> : <span className="muted">{i.title}</span>}</span>]],
   ficha: [['SKU', (i) => <b className="mono">{i.sku}</b>], ['Item', (i) => <span className="small">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
     ['Campos', (i) => <span className="small">{i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>],
