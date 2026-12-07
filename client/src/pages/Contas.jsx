@@ -79,8 +79,9 @@ const decide = async (id, ok, extra = {}) => {
 // link do anúncio na plataforma: o cadastrado no anúncio, o que a plataforma devolveu na prévia/envio, ou montado pelo código do ML
 export function linkDoAnuncio(i) {
   const d = i?.data || {};
-  const l = i?.ad_link || i?.link || d.envio?.link || d.previa?.link;
-  if (l && /^https?:\/\//i.test(l)) return l;
+  const ok = (l) => l && /^https?:\/\//i.test(l) && !/\/product\/\/|\/product\/None\//i.test(l); // link da Shopee sem o id da loja não abre
+  const l = [i?.ad_link, i?.link, d.envio?.link, d.previa?.link].find(ok);
+  if (l) return l;
   const m = /^MLB-?(\d{6,})$/i.exec(String(i?.ad_code || '').trim());
   return m ? `https://produto.mercadolivre.com.br/MLB-${m[1]}` : null;
 }
