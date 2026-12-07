@@ -4,7 +4,7 @@ import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
-import { criarEnvio, enviarAgora, aprovarEnvio, reprovarEnvio, prepararEnvio, situacaoFilaEnvio } from './envio.js';
+import { criarEnvio, enviarAgora, aprovarEnvio, reprovarEnvio, prepararEnvio, situacaoFilaEnvio, retratoFilas, tentarDeNovo } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
@@ -48,7 +48,7 @@ async function targetsOf(companyId) {
 // ---------- 1) o sistema acha o que precisa ser feito (sem token) ----------
 export async function scanCompany(companyId) {
   const ads = await Q(`SELECT a.* FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id AND NOT c.archived
-    WHERE a.company_id=$1 AND NOT a.archived`, [companyId]);
+    WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado')`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));
   // clips: um pedido de vídeos por SKU do cliente (o mesmo produto em vários canais usa os mesmos vídeos); concluído não volta
@@ -512,11 +512,11 @@ export function registerAgents(app, { requireTab }) {
   //  - lista (GET /api/agents/items?tab=…): sem o histórico e sem as partes pesadas do JSON (rodadas do Claude/Grok,
   //    versões anteriores, rascunho completo…) — só o que as colunas mostram, com contadores no lugar das listas;
   //  - item completo (GET /api/agents/items/:id): tudo, ao abrir o detalhe. Nada é apagado do banco.
-  const LEVES_SQL = `i.data - 'revisoes' - 'execucoes_claude' - 'versoes_anteriores' - 'ultima_tentativa' - 'resultado' - 'contexto' - 'ficha_atual' - 'campos' - 'tentativas'`;
+  const LEVES_SQL = `i.data - 'revisoes' - 'execucoes_claude' - 'versoes_anteriores' - 'resultado' - 'contexto' - 'ficha_atual' - 'campos' - 'tentativas'`;
   const itensDosAgentes = (u, { tab, id, completo }) => Q(`SELECT i.id, i.company_id, i.tab, i.kind, i.business_id, i.channel_id, i.ad_id, i.sku, i.title, i.stage, i.created_by, i.decided_by, i.decided_at,
         i.locked_until, i.note, i.attempts, i.live_at, i.created_at, i.updated_at, ${completo ? 'i.data, i.history' : `${LEVES_SQL} AS data, jsonb_array_length(coalesce(i.history, '[]'::jsonb)) AS n_hist,
         jsonb_build_object('n_revisoes', jsonb_array_length(coalesce(i.data->'revisoes', '[]'::jsonb)), 'n_versoes_anteriores', jsonb_array_length(coalesce(i.data->'versoes_anteriores', '[]'::jsonb))) AS contagens`},
-        b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title,
+        b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title, a.plat_status, a.plat_status_raw, a.plat_status_at,
         d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND ${id ? 'i.id=$2' : `i.tab=$2 AND i.stage <> 'descartado'`} ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, id || tab]);
@@ -527,6 +527,7 @@ export function registerAgents(app, { requireTab }) {
     if (d.partes && typeof d.partes === 'object') d.partes = Object.fromEntries(Object.entries(d.partes).map(([k, p]) => [k, { s: p?.s, por: p?.por, em: p?.em }]));
     if (d.envio_partes && typeof d.envio_partes === 'object') d.envio_partes = Object.fromEntries(Object.keys(d.envio_partes).map((k) => [k, true]));
     if (d.envio && typeof d.envio === 'object') { const { aplicado, ...e } = d.envio; d.envio = e; }
+    if (r.tab !== 'envio') delete d.ultima_tentativa; else if (d.ultima_tentativa && typeof d.ultima_tentativa === 'object') { const { aplicado, ...e } = d.ultima_tentativa; d.ultima_tentativa = e; }
     if (d.ficha && typeof d.ficha === 'object' && r.tab !== 'envio') { d.n_campos_ficha = Array.isArray(d.ficha) ? d.ficha.length : Object.keys(d.ficha).length; delete d.ficha; }
     if (d.parecer_grok && typeof d.parecer_grok === 'object') d.parecer_grok = { aprovado: d.parecer_grok.aprovado, nota: d.parecer_grok.nota, n_problemas: (d.parecer_grok.problemas || []).length };
     const { contagens, ...resto } = r;
@@ -652,11 +653,30 @@ export function registerAgents(app, { requireTab }) {
     res.json({ ok: true, ...(await enviarAgora(req.user.company_id, req.user.name)) });
   }));
   // aprovar / recusar o envio de um anúncio (depois de ver a prévia do que muda) e refazer a prévia
+  // a fila de envio em tempo real (uma fila por canal)
+  app.get('/api/agents/envios/fila', T, wrap(async (req, res) => {
+    const lanes = retratoFilas(req.user.company_id);
+    const ids = lanes.flatMap((l) => [l.subindo?.id, ...l.fila.map((x) => x.id)]).filter(Boolean);
+    const info = ids.length ? await Q(`SELECT i.id, i.business_id, i.sku, i.title, a.ad_code, a.link AS ad_link, b.name AS business_name FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN businesses b ON b.id=i.business_id WHERE i.id = ANY($1)`, [ids]) : [];
+    const por = Object.fromEntries(info.map((r) => [r.id, r]));
+    const canais = Object.fromEntries((await Q('SELECT id, name, color FROM channels WHERE company_id=$1', [req.user.company_id])).map((c) => [c.id, c]));
+    res.json(lanes.map((l) => ({ channel_id: l.channel_id, canal: canais[l.channel_id]?.name || 'Sem canal', cor: canais[l.channel_id]?.color || null,
+      subindo: l.subindo ? { ...l.subindo, ...(por[l.subindo.id] || {}) } : null, fila: l.fila.map((x) => ({ ...x, ...(por[x.id] || {}) })) })));
+  }));
+  app.post('/api/agents/envios/:id/tentar', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    try { if (!(await tentarDeNovo(it.id, req.user.name))) throw new HttpError(409, 'Este envio não pode voltar para a fila'); }
+    catch (e) { throw e instanceof HttpError ? e : new HttpError(e.status || 500, e.message); }
+    res.json({ ok: true });
+  }));
   app.post('/api/agents/envios/:id/aprovar', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
     if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
     if (!it.data?.previa) throw new HttpError(409, 'Espere a prévia do que muda antes de aprovar');
-    if (!(await aprovarEnvio(it.id, req.user.name))) throw new HttpError(409, 'Este envio não está na fila');
+    let ok;
+    try { ok = await aprovarEnvio(it.id, req.user.name); } catch (e) { throw new HttpError(e.status || 500, e.message); }
+    if (!ok) throw new HttpError(409, 'Este envio não está na fila');
     done(req.user); res.json({ ok: true });
   }));
   app.post('/api/agents/envios/:id/recusar', T, wrap(async (req, res) => {

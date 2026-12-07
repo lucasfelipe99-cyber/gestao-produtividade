@@ -165,7 +165,7 @@ export function registerAds(app, { requireTab }) {
     return a;
   };
   const AD_COLS = `a.id, a.business_id, a.channel_id, a.account_id, a.ad_code, a.link, a.sku, a.title, a.classification, a.checks, a.responsible_id,
-    a.notes, a.extra, a.created_at, a.updated_at, a.updated_by, a.legacy->>'curva' AS legacy_curva`;
+    a.notes, a.extra, a.created_at, a.updated_at, a.updated_by, a.legacy->>'curva' AS legacy_curva, a.plat_status, a.plat_status_raw, a.plat_status_at`;
 
   // tudo que a planilha precisa
   app.get('/api/ads', T, wrap(async (req, res) => {

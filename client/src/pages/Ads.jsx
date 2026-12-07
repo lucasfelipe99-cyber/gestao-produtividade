@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import StatusAnuncio from '../components/StatusAnuncio.jsx';
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Icon, Avatar, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
@@ -529,6 +530,7 @@ function AdCell({ r, patch }) {
       {r.ad_code ? <span className="mono ellip" title={r.title || r.ad_code} onDoubleClick={() => { setV(r.link || r.ad_code); setEdit(true); }}>{r.ad_code}</span>
         : <button className="link small warn" onClick={() => { setV(''); setEdit(true); }}>+ ID / link</button>}
       {r.link && <a href={r.link} target="_blank" rel="noreferrer" title="Abrir anúncio">↗</a>}
+      <StatusAnuncio s={r.plat_status} raw={r.plat_status_raw} em={r.plat_status_at} />
       {r.ad_code && <button className="icon-mini" title="Editar ID / link" onClick={() => { setV(r.link || r.ad_code); setEdit(true); }}>✎</button>}
     </span>
   );

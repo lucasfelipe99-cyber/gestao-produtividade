@@ -1079,3 +1079,9 @@ ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_erro TEXT;
 
 -- v56: fotos do envio saem do Drive (link público só para leitura) em vez de saírem do servidor
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_publico BOOLEAN NOT NULL DEFAULT false;
+
+-- v57: status do anúncio na plataforma (ativo, pausado, em revisão, inativo, excluído) — vem da leitura pela API
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status TEXT;
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_raw TEXT;
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_sub JSONB;
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_at TIMESTAMPTZ;

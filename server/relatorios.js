@@ -81,6 +81,8 @@ export async function syncAccount(acc) {
   }
   // o que sumiu da plataforma fica marcado (não é apagado)
   await pool.query('UPDATE platform_listings SET removed_at=now() WHERE account_id=$1 AND removed_at IS NULL AND NOT (item_id = ANY($2::text[]))', [acc.id, seen]);
+  const { statusDaLista } = await import('./status.js');
+  await statusDaLista(acc.id, j.itens || []).catch((e) => console.error('[status anúncios]', e.message));
   await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=NULL, rv_count=$2 WHERE id=$1', [acc.id, seen.length]);
   return { ok: true, total: seen.length };
 }
@@ -96,6 +98,9 @@ export async function syncCompany(companyId, accountId) {
     }
   }
   broadcast(companyId, { type: 'gc' });
+  broadcast(companyId, { type: 'ads' });
+  // os anúncios que não vieram na lista (inativos, em revisão, excluídos): confere um por um em segundo plano
+  import('./status.js').then(({ conferirForaDaLista }) => conferirForaDaLista(companyId)).then((n) => { if (n) { console.log(`[status anúncios] empresa ${companyId}: ${n} conferido(s) fora da lista`); broadcast(companyId, { type: 'ads' }); } }).catch(() => {});
   return out;
 }
 
@@ -108,14 +113,19 @@ export async function detalheAnuncio(ad) {
   if (!acc.rv_conta) return { ok: false, erro: `A conta "${acc.name}" (${acc.channel_name}) ainda não está ligada ao Relatório de Vendas — Configurações → Integrações` };
   if (!ad.ad_code) return { ok: false, erro: 'Anúncio sem ID na planilha' };
   const r = await rv('POST', '/anuncios/detalhe', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal, item_id: ad.ad_code }, 120000);
+  const { gravarStatus, naoExiste, normalizarStatus } = await import('./status.js');
+  if (!r.ok && naoExiste(r.erro) && ad.id) await gravarStatus(ad.id, 'nao_encontrado');
+  if (r.ok && ad.id) await gravarStatus(ad.id, r.status, r.sub_status);
+  const visivel = r.ok && ['ativo', 'pausado'].includes(normalizarStatus(r.status, r.sub_status));
   if (r.ok) {
     await pool.query(`INSERT INTO platform_listings (company_id, account_id, business_id, channel_id, item_id, sku, title, price, status, photos, photo_urls, has_video, link, data, avaliacao, last_seen, removed_at)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),NULL)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),$16)
       ON CONFLICT (account_id, item_id) DO UPDATE SET sku=EXCLUDED.sku, title=EXCLUDED.title, price=EXCLUDED.price, status=EXCLUDED.status, photos=EXCLUDED.photos,
-        photo_urls=EXCLUDED.photo_urls, has_video=EXCLUDED.has_video, link=EXCLUDED.link, data=platform_listings.data || EXCLUDED.data, avaliacao=EXCLUDED.avaliacao, last_seen=now(), removed_at=NULL`,
+        photo_urls=EXCLUDED.photo_urls, has_video=EXCLUDED.has_video, link=EXCLUDED.link, data=platform_listings.data || EXCLUDED.data, avaliacao=EXCLUDED.avaliacao, last_seen=now(), removed_at=EXCLUDED.removed_at`,
     [acc.company_id, acc.id, acc.business_id, acc.channel_id, String(r.id || ad.ad_code), r.sku || null, r.titulo || null, Number.isFinite(Number(r.preco)) ? Number(r.preco) : null, r.status || null,
       (r.fotos || []).length, JSON.stringify((r.fotos || []).slice(0, 20)), !!r.video, r.link || null,
-      JSON.stringify({ categoria: r.categoria, ficha_qtd: (r.ficha || []).length, descricao_tamanho: (r.descricao || '').length, vendidos: r.vendidos, estoque: r.estoque }), JSON.stringify(avaliar(r, canal))]);
+      JSON.stringify({ categoria: r.categoria, ficha_qtd: (r.ficha || []).length, descricao_tamanho: (r.descricao || '').length, vendidos: r.vendidos, estoque: r.estoque, sub_status: r.sub_status || [] }), JSON.stringify(avaliar(r, canal)),
+      visivel ? null : new Date()]);
   }
   return r;
 }

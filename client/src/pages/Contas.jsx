@@ -1,4 +1,5 @@
 // Agentes: o sistema acha o trabalho, o Claude produz, o Grok confere e decide; o gestor só aprova ou reprova.
+import StatusAnuncio, { anuncioBloqueado } from '../components/StatusAnuncio.jsx';
 // Tudo separado por canal: cada colaborador vê só os canais em que é responsável; o administrador vê todos.
 import React, { useState } from 'react';
 import { Link, useParams, Navigate } from 'react-router-dom';
@@ -88,7 +89,8 @@ export function linkDoAnuncio(i) {
 export function AdLink({ i, novo = 'anúncio novo' }) {
   const href = linkDoAnuncio(i);
   if (!i?.ad_code && !href) return <span className="mono small muted">{novo}</span>;
-  return href ? <a className="mono small" href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Abrir o anúncio na plataforma">{i.ad_code || 'abrir anúncio'} ↗</a> : <span className="mono small muted">{i.ad_code}</span>;
+  const st = <StatusAnuncio s={i.plat_status} raw={i.plat_status_raw} em={i.plat_status_at} />;
+  return href ? <><a className="mono small" href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Abrir o anúncio na plataforma">{i.ad_code || 'abrir anúncio'} ↗</a>{st}</> : <><span className="mono small muted">{i.ad_code}</span>{st}</>;
 }
 // a lista vem enxuta (sem histórico nem as partes pesadas); ao abrir, busca o item completo
 function ItemCompleto({ it, Detail, onClose }) {
@@ -816,31 +818,47 @@ function Envios({ one }) {
   const { isAdmin } = useApp();
   const { data } = useData('/agents/items?tab=envio', [], { live: ['gc', 'ads'] });
   const [v, setV] = useState('aprovar');
+  const [canal, setCanal] = useState('');
   if (!data) return <Loading />;
-  const doCliente = data.filter((i) => i.business_id === one.id);
+  const doCliente = data.filter((i) => i.business_id === one.id && (!canal || String(i.channel_id) === canal));
+  const canais = [...new Map(data.filter((i) => i.business_id === one.id).map((i) => [String(i.channel_id), i])).values()];
   const aprovado = (i) => !!i.data?.aprovado_envio;
-  const grupos = { aprovar: doCliente.filter((i) => i.stage === 'na_fila' && !aprovado(i)), na_fila: doCliente.filter((i) => i.stage === 'na_fila' && aprovado(i)), enviado: doCliente.filter((i) => i.stage === 'enviado') };
-  const lista = [...grupos[v]].sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')) || String(a.ad_code || '').localeCompare(String(b.ad_code || '')));
-  const agora = async () => { if (!confirm('Colocar agora na fila de envio os aprovados que estão esperando (inclusive os que falharam)? Sobem um por vez; anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.na_fila} anúncio(s) na fila de envio — sobem um por vez`, 'success'); } catch (e) { toast(e.message, 'error'); } };
-  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(qual === 'aprovar' ? 'Aprovado: entrou na fila de envio (sobe um anúncio por vez)' : qual === 'recusar' ? 'Envio recusado: nada sobe' : 'Prévia atualizada', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const grupos = {
+    aprovar: doCliente.filter((i) => i.stage === 'na_fila' && !aprovado(i)),
+    subindo: doCliente.filter((i) => i.stage === 'na_fila' && aprovado(i)),
+    concluido: doCliente.filter((i) => i.stage === 'enviado'),
+    falhou: doCliente.filter((i) => i.stage === 'falhou'),
+  };
+  const lista = [...grupos[v]].sort((a, b) => v === 'concluido' ? String(b.data?.enviado_em || '').localeCompare(String(a.data?.enviado_em || ''))
+    : String(a.sku || '').localeCompare(String(b.sku || '')) || String(a.ad_code || '').localeCompare(String(b.ad_code || '')));
+  const agora = async () => { if (!confirm('Colocar agora na fila os aprovados que estão esperando nova tentativa? Cada canal sobe um anúncio por vez; anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.na_fila} anúncio(s) entraram na fila`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const MSG = { aprovar: 'Aprovado: entrou na fila do canal (sobe um anúncio por vez)', recusar: 'Envio recusado: nada sobe', previa: 'Prévia atualizada', tentar: 'Voltou para a fila de envio' };
+  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(MSG[qual], 'success'); } catch (e) { toast(e.message, 'error'); } };
   const recusar = (id) => { const m = window.prompt('Por que recusar o envio? (nada sobe para a plataforma)', ''); if (m !== null) acao(id, 'recusar', { motivo: m }); };
-  const aprovarTodos = async () => { const com = grupos.aprovar.filter((i) => i.data?.previa?.ok); if (!com.length || !confirm(`Aprovar e subir agora ${com.length} anúncio(s) com prévia?`)) return; for (const i of com) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${com.length} envio(s) aprovado(s)`, 'success'); };
+  const aptos = grupos.aprovar.filter((i) => i.data?.previa?.ok && !anuncioBloqueado(i.plat_status));
+  const aprovarTodos = async () => { if (!aptos.length || !confirm(`Aprovar e subir ${aptos.length} anúncio(s) com prévia? (anúncios excluídos na plataforma ficam de fora)`)) return; for (const i of aptos) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${aptos.length} envio(s) na fila`, 'success'); };
+  const hojeISO = new Date().toISOString().slice(0, 10);
+  const espera = (i) => { const d = i.data || {}; return i.fila_envio ? 'fila' : d.trava_ate && d.trava_ate > hojeISO ? 'trava' : (d.erro_envio || d.erro_envio_em) ? 'tentar' : 'entrando'; };
+  const ABAS = [['aprovar', 'Aguardando aprovação'], ['subindo', 'Subindo'], ['concluido', 'Concluído'], ['falhou', 'Falhou']];
   return (
     <div>
       <h3>Envios para as plataformas</h3>
-      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e <b>nada sobe sem você aprovar</b> (qualquer curva). <b>Aprovou, entra na fila de envio</b>: o sistema sobe <b>um anúncio por vez</b>, na ordem da aprovação. Depois o anúncio fica <b>7 dias sem nova alteração</b> (se estiver na trava, sobe sozinho quando ela acabar). Se a plataforma recusar, o motivo aparece aqui e ele tenta de novo em 1 h (até 3 vezes).</div>
-      <div className="row gap" style={{ margin: '8px 0' }}>
-        <div className="mini-seg gc-views">{[['aprovar', 'Aguardando sua aprovação'], ['na_fila', 'Aprovados (fila de envio)'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
-        {v === 'aprovar' && grupos.aprovar.some((i) => i.data?.previa?.ok) && <button className="btn sm" onClick={aprovarTodos}>Aprovar todos com prévia</button>}
-        {isAdmin && v === 'na_fila' && <button className="btn sm" onClick={agora}>Enviar agora</button>}
+      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte. Antes de subir, o sistema mostra <b>o que vai mudar</b> e <b>nada sobe sem você aprovar</b>. Aprovou, entra na <b>fila do canal</b>: cada canal (Mercado Livre, Shopee, Magalu) tem a sua fila e elas rodam ao mesmo tempo, <b>um anúncio por vez</b> em cada uma. Depois o anúncio fica <b>7 dias sem nova alteração</b>. Se a plataforma recusar o conteúdo, volta sozinho para o agente com o motivo; anúncio excluído na plataforma não pode ser aprovado.</div>
+      <div className="row gap wrap" style={{ margin: '8px 0' }}>
+        <div className="mini-seg gc-views">{ABAS.map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
+        {canais.length > 1 && <div className="mini-seg"><button className={!canal ? 'on' : ''} onClick={() => setCanal('')}>Todos os canais</button>{canais.map((c) => <button key={c.channel_id} className={canal === String(c.channel_id) ? 'on' : ''} onClick={() => setCanal(String(c.channel_id))}>{c.channel_name}</button>)}</div>}
+        {v === 'aprovar' && aptos.length > 0 && <button className="btn sm" onClick={aprovarTodos}>Aprovar todos com prévia ({aptos.length})</button>}
+        {isAdmin && v === 'subindo' && grupos.subindo.some((i) => espera(i) === 'tentar') && <button className="btn sm" onClick={agora}>Tentar agora os que falharam</button>}
       </div>
-      {!lista.length ? <Empty>{v === 'aprovar' ? 'Nenhum envio esperando sua aprovação.' : v === 'na_fila' ? 'Nenhum anúncio aprovado esperando para subir.' : 'Nada enviado ainda.'}</Empty> : (
+      {v === 'subindo' && <FilaAoVivo one={one} canal={canal} />}
+      {!lista.length ? <Empty>{{ aprovar: 'Nenhum envio esperando sua aprovação.', subindo: 'Nada esperando para subir.', concluido: 'Nada enviado ainda.', falhou: 'Nenhum envio falhou.' }[v]}</Empty> : (
         <div className="card table-wrap">
           <table className="simple">
-            <thead><tr><th>Anúncio</th><th>O que sobe (última versão)</th><th>O que vai mudar na plataforma</th><th style={{ width: 200 }}>{v === 'enviado' ? 'Enviado' : 'Aprovação'}</th></tr></thead>
+            <thead><tr><th>Anúncio</th><th>O que sobe (última versão)</th><th>{v === 'concluido' ? 'O que mudou na plataforma' : v === 'falhou' ? 'O que a plataforma respondeu' : 'O que vai mudar na plataforma'}</th><th style={{ width: 230 }}>{{ aprovar: 'Aprovação', subindo: 'Situação', concluido: 'Enviado', falhou: 'Por que falhou' }[v]}</th></tr></thead>
             <tbody>{lista.map((i) => {
-              const d = i.data || {}; const p = v === 'enviado' ? d.envio : d.previa;
+              const d = i.data || {}; const p = v === 'concluido' ? d.envio : v === 'falhou' ? (d.ultima_tentativa || d.previa) : d.previa;
               const partes = Object.keys(d.envio_partes || {});
+              const bloq = anuncioBloqueado(i.plat_status);
               return (
                 <tr key={i.id}>
                   <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <AdLink i={i} /><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
@@ -848,23 +866,24 @@ function Envios({ one }) {
                     {(d.n_versoes_anteriores ?? (d.versoes_anteriores || []).length) > 0 && <div className="muted">{d.n_versoes_anteriores ?? d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top', maxWidth: 520 }}>
                     {!p ? <span className="muted">⏳ calculando a prévia…</span>
-                      : !p.ok ? <><span style={{ color: '#c4273f' }}>{p.erro}</span>{v !== 'enviado' && <> <button className="btn sm" onClick={() => acao(i.id, 'previa')}>Refazer prévia</button></>}</>
-                      : !p.mudaria.length ? <span className="muted">Nada mudaria: a plataforma já está igual.</span>
-                      : p.mudaria.map((m, n) => <Mudanca key={n} m={m} />)}
-                    {p?.ok && (p.avisos || []).filter((a) => !/modo teste/i.test(a)).map((a, n) => <div key={n} className="muted">⚠ {a}</div>)}
+                      : p.ok === false && !(p.mudaria || []).length ? <><span style={{ color: '#c4273f' }}>{p.erro || d.erro_envio}</span>{v === 'aprovar' && <> <button className="btn sm" onClick={() => acao(i.id, 'previa')}>Refazer prévia</button></>}</>
+                      : !(p.mudaria || []).length ? <span className="muted">Nada mudaria: a plataforma já está igual.</span>
+                      : p.mudaria.map((m, n) => <div key={n}>{v === 'falhou' && <span className={`gc-st ${m.ok === false ? 'red' : 'green'}`} style={{ marginRight: 4 }}>{m.ok === false ? 'recusado' : 'subiu'}</span>}<Mudanca m={m} />{v === 'falhou' && m.ok === false && m.erro && <div style={{ color: '#c4273f' }}>{m.erro}</div>}</div>)}
+                    {v !== 'falhou' && (p?.avisos || []).filter((a) => !/modo teste/i.test(a)).map((a, n) => <div key={n} className="muted">⚠ {a}</div>)}
                   </td>
                   <td className="small" style={{ verticalAlign: 'top' }}>
-                    {v === 'aprovar' && <>{d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar e subir</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}{d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
-                    {v === 'aprovar' && (d.erro_envio || d.erro_envio_em) && <div style={{ color: '#c4273f', marginTop: 4 }}>Não subiu: {d.erro_envio || 'a plataforma não aceitou, sem motivo informado'}</div>}
-                    {v === 'na_fila' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div>
-                      <div style={{ marginTop: 4 }}>{i.fila_envio?.subindo ? <span className="gc-st blue">⏫ Subindo agora…</span>
-                        : i.fila_envio ? <span className="gc-st blue">Na fila de envio: {i.fila_envio.posicao}º de {i.fila_envio.na_fila}</span>
-                        : d.trava_ate && d.trava_ate > new Date().toISOString().slice(0, 10) ? <span className="gc-st orange">Sobe quando a trava acabar: {d.trava_ate.split('-').reverse().join('/')}</span>
-                        : (d.erro_envio || d.erro_envio_em) ? <><div style={{ color: '#c4273f' }}>Não subiu ({fmtDateTime(d.erro_envio_em)}): {d.erro_envio || 'a plataforma não aceitou, sem motivo informado'}</div>
-                          <div className="muted">{(Number(d.tentativas_envio) || 0) >= 3 ? 'Parou de tentar sozinho depois de 3 tentativas: corrija, use “Enviar agora” ou recuse.' : 'Tenta de novo sozinho 1 h depois da falha (ou “Enviar agora”).'}</div>
-                          <button className="btn sm" style={{ marginTop: 4 }} onClick={() => recusar(i.id)}>Recusar</button></>
-                        : <span className="muted">Entra na fila de envio em até 10 min</span>}</div></>}
-                    {v === 'enviado' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div></>}
+                    {v === 'aprovar' && <>{bloq ? <div style={{ color: '#c4273f' }}><b>{i.plat_status === 'excluido' ? 'Anúncio excluído na plataforma' : 'Anúncio não existe mais na conta'}</b>: não dá para subir alteração. <div style={{ marginTop: 4 }}><button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></div></div>
+                      : d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar e subir</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}
+                      {d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
+                    {v === 'subindo' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div>
+                      <div style={{ marginTop: 4 }}>{{
+                        fila: i.fila_envio?.subindo ? <span className="gc-st blue">⏫ Subindo agora…</span> : <span className="gc-st blue">Na fila do canal: {i.fila_envio?.posicao}º de {i.fila_envio?.na_fila}</span>,
+                        trava: <span className="gc-st orange">Sobe quando a trava acabar: {String(d.trava_ate).split('-').reverse().join('/')}</span>,
+                        tentar: <><div style={{ color: '#c4273f' }}>Não subiu ({fmtDateTime(d.erro_envio_em)}): {d.erro_envio || 'sem motivo informado'}</div><div className="muted">Tenta de novo 1 h depois da falha ({Number(d.tentativas_envio) || 0} de 3).</div></>,
+                        entrando: <span className="muted">Entra na fila em até 10 min</span>,
+                      }[espera(i)]}</div></>}
+                    {v === 'concluido' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div></>}
+                    {v === 'falhou' && <Falha i={i} acao={acao} recusar={recusar} />}
                   </td>
                 </tr>
               );
@@ -872,6 +891,43 @@ function Envios({ one }) {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+// por que o envio falhou e o que dá para fazer
+function Falha({ i, acao, recusar }) {
+  const d = i.data || {}; const f = d.falha || {};
+  const PARTE = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica', categoria: 'Categoria' };
+  return (
+    <div>
+      {f.tipo === 'excluido' ? <div style={{ color: '#c4273f' }}><b>Anúncio excluído/fechado na plataforma.</b> Não dá para alterar; o sistema parou de tentar.</div>
+        : f.tipo === 'devolvido' ? <div><span className="gc-st purple">Devolvido ao agente</span><div style={{ marginTop: 4 }}>A plataforma recusou <b>{(f.partes || []).map((k) => PARTE[k] || k).join(', ')}</b>. O agente de Título e descrição refaz com o motivo; a nova versão volta para <b>Aguardando aprovação</b>.</div></div>
+        : <div style={{ color: '#c4273f' }}><b>Falhou {Number(d.tentativas_envio) || 3} vezes.</b> {d.erro_envio}</div>}
+      {d.subiu_em_parte?.length > 0 && <div className="gc-st orange" style={{ marginTop: 4 }}>Subiu em parte: {d.subiu_em_parte.join(', ')}</div>}
+      <div className="muted" style={{ marginTop: 4 }}>{fmtDateTime(d.erro_envio_em || f.em)}</div>
+      <div style={{ marginTop: 6 }}>{f.tipo !== 'excluido' && !anuncioBloqueado(i.plat_status) && <button className="btn sm" onClick={() => acao(i.id, 'tentar')}>Tentar de novo</button>} <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></div>
+    </div>
+  );
+}
+
+// a fila de envio em tempo real: uma coluna por canal, o que está subindo agora e a ordem dos próximos
+function FilaAoVivo({ one, canal }) {
+  const { data } = useData('/agents/envios/fila', [], { live: ['gc'] });
+  if (!data) return null;
+  const lanes = data.map((l) => ({ ...l, subindo: l.subindo?.business_id === one.id ? l.subindo : null, fila: l.fila.filter((x) => x.business_id === one.id) }))
+    .filter((l) => (l.subindo || l.fila.length) && (!canal || String(l.channel_id) === canal));
+  if (!lanes.length) return <div className="card small muted" style={{ padding: 12, marginBottom: 10 }}>Nenhum anúncio subindo agora. Os aprovados entram na fila do canal em até 10 min (ou na hora, ao aprovar).</div>;
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(lanes.length, 3)}, minmax(0, 1fr))`, gap: 10, marginBottom: 12 }}>
+      {lanes.map((l) => (
+        <div key={l.channel_id} className="card" style={{ padding: 12 }}>
+          <div style={{ marginBottom: 8 }}><span className="chan" style={{ background: l.cor }}>{l.canal}</span> <span className="muted small">{(l.subindo ? 1 : 0) + l.fila.length} na fila</span></div>
+          {l.subindo ? <div className="small" style={{ padding: 8, borderRadius: 8, background: '#e5f0ff', marginBottom: 6 }}><b>⏫ Subindo agora</b><div><span className="mono">{l.subindo.sku}</span> <AdLink i={l.subindo} /></div><div className="ellip">{l.subindo.title}</div></div>
+            : <div className="small muted" style={{ marginBottom: 6 }}>Começando o próximo…</div>}
+          {l.fila.map((x, n) => <div key={x.id} className="small" style={{ padding: '4px 0', borderTop: '1px solid #eef0f4' }}><b>{n + 1}º</b> <span className="mono">{x.sku}</span> <AdLink i={x} /> <span className="muted ellip">{x.title}</span></div>)}
+        </div>
+      ))}
     </div>
   );
 }

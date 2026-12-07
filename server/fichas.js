@@ -13,7 +13,9 @@ const ABERTO = ['a_escrever', 'aguardando_aprovacao', 'revisao_grok'];
 // sem ficha aprovada do SKU no sistema, nada disso é gerado: título e descrição, criar anúncio, fotos e clips
 export const PRECISA_FICHA = ['texto', 'anuncio', 'foto', 'clip'];
 export const TEM_FICHA_SQL = (a = 'i') => `EXISTS (SELECT 1 FROM product_sheets ps WHERE ps.business_id=${a}.business_id AND ps.sku_norm=lower(trim(${a}.sku)))`;
-export const LIBERADO_SQL = (a = 'i') => `(${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})`;
+// liberado para o agente: tem a ficha do produto (quando precisa) e o anúncio não está excluído/fechado na plataforma
+export const LIBERADO_SQL = (a = 'i') => `((${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})
+  AND (${a}.ad_id IS NULL OR NOT EXISTS (SELECT 1 FROM ads bloq WHERE bloq.id=${a}.ad_id AND bloq.plat_status IN ('excluido','nao_encontrado'))))`;
 export async function temFicha(businessId, sku) { return !!(sku && String(sku).trim() && await fichaDoSku(businessId, sku)); }
 
 // todo pedido de título e descrição leva também a ficha técnica da plataforma (o marketplace) daquele anúncio

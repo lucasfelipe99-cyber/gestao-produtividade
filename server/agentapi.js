@@ -30,7 +30,7 @@ const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprov
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
 
 // ---- pedidos de avaliação: o gestor escolhe cliente/anúncios (ou todos); o agente só avalia o que foi pedido ----
-const reqScope = (e) => ({ sql: `a.company_id=$1 AND NOT a.archived ${e.business_id ? 'AND a.business_id=$2' : ''} ${e.ad_ids?.length ? `AND a.id = ANY($${e.business_id ? 3 : 2}::int[])` : ''}`,
+const reqScope = (e) => ({ sql: `a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado') ${e.business_id ? 'AND a.business_id=$2' : ''} ${e.ad_ids?.length ? `AND a.id = ANY($${e.business_id ? 3 : 2}::int[])` : ''}`,
   p: [e.company_id, ...(e.business_id ? [e.business_id] : []), ...(e.ad_ids?.length ? [e.ad_ids] : [])] });
 // anúncios do pedido que ainda não foram avaliados depois que o pedido foi feito
 async function pendentesDoPedido(e, lim = 500) {

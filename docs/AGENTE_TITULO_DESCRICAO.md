@@ -207,13 +207,19 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
 1. `GET /guia`, depois `GET /clientes`. Se vier vazio, termine.
 2. Escolha **um** cliente e chame `GET /fila?cliente=ID`.
 3. Para cada item:
-   1. Leia `faltam`, `melhorias`, `refazer_so`, `motivo_reprova` e a `ficha_produto`.
+   1. Leia `faltam`, `melhorias`, `refazer_so`, `motivo_reprova`, `recusa_plataforma` e a `ficha_produto`.
    2. Chame `GET /anuncios/:anuncio_id/plataforma` para ver o anúncio como está hoje.
    3. **Acione o Claude** (`POST /claude` com `item_id`), passando o canal, o pedido, a ficha e o anúncio.
    4. **Avalie** a resposta com o checklist do item 3.
    5. Se houver problema `grave` ou `media`, **peça a correção ao Claude** e avalie de novo (até 3 rodadas).
    6. **Entregue** com `POST /itens/:id/resultado`, com o texto final e a sua `avaliacao`.
 4. Terminou o cliente: descarte o contexto dele e volte ao passo 1.
+
+**Quando a plataforma recusa o envio** (`recusa_plataforma` no item, e o aviso de webhook `recusa_plataforma`): o gestor já tinha aprovado, mas o Mercado Livre, a Shopee ou a Magalu recusaram o conteúdo na hora de subir. O motivo vem escrito pela plataforma, por exemplo `Ficha técnica: product.error_busi: Your attribute info is invalid. Please fill in the category related attributes`. Refaça **só as partes de `faltam`**:
+- leia de novo os campos da categoria em `GET /anuncios/:anuncio_id/plataforma` (obrigatórios, valores aceitos e unidades);
+- peça ao Claude a correção com o motivo exato da plataforma;
+- confira campo a campo que cada atributo obrigatório da categoria está preenchido e que cada valor é um dos aceitos.
+A nova versão volta para o gestor aprovar e depois para a fila de envio.
 
 **Erros:**
 - `409`: cliente errado, ou o SKU ainda não tem ficha do produto aprovada.
@@ -228,7 +234,7 @@ Faça no máximo **3 rodadas** com o Claude. Se depois disso ainda houver erro g
 - O gestor aprova **cada parte separadamente**: título, descrição e ficha técnica da plataforma.
 - Curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente.
 - Reprovado volta para a sua fila com o motivo, só aquela parte. Acione o Claude para corrigir e entregue de novo.
-- Aprovado vai para a **fila de envio**. Antes de subir, o gestor vê a prévia do que muda na plataforma e aprova o envio na tela Criar anúncio e envios (nada sobe sem essa aprovação); aprovado, o sistema sobe na hora, junto com o que mais estiver aprovado para o anúncio. Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
+- Aprovado vai para a **fila de envio**. Antes de subir, o gestor vê a prévia do que muda na plataforma e aprova o envio na tela Criar anúncio e envios (nada sobe sem essa aprovação); aprovado, entra na fila do canal (cada canal sobe um anúncio por vez). Depois disso o anúncio fica **7 dias sem nova alteração**. Se a plataforma recusar o conteúdo, o item volta para você com o motivo (`recusa_plataforma`). Anúncio excluído ou fechado na plataforma não recebe trabalho.
 
 ---
 
