@@ -125,7 +125,23 @@ export async function criarDemanda(sg, quem) {
 }
 
 // ---- aviso para o agente (webhook): quando entra trabalho, o sistema chama o endereço dele ----
+// Título, Criar anúncio, Fotos e Clips só trabalham com a ficha do produto aprovada: sem trabalho liberado, não há aviso
+// (o pedido fica esperando; quando a ficha é aprovada, o aviso sai na hora para os agentes daquele SKU).
+const AVISO_PRECISA_FICHA = { texto: ['texto'], anuncios: ['anuncio'], fotos: ['foto'], clips: ['clip'] };
+async function temTrabalhoLiberado(companyId, func, corpo) {
+  const tabs = AVISO_PRECISA_FICHA[func];
+  if (!tabs || corpo.teste) return { ok: true };
+  if (corpo.item) return { ok: !!(await one(`SELECT 1 FROM gc_items i WHERE i.id=$1 AND ${LIBERADO_SQL('i')}`, [corpo.item])) };
+  const p = [companyId, tabs, [...FINAL, ...WAIT]]; let extra = '';
+  if (corpo.cliente_id) { p.push(corpo.cliente_id); extra += ` AND i.business_id=$${p.length}`; }
+  if (corpo.ficha_aprovada) { p.push(corpo.ficha_aprovada); extra += ` AND lower(regexp_replace(coalesce(i.sku,''),'\\s','','g')) = lower(regexp_replace($${p.length},'\\s','','g'))`; }
+  const n = (await one(`SELECT count(*)::int AS n FROM gc_items i WHERE i.company_id=$1 AND i.tab = ANY($2::text[]) AND i.stage <> ALL($3::text[]) ${extra} AND ${LIBERADO_SQL('i')}`, p))?.n || 0;
+  return { ok: n > 0, n };
+}
 export async function avisarAgente(companyId, func, corpo) {
+  const lib = await temTrabalhoLiberado(companyId, func, corpo).catch(() => ({ ok: true }));
+  if (!lib.ok) return { enviado: false, motivo: 'nada liberado: esperando a ficha do produto' };
+  if (lib.n != null) corpo = { ...corpo, itens_liberados: lib.n };
   const w = await one('SELECT * FROM agent_webhooks WHERE company_id=$1 AND func=$2 AND active', [companyId, func]);
   if (!w) return { enviado: false, motivo: 'sem aviso cadastrado' };
   let status = 0, erro = null;
