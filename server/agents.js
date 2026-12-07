@@ -513,7 +513,7 @@ export function registerAgents(app, { requireTab }) {
     const tab = String(req.query.tab || '');
     const pairs = await channelPairs(u);
     const cv = await curvaDosItens(u.company_id);
-    const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.title AS ad_title,
+    const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title,
         d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);

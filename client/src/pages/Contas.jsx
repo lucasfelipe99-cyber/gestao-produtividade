@@ -76,6 +76,19 @@ const decide = async (id, ok, extra = {}) => {
   try { await api(`/agents/items/${id}/decide`, { method: 'POST', body: { ok, motivo, ...extra } }); emitLocal(); toast(ok ? 'Aprovado' : 'Reprovado — volta para o agente', 'success'); return true; }
   catch (e) { toast(e.message, 'error'); return false; }
 };
+// link do anúncio na plataforma: o cadastrado no anúncio, o que a plataforma devolveu na prévia/envio, ou montado pelo código do ML
+export function linkDoAnuncio(i) {
+  const d = i?.data || {};
+  const l = i?.ad_link || i?.link || d.envio?.link || d.previa?.link;
+  if (l && /^https?:\/\//i.test(l)) return l;
+  const m = /^MLB-?(\d{6,})$/i.exec(String(i?.ad_code || '').trim());
+  return m ? `https://produto.mercadolivre.com.br/MLB-${m[1]}` : null;
+}
+export function AdLink({ i, novo = 'anúncio novo' }) {
+  const href = linkDoAnuncio(i);
+  if (!i?.ad_code && !href) return <span className="mono small muted">{novo}</span>;
+  return href ? <a className="mono small" href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Abrir o anúncio na plataforma">{i.ad_code || 'abrir anúncio'} ↗</a> : <span className="mono small muted">{i.ad_code}</span>;
+}
 // que partes do anúncio o item está melhorando (igual ao servidor: as pedidas na vistoria ou as que vieram no rascunho)
 const PARTE_CURTA = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
 function partesDoItem(i) {
@@ -132,7 +145,7 @@ function AgentList({ tab, cols, Detail, title }) {
             <thead><tr><th>Cliente</th>{cols.map(([l]) => <th key={l}>{l}</th>)}<th>Situação</th>{view !== 'producao' && <th>{view === 'aprovar' ? '' : 'Quem decidiu'}</th>}</tr></thead>
             <tbody>{g.items.map((i) => (
               <tr key={i.id} className="click" onClick={() => setOpen(i.id)}>
-                <td className="small"><b>{i.business_name}</b></td>
+                <td className="small"><b>{i.business_name}</b>{(i.ad_code || i.ad_link) && <div><AdLink i={i} /></div>}</td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
                 <td><Stage s={i.stage} />{['texto', 'anuncio', 'foto', 'clip'].includes(i.tab) && i.tem_ficha === false && !['aprovado', 'no_ar', 'descartado', 'enviado', 'na_fila', 'aplicado'].includes(i.stage) && <div className="small" style={{ color: '#d97706' }} title="Sem a ficha do produto aprovada, nada é gerado para este SKU. A ficha já foi pedida ao agente.">⏳ aguardando a ficha do produto</div>}{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: '#00a35c' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
                 {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}><RetryButton it={i} sm />{' '}{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
@@ -238,6 +251,7 @@ function AnuncioDetail({ it, onClose }) {
   };
   return (
     <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>}>
+      {(it.ad_code || linkDoAnuncio(it)) && <p className="small" style={{ marginTop: 0 }}>Anúncio na plataforma: <AdLink i={it} /></p>}
       <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
       {it.tab === 'texto' && <ClaudeGrok it={it} />}
       {it.tab === 'texto' && it.sku && <FichaBase it={it} />}
@@ -269,6 +283,7 @@ function FotoDetail({ it, onClose }) {
   const d = it.data || {};
   return (
     <Modal title={`Fotos · ${it.sku || ''} · ${it.ad_title || it.title}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
+      {(it.ad_code || linkDoAnuncio(it)) && <p className="small" style={{ marginTop: 0 }}>Anúncio na plataforma: <AdLink i={it} /></p>}
       <p><Stage s={it.stage} /> <span className="small muted">Faltam: {(d.faltam || []).map((x) => x.l).join(', ')}</span></p>
       <ClaudeGrok it={it} />
       {it.sku && <FichaBase it={it} />}
@@ -489,6 +504,7 @@ function FichaDetail({ it, onClose }) {
 function GenericDetail({ it, onClose }) {
   return (
     <Modal title={`${it.sku || ''} · ${it.title}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
+      {(it.ad_code || linkDoAnuncio(it)) && <p className="small" style={{ marginTop: 0 }}>Anúncio na plataforma: <AdLink i={it} /></p>}
       <p><Stage s={it.stage} /></p>
       {it.data?.grok && <div className="gc-live small"><b>Grok:</b> {it.data.grok.causa ? `problema de ${it.data.grok.causa} → ${it.data.grok.fluxo}. ` : ''}{it.data.grok.motivo} {it.data.grok.sugestao}</div>}
       {it.data?.sugestao && <div className="gc-live small"><b>Sugestão do app:</b> {it.data.sugestao}</div>}
@@ -613,7 +629,7 @@ function TabFunil({ one }) {
       <div className="card table-wrap" style={{ maxHeight: 360, overflow: 'auto' }}>
         <table className="simple"><thead><tr><th>SKU</th><th>Anúncio</th><th>Vendas 30d</th><th>Faturamento</th><th>Conversão</th><th>Curva</th><th>TACoS</th></tr></thead>
           <tbody>{rows.filter((r) => r.etapa === et).sort((a, b) => b.fat - a.fat).slice(0, 300).map((r) => (
-            <tr key={r.ad_id}><td className="mono">{r.sku || '—'}</td><td className="small ellip">{r.title} <span className="muted">{r.ad_code || 'sem ID'}</span></td><td>{Math.round(r.qty)}</td><td>{brl(r.fat)}</td><td>{pct(r.conversao)}</td><td>{r.curva || '—'}</td><td>{pct(r.tacos)}</td></tr>
+            <tr key={r.ad_id}><td className="mono">{r.sku || '—'}</td><td className="small ellip">{r.title} <AdLink i={r} novo="sem ID" /></td><td>{Math.round(r.qty)}</td><td>{brl(r.fat)}</td><td>{pct(r.conversao)}</td><td>{r.curva || '—'}</td><td>{pct(r.tacos)}</td></tr>
           ))}</tbody></table>
       </div>
       <h3>Pesquisa de mercado</h3>
@@ -653,7 +669,7 @@ function Avaliacoes({ one }) {
           <div key={e.id} className="card pad gc-vist" style={e.undone_at ? { opacity: 0.55 } : null}>
             <div className="gc-vist-h">
               <span className="chan" style={{ background: e.channel_color }}>{e.channel_name}</span>
-              <b>{e.business_name}</b> · <span className="mono">{e.sku || '—'}</span> {e.ad_code && (e.link ? <a className="mono small" href={e.link} target="_blank" rel="noreferrer">{e.ad_code}</a> : <span className="mono small muted">{e.ad_code}</span>)}
+              <b>{e.business_name}</b> · <span className="mono">{e.sku || '—'}</span> {e.ad_code && <AdLink i={e} />}
               <span className="ellip">{e.title}</span>
               <span className="grow" />
               <span className="small muted nowrap">vistoria de {fmtDateTime(e.created_at)}{e.vistorias > 1 ? ` · ${e.vistorias}ª` : ''}</span>
@@ -716,7 +732,7 @@ function PedirAvaliacao({ one }) {
               <input placeholder="Buscar por SKU, ID ou título…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ width: 360 }} />
               {achados.length > 0 && <div className="gc-ro small" style={{ marginTop: 6 }}>{achados.map((a) => (
                 <label key={a.id} className="check" style={{ display: 'flex' }}><input type="checkbox" checked={f.sel.includes(a.id)} onChange={() => setF({ ...f, sel: f.sel.includes(a.id) ? f.sel.filter((x) => x !== a.id) : [...f.sel, a.id] })} />
-                  <span className="mono">{a.sku || '—'}</span>&nbsp;<span className="muted">{chName(a.channel_id)} · {a.ad_code || 'sem ID'}</span>&nbsp;{a.title}</label>
+                  <span className="mono">{a.sku || '—'}</span>&nbsp;<span className="muted">{chName(a.channel_id)} · </span><AdLink i={a} novo="sem ID" />&nbsp;{a.title}</label>
               ))}</div>}
               {f.sel.length > 0 && <p className="small">{f.sel.length} escolhido(s) · <button className="link small" onClick={() => setF({ ...f, sel: [] })}>limpar</button></p>}
             </div>
@@ -814,7 +830,7 @@ function Envios({ one }) {
               const partes = Object.keys(d.envio_partes || {});
               return (
                 <tr key={i.id}>
-                  <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <span className="mono muted">{i.ad_code || 'anúncio novo'}</span><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
+                  <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <AdLink i={i} /><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top' }}>{partes.map((k) => <div key={k}><b>{NOME_PARTE[k] || k}</b> <span className="muted">· {d.partes_origem?.[k]?.origem || d.origem} · {fmtDateTime(d.partes_origem?.[k]?.em || i.created_at)}</span></div>)}
                     {(d.versoes_anteriores || []).length > 0 && <div className="muted">{d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top', maxWidth: 520 }}>
