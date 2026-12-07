@@ -9,7 +9,7 @@ import { useApp } from '../App.jsx';
 import { FichaValor } from './Ads.jsx';
 
 // ordem de trabalho dos agentes
-export const AGENTS = [['avaliar', '1 · Avaliar anúncios'], ['ficha', '2 · Ficha técnica do produto'], ['texto', '3 · Título e descrição'], ['fotos', '4 · Fotos'], ['clips', '5 · Clips'], ['anuncios', '6 · Criar anúncio e envios'], ['promocoes', 'Promoções e cupons'], ['ads', '7 · Ads'], ['funil', '8 · Pesquisa + Funil']];
+export const AGENTS = [['avaliar', '1 · Avaliar anúncios'], ['ficha', '2 · Ficha técnica do produto'], ['texto', '3 · Título e descrição'], ['fotos', '4 · Fotos'], ['clips', '5 · Clips'], ['anuncios', '6 · Criar anúncio e envios'], ['promocoes', '7 · Promoções e cupons'], ['ads', '8 · Ads'], ['funil', '9 · Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
