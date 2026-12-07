@@ -28,7 +28,7 @@ export default function Contas() {
   const [guia, setGuia] = useState(false);
   const { businesses } = useApp();
   const { aba } = useParams();
-  const st = useData('/agents/status');
+  const st = useData('/agents/status', [], { live: ['gc'] });
   const one = businesses.length === 1 ? businesses[0] : null;
   if (aba === 'ia') return <Navigate to="/configuracoes?aba=ia" replace />;
   const cur = AGENTS.find(([k]) => k === aba);
@@ -90,10 +90,21 @@ export function AdLink({ i, novo = 'anúncio novo' }) {
   if (!i?.ad_code && !href) return <span className="mono small muted">{novo}</span>;
   return href ? <a className="mono small" href={href} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Abrir o anúncio na plataforma">{i.ad_code || 'abrir anúncio'} ↗</a> : <span className="mono small muted">{i.ad_code}</span>;
 }
+// a lista vem enxuta (sem histórico nem as partes pesadas); ao abrir, busca o item completo
+function ItemCompleto({ it, Detail, onClose }) {
+  const { data } = useData(`/agents/items/${it.id}`, [it.id, it.updated_at], { live: ['gc'] });
+  if (!data) return <Modal title={it.sku || it.title || 'Carregando'} onClose={onClose}><Loading /></Modal>;
+  return <Detail it={data} onClose={onClose} />;
+}
+function HistoricoCompleto({ it }) {
+  const { data } = useData(`/agents/items/${it.id}`, [it.id], { live: ['gc'] });
+  return data ? <History h={data.history} /> : <Loading />;
+}
 // que partes do anúncio o item está melhorando (igual ao servidor: as pedidas na vistoria ou as que vieram no rascunho)
 const PARTE_CURTA = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
 function partesDoItem(i) {
   if (i.tab !== 'texto' && i.tab !== 'anuncio') return [];
+  if (i.partes_sit?.propostas) return i.partes_sit.propostas;
   const d = i.data || {}, draft = d.draft || {};
   const KEYS = i.tab === 'texto' ? ['titulo', 'descricao', 'ficha'] : ['titulo', 'descricao', 'ficha', 'categoria', 'variacoes'];
   const tem = (v) => v != null && !(typeof v === 'string' && !v.trim()) && !(Array.isArray(v) && !v.length) && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
@@ -107,8 +118,8 @@ const COLS = {
     {partesDoItem(i).length > 0 && <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>{partesDoItem(i).map((k) => { const s = i.data?.partes?.[k]?.s; return <span key={k} className={`tag ${s === 'aprovado' ? 'ok' : s === 'reprovado' ? 'danger' : ''}`} title={s ? `${PARTE_NOME[k] || k}: ${s}` : 'aguardando'}>{PARTE_CURTA[k] || k}</span>; })}</div>}</span>],
     ['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Título', (i) => <span className="small">{i.data?.draft?.titulo ? <b>{i.data.draft.titulo}</b> : <span className="muted">{i.title}</span>}</span>]],
   ficha: [['SKU', (i) => <b className="mono">{i.sku}</b>], ['Item', (i) => <span className="small">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
-    ['Campos', (i) => <span className="small">{i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>],
-    ['Grok', (i) => { const p = i.data?.parecer_grok; return <span className="small">{!p ? '—' : p.aprovado ? <span style={{ color: '#00854d' }}>aprovou{p.nota != null ? ` · ${p.nota}` : ''}</span> : <span style={{ color: '#c4273f' }}>reprovou ({p.problemas.length})</span>}{(i.data?.revisoes || []).length > 1 && <span className="muted"> · {i.data.revisoes.length} rodadas</span>}</span>; }]],
+    ['Campos', (i) => <span className="small">{i.data?.n_campos_ficha != null ? `${i.data.n_campos_ficha} preenchido(s)` : i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>],
+    ['Grok', (i) => { const p = i.data?.parecer_grok; return <span className="small">{!p ? '—' : p.aprovado ? <span style={{ color: '#00854d' }}>aprovou{p.nota != null ? ` · ${p.nota}` : ''}</span> : <span style={{ color: '#c4273f' }}>reprovou ({p.n_problemas ?? (p.problemas || []).length})</span>}{(i.data?.n_revisoes ?? (i.data?.revisoes || []).length) > 1 && <span className="muted"> · {i.data?.n_revisoes ?? i.data.revisoes.length} rodadas</span>}</span>; }]],
   foto: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
     ['Faltam', (i) => <span className="small">{(i.data?.faltam || []).map((x) => x.l).join(', ')}</span>], ['Geradas', (i) => <span className="small">{(i.files || []).length}</span>]],
   clip: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
@@ -123,7 +134,7 @@ const COLS = {
 };
 
 function AgentList({ tab, cols, Detail, title }) {
-  const { data } = useData(`/agents/items?tab=${tab}`);
+  const { data } = useData(`/agents/items?tab=${tab}`, [], { live: ['gc'] });
   const [view, setView] = useState('aprovar');
   const [open, setOpen] = useState(null);
   if (!data) return <Loading />;
@@ -156,7 +167,7 @@ function AgentList({ tab, cols, Detail, title }) {
           </table>
         </div>
       ))}
-      {item && <Detail it={item} onClose={() => setOpen(null)} />}
+      {item && <ItemCompleto it={item} Detail={Detail} onClose={() => setOpen(null)} />}
     </div>
   );
 }
@@ -227,7 +238,7 @@ function ClaudeGrok({ it }) {
 }
 
 function FichaBase({ it }) {
-  const { data } = useData(`/product-sheets/${it.business_id}/${encodeURIComponent(it.sku)}`, [it.id]);
+  const { data } = useData(`/product-sheets/${it.business_id}/${encodeURIComponent(it.sku)}`, [it.id], { live: ['gc', 'ads'] });
   const [aberta, setAberta] = useState(false);
   const f = data?.ficha;
   return (
@@ -308,8 +319,8 @@ const TIPO_VIDEO = { organico: 'Orgânico', uso: 'Uso', institucional: 'Instituc
 const stVideo = (v) => (v.status === 'autorizado' ? 'aprovado' : v.status === 'pedir_autorizacao' ? 'pendente' : v.status || 'pendente');
 // Clips: uma lista por SKU, com 5 linhas (os vídeos que o agente achou), os links e os botões
 function ClipsBoard() {
-  const { data } = useData('/agents/items?tab=clip');
-  const { data: drive } = useData('/drive/status');
+  const { data } = useData('/agents/items?tab=clip', [], { live: ['gc'] });
+  const { data: drive } = useData('/drive/status', [], { live: ['gc'] });
   const [view, setView] = useState('precisa');
   const [busca, setBusca] = useState('');
   const [hist, setHist] = useState(null);
@@ -319,25 +330,25 @@ function ClipsBoard() {
   const itens = Object.values(porSku).filter((i) => i.stage !== 'descartado');
   const feito = (i) => ['aprovado', 'no_ar', 'concluido'].includes(i.stage);
   const foraModelo = itens.reduce((n, i) => n + (i.data?.videos || []).filter((v) => v.drive?.status === 'salvo' && !v.drive.ajuste).length, 0);
-  const todosNoModelo = async () => { try { const r = await api('/agents/clips/ml-todos', { method: 'POST', body: { cliente: itens[0]?.business_id } }); emitLocal(); toast(`${r.na_fila} vídeo(s) indo para o modelo do clip do ML`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const todosNoModelo = async () => { try { const r = await api('/agents/clips/ml-todos', { method: 'POST', body: { cliente: itens[0]?.business_id } }); emitLocal(); toast(`${r.na_fila} vídeo(s) pedidos ao Grok para refazer no modelo do clip do ML`, 'success'); } catch (e) { toast(e.message, 'error'); } };
   const grupos = { precisa: itens.filter((i) => !feito(i)), feitos: itens.filter(feito) };
   const b = busca.trim().toLowerCase();
   const lista = grupos[view].filter((i) => !b || `${i.sku} ${i.ad_title || i.title}`.toLowerCase().includes(b))
     .sort((x, y) => (y.stage === 'aguardando_aprovacao') - (x.stage === 'aguardando_aprovacao') || String(x.sku).localeCompare(String(y.sku)));
   return (
     <div>
-      <div className="gc-rules small">O agente (Grok) acha <b>vídeos que já existem</b> de cada produto: orgânicos, de uso, institucionais da marca, demonstrações. São <b>5 por SKU</b>. Assista pelo link e decida: <b>Aprovar</b> (o sistema baixa, <b>ajusta para o clip do Mercado Livre</b> — vertical 9:16, até 1 min, MP4 — e salva no Drive do cliente → pasta do SKU → <b>Clips</b>) ou <b>Recusar</b> (o agente procura outro no lugar). Não usa o Claude.
+      <div className="gc-rules small">O agente (Grok) acha <b>vídeos que já existem</b> de cada produto: orgânicos, de uso, institucionais da marca, demonstrações. São <b>5 por SKU</b>. Assista pelo link e decida: <b>Aprovar</b> (o <b>Grok baixa e ajusta para o clip do Mercado Livre</b> — vertical 9:16, até 1 min, MP4 —, o sistema confere o formato e salva no Drive do cliente → pasta do SKU → <b>Clips</b>) ou <b>Recusar</b> (o agente procura outro no lugar). Não usa o Claude.
         {drive && !drive.configurado && <div style={{ color: '#c4273f', marginTop: 4 }}>O Google Drive ainda não está conectado: conecte em Configurações → IA e chaves.</div>}</div>
       <div className="row" style={{ gap: 8, margin: '10px 0' }}>
         <div className="mini-seg gc-views" style={{ margin: 0 }}>
           {[['precisa', 'Precisam de vídeos'], ['feitos', 'Concluídos']].map(([k, l]) => <button key={k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l} <b>{grupos[k].length}</b></button>)}
         </div>
         <input placeholder="Buscar SKU ou produto" value={busca} onChange={(e) => setBusca(e.target.value)} style={{ minWidth: 240 }} />
-        {foraModelo > 0 && <button className="btn sm primary" onClick={todosNoModelo}>Colocar no modelo ML os já baixados ({foraModelo})</button>}
+        {foraModelo > 0 && <button className="btn sm primary" onClick={todosNoModelo}>Pedir ao Grok o modelo ML dos já baixados ({foraModelo})</button>}
       </div>
       {!lista.length ? <Empty>{view === 'precisa' ? 'Nenhum SKU precisando de vídeos.' : 'Nenhum SKU concluído ainda.'}</Empty>
         : lista.map((i) => <ClipSku key={i.id} it={i} onHist={() => setHist(i)} />)}
-      {hist && <Modal title={`Histórico · ${hist.sku}`} wide onClose={() => setHist(null)} footer={<><RetryButton it={hist} onDone={() => setHist(null)} /><span className="grow" /><button className="btn" onClick={() => setHist(null)}>Fechar</button></>}><History h={hist.history} /></Modal>}
+      {hist && <Modal title={`Histórico · ${hist.sku}`} wide onClose={() => setHist(null)} footer={<><RetryButton it={hist} onDone={() => setHist(null)} /><span className="grow" /><button className="btn" onClick={() => setHist(null)}>Fechar</button></>}><HistoricoCompleto it={hist} /></Modal>}
     </div>
   );
 }
@@ -352,7 +363,7 @@ function EnviarArquivo({ it, k }) {
       const r = await fetch(`/api/agents/items/${it.id}/videos/${k}/arquivo`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': f.type }, body: f });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'Não consegui enviar');
-      emitLocal(); toast('Vídeo salvo no Drive do cliente', 'success');
+      emitLocal(); toast(j.no_modelo_ml ? 'Vídeo salvo no Drive do cliente (no modelo do clip do ML)' : 'Vídeo salvo no Drive; está fora do modelo do ML — pedi ao Grok a versão no modelo', 'success');
     } catch (e) { toast(e.message, 'error'); } finally { setEnviando(false); }
   };
   return <label className="btn sm primary" style={{ cursor: 'pointer' }}>{enviando ? 'Enviando…' : '⬆ Enviar arquivo'}<input type="file" accept="video/*" style={{ display: 'none' }} disabled={enviando} onChange={(e) => enviar(e.target.files?.[0])} /></label>;
@@ -371,21 +382,21 @@ function ClipSku({ it, onHist }) {
       ? window.prompt('Direito de uso deste vídeo (obrigatório). Ex.: vídeo do fabricante/marca, vídeo do próprio cliente, autorização do dono por e-mail em 06/12.')
       : window.prompt('Por que recusar? (o agente procura outro vídeo no lugar)', '');
     if (motivo === null || (ok && !motivo.trim())) return;
-    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, video: k } }); emitLocal(); toast(ok ? 'Aprovado — baixando e salvando no Drive' : 'Recusado — o agente procura outro', 'success'); }
+    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, video: k } }); emitLocal(); toast(ok ? 'Aprovado — o Grok baixa, ajusta para o clip do ML e o sistema salva no Drive' : 'Recusado — o agente procura outro', 'success'); }
     catch (e) { toast(e.message, 'error'); }
   };
-  const reenviar = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/drive`, { method: 'POST' }); emitLocal(); toast('Baixando de novo', 'success'); } catch (e) { toast(e.message, 'error'); } };
-  const noModelo = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/ml`, { method: 'POST' }); emitLocal(); toast('Colocando no modelo do clip do ML', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const reenviar = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/drive`, { method: 'POST' }); emitLocal(); toast('Pedido ao Grok de novo', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const noModelo = async (k) => { try { await api(`/agents/items/${it.id}/videos/${k}/ml`, { method: 'POST' }); emitLocal(); toast('Pedido ao Grok: refazer no modelo do clip do ML', 'success'); } catch (e) { toast(e.message, 'error'); } };
   const drive = (v) => {
     if (v.st !== 'aprovado') return null;
-    if (!v.drive) return <span className="muted">na fila para baixar</span>;
-    if (v.drive.status === 'baixando') return <span>⏳ baixando…</span>;
+    if (!v.drive) return <span className="muted">⏳ pedindo ao Grok para baixar e ajustar</span>;
+    if (v.drive.status === 'baixando') return <span>⏳ salvando no Drive…</span>;
     if (v.drive.status === 'aguardando_drive') return <span className="muted">esperando conectar o Drive</span>;
-    if (v.drive.status === 'aguardando_agente') return <><span>⏳ O servidor não conseguiu baixar: <b>avisei o agente</b>, ele vai baixar e enviar o arquivo.</span><div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /></div></>;
-    if (v.drive.status === 'ajustando') return <span>⏳ colocando no modelo do ML…</span>;
-    if (v.drive.status === 'salvo') return <>{v.drive.ajuste ? <div><span className="gc-st green">✓ OK · modelo ML</span></div> : <div style={{ marginBottom: 4 }}><button className="btn sm primary" onClick={() => noModelo(v.k)}>Colocar no modelo ML</button>{v.drive.erro_ajuste && <div style={{ color: '#c4273f' }}>{v.drive.erro_ajuste}</div>}</div>}<a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}{v.drive.ajuste && <div className="muted" title={`Original: ${v.drive.ajuste.original}`}>Pronto p/ ML: {v.drive.ajuste.final}{v.drive.ajuste.cortado ? ` · ${v.drive.ajuste.cortado}` : ''}{v.drive.ajuste.fundo_desfocado ? ' · fundo desfocado' : ''}</div>}{v.drive.ajuste?.aviso && <div style={{ color: '#c4273f' }}>{v.drive.ajuste.aviso}</div>}</>;
+    if (v.drive.status === 'aguardando_agente') return <><span>⏳ <b>Grok</b> baixando e ajustando para o clip do ML{v.drive.pedido_ao_agente ? ` (pedido ${fmtDateTime(v.drive.pedido_ao_agente.em)})` : ''}</span>{v.drive.erro && <div className="muted">{msgErroVideo(v.drive.erro)}</div>}<div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Pedir de novo</button></div></>;
+    if (v.drive.status === 'ajustando') return <span>⏳ Grok ajustando para o modelo do ML…</span>;
+    if (v.drive.status === 'salvo') return <>{v.drive.ajuste ? <div><span className="gc-st green">✓ OK · modelo ML</span></div> : <div style={{ marginBottom: 4 }}>{v.drive.fora_do_modelo && <div style={{ color: '#b26a00' }}>Fora do modelo do ML: {v.drive.fora_do_modelo.join('; ')}</div>}{v.drive.pedido_ao_agente?.motivo === 'ajustar' ? <span className="muted">⏳ pedido ao Grok para refazer no modelo do ML ({fmtDateTime(v.drive.pedido_ao_agente.em)})</span> : <button className="btn sm primary" onClick={() => noModelo(v.k)}>Pedir ao Grok o modelo ML</button>}{v.drive.erro_ajuste && <div style={{ color: '#c4273f' }}>{v.drive.erro_ajuste}</div>}</div>}<a className="btn sm" href={`https://drive.google.com/uc?export=download&id=${v.drive.id}`} target="_blank" rel="noreferrer">⬇ Baixar</a> <a className="btn sm" href={v.drive.link} target="_blank" rel="noreferrer">📁 Drive</a>{v.drive.enviado_por && <div className="muted">enviado por {v.drive.enviado_por}</div>}{v.drive.ajuste && <div className="muted" title={v.drive.ajuste.original ? `Original: ${v.drive.ajuste.original}` : ''}>Pronto p/ ML: {v.drive.ajuste.final}{v.drive.ajuste.cortado ? ` · ${v.drive.ajuste.cortado}` : ''}{v.drive.ajuste.fundo_desfocado ? ' · fundo desfocado' : ''}</div>}{v.drive.ajuste?.aviso && <div style={{ color: '#c4273f' }}>{v.drive.ajuste.aviso}</div>}</>;
     return <><span style={{ color: '#c4273f' }}>Não baixou</span><div className="muted" style={{ maxWidth: 260 }}>{msgErroVideo(v.drive.erro)}</div>
-      <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></div></>;
+      <div style={{ marginTop: 4 }}><EnviarArquivo it={it} k={v.k} /> <button className="btn sm" onClick={() => reenviar(v.k)}>Pedir ao Grok de novo</button></div></>;
   };
   return (
     <div className="card table-wrap gc-ch" style={{ marginBottom: 12 }}>
@@ -431,7 +442,7 @@ function ClipSku({ it, onHist }) {
 function ClipDetail({ it, onClose }) {
   const d = it.data || {};
   const vids = (d.videos || []).map((v, k) => ({ ...v, k, st: stVideo(v) }));
-  const { data: drive } = useData('/drive/status');
+  const { data: drive } = useData('/drive/status', [], { live: ['gc'] });
   const [verRecusados, setVerRecusados] = useState(false);
   const meta = d.meta_videos || 5;
   const aprovados = vids.filter((v) => v.st === 'aprovado').length;
@@ -461,11 +472,12 @@ function ClipDetail({ it, onClose }) {
       </td>
       <td className="small">
         {v.st !== 'aprovado' ? <span className="muted">—</span>
-          : !v.drive ? <span className="muted">na fila para baixar</span>
-          : v.drive.status === 'baixando' ? <span>⏳ baixando e salvando…</span>
+          : !v.drive ? <span className="muted">⏳ pedindo ao Grok</span>
+          : v.drive.status === 'aguardando_agente' ? <span>⏳ Grok baixando e ajustando para o clip do ML</span>
+          : v.drive.status === 'baixando' ? <span>⏳ salvando no Drive…</span>
           : v.drive.status === 'aguardando_drive' ? <span className="muted">esperando conectar o Google Drive</span>
           : v.drive.status === 'salvo' ? <><a href={v.drive.link} target="_blank" rel="noreferrer">📁 Salvo no Drive</a><div className="muted">{v.drive.arquivo}</div></>
-          : <><span style={{ color: '#c4273f' }}>Erro: {v.drive.erro}</span> <button className="btn sm" onClick={() => reenviar(v.k)}>Tentar de novo</button></>}
+          : <><span style={{ color: '#c4273f' }}>Erro: {v.drive.erro}</span> <button className="btn sm" onClick={() => reenviar(v.k)}>Pedir ao Grok de novo</button></>}
       </td>
     </tr>
   );
@@ -518,9 +530,9 @@ function GenericDetail({ it, onClose }) {
 // ---------- Promoções e cupons (por canal) ----------
 function TabPromo({ one }) {
   const { isAdmin, businesses, channels } = useApp();
-  const coupons = useData('/agents/coupons');
-  const tg = useData('/agents/targets');
-  const ads = useData('/ads');
+  const coupons = useData('/agents/coupons', [], { live: ['gc', 'ads'] });
+  const tg = useData('/agents/targets', [], { live: ['gc', 'ads'] });
+  const ads = useData('/ads', [], { live: ['ads'] });
   const [c, setC] = useState({ business_id: '', channel_id: '', account_id: '', percent: 5, renew: 'diario', run_time: '00:05' });
   const combos = (tg.data?.combos || []);
   const bid = one.id;
@@ -573,7 +585,7 @@ function TabPromo({ one }) {
 // ---------- Ads: regras por cliente e por canal ----------
 function TabAds({ one }) {
   const { businesses, channels } = useApp();
-  const tg = useData('/agents/targets');
+  const tg = useData('/agents/targets', [], { live: ['gc', 'ads'] });
   if (!tg.data) return <Loading />;
   const { cliente, canal, combos, admin } = tg.data;
   const cl = (b) => cliente.find((t) => t.business_id === b) || {};
@@ -604,7 +616,7 @@ function TabAds({ one }) {
 const ETAPAS = [['a_subir', 'A subir', 'Sem ID ou na fila de anúncios', 'Passa por Anúncios, Fotos e Clips', '—'], ['frio', 'Frio', '0 a 15 vendas em 30 dias', 'Fotos, título, ficha, clip', 'Visibilidade'],
   ['morno', 'Morno', 'Mais de 15 vendas', 'Avaliações, objeções, preço', 'Crescimento'], ['quente', 'Quente', 'Mais de 15 vendas e curva A', 'Estoque, Full, catálogo, margem', 'Rentabilidade']];
 function TabFunil({ one }) {
-  const funil = useData('/gc/funil');
+  const funil = useData('/gc/funil', [], { live: ['gc', 'ads'] });
   const [raw, setRaw] = useState('');
   const [et, setEt] = useState('frio');
   const add = async () => {
@@ -653,7 +665,7 @@ const CK_ORDEM = ['anuncio', 'titulo', 'descricao', 'ficha', 'categoria', 'capa'
 const DS_ST = { aguardando: ['Aguardando você', 'purple'], aprovada: ['Aprovada', 'green'], recusada: ['Recusada', 'gray'] };
 function Avaliacoes({ one }) {
   const { isAdmin } = useApp();
-  const { data } = useData('/ad-evaluations');
+  const { data } = useData('/ad-evaluations', [], { live: ['gc', 'ads'] });
   const [q, setQ] = useState('');
   if (!data) return <Loading />;
   const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
@@ -703,8 +715,8 @@ function Avaliacoes({ one }) {
 const REQ_ST = { pendente: ['Na fila do agente', 'purple'], em_andamento: ['Avaliando', 'orange'], concluido: ['Concluído', 'green'], cancelado: ['Cancelado', 'gray'] };
 function PedirAvaliacao({ one }) {
   const { isAdmin, channels } = useApp();
-  const reqs = useData('/eval-requests');
-  const ads = useData('/ads');
+  const reqs = useData('/eval-requests', [], { live: ['gc', 'ads'] });
+  const ads = useData('/ads', [], { live: ['ads'] });
   const [f, setF] = useState({ modo: 'todos', q: '', sel: [] });
   const bid = one.id;
   const lista = (ads.data?.ads || []).filter((a) => !bid || a.business_id === bid);
@@ -802,27 +814,27 @@ function Mudanca({ m }) {
 }
 function Envios({ one }) {
   const { isAdmin } = useApp();
-  const { data } = useData('/agents/items?tab=envio');
+  const { data } = useData('/agents/items?tab=envio', [], { live: ['gc', 'ads'] });
   const [v, setV] = useState('aprovar');
   if (!data) return <Loading />;
   const doCliente = data.filter((i) => i.business_id === one.id);
   const aprovado = (i) => !!i.data?.aprovado_envio;
   const grupos = { aprovar: doCliente.filter((i) => i.stage === 'na_fila' && !aprovado(i)), na_fila: doCliente.filter((i) => i.stage === 'na_fila' && aprovado(i)), enviado: doCliente.filter((i) => i.stage === 'enviado') };
   const lista = [...grupos[v]].sort((a, b) => String(a.sku || '').localeCompare(String(b.sku || '')) || String(a.ad_code || '').localeCompare(String(b.ad_code || '')));
-  const agora = async () => { if (!confirm('Tentar enviar agora os aprovados que estão esperando? Anúncios ainda na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.enviados} enviado(s) · ${r.travados} esperando a trava de 7 dias`, 'success'); } catch (e) { toast(e.message, 'error'); } };
-  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(qual === 'aprovar' ? 'Aprovado: enviado para a plataforma' : qual === 'recusar' ? 'Envio recusado: nada sobe' : 'Prévia atualizada', 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const agora = async () => { if (!confirm('Colocar agora na fila de envio os aprovados que estão esperando (inclusive os que falharam)? Sobem um por vez; anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.na_fila} anúncio(s) na fila de envio — sobem um por vez`, 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(qual === 'aprovar' ? 'Aprovado: entrou na fila de envio (sobe um anúncio por vez)' : qual === 'recusar' ? 'Envio recusado: nada sobe' : 'Prévia atualizada', 'success'); } catch (e) { toast(e.message, 'error'); } };
   const recusar = (id) => { const m = window.prompt('Por que recusar o envio? (nada sobe para a plataforma)', ''); if (m !== null) acao(id, 'recusar', { motivo: m }); };
   const aprovarTodos = async () => { const com = grupos.aprovar.filter((i) => i.data?.previa?.ok); if (!com.length || !confirm(`Aprovar e subir agora ${com.length} anúncio(s) com prévia?`)) return; for (const i of com) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${com.length} envio(s) aprovado(s)`, 'success'); };
   return (
     <div>
       <h3>Envios para as plataformas</h3>
-      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e <b>nada sobe sem você aprovar</b> (qualquer curva). <b>Aprovou, sobe na hora</b>; depois o anúncio fica <b>7 dias sem nova alteração</b> (se estiver na trava, sobe sozinho quando ela acabar). Hoje o envio está em <b>modo teste</b>: nada muda na plataforma.</div>
+      <div className="gc-rules small">Quem sobe é o <b>sistema</b>, pela API. Cada anúncio tem <b>um envio só, com a última versão</b> de cada parte (as versões antigas ficam no histórico). Antes de subir, o sistema mostra <b>o que vai mudar na plataforma</b> e <b>nada sobe sem você aprovar</b> (qualquer curva). <b>Aprovou, entra na fila de envio</b>: o sistema sobe <b>um anúncio por vez</b>, na ordem da aprovação. Depois o anúncio fica <b>7 dias sem nova alteração</b> (se estiver na trava, sobe sozinho quando ela acabar). Se a plataforma recusar, o motivo aparece aqui e ele tenta de novo em 1 h (até 3 vezes).</div>
       <div className="row gap" style={{ margin: '8px 0' }}>
-        <div className="mini-seg gc-views">{[['aprovar', 'Aguardando sua aprovação'], ['na_fila', 'Aprovados esperando a trava'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
+        <div className="mini-seg gc-views">{[['aprovar', 'Aguardando sua aprovação'], ['na_fila', 'Aprovados (fila de envio)'], ['enviado', 'Enviados']].map(([k, l]) => <button key={k} className={v === k ? 'on' : ''} onClick={() => setV(k)}>{l} <b>{grupos[k].length}</b></button>)}</div>
         {v === 'aprovar' && grupos.aprovar.some((i) => i.data?.previa?.ok) && <button className="btn sm" onClick={aprovarTodos}>Aprovar todos com prévia</button>}
         {isAdmin && v === 'na_fila' && <button className="btn sm" onClick={agora}>Enviar agora</button>}
       </div>
-      {!lista.length ? <Empty>{v === 'aprovar' ? 'Nenhum envio esperando sua aprovação.' : v === 'na_fila' ? 'Nenhum anúncio aprovado esperando a trava de 7 dias.' : 'Nada enviado ainda.'}</Empty> : (
+      {!lista.length ? <Empty>{v === 'aprovar' ? 'Nenhum envio esperando sua aprovação.' : v === 'na_fila' ? 'Nenhum anúncio aprovado esperando para subir.' : 'Nada enviado ainda.'}</Empty> : (
         <div className="card table-wrap">
           <table className="simple">
             <thead><tr><th>Anúncio</th><th>O que sobe (última versão)</th><th>O que vai mudar na plataforma</th><th style={{ width: 200 }}>{v === 'enviado' ? 'Enviado' : 'Aprovação'}</th></tr></thead>
@@ -833,7 +845,7 @@ function Envios({ one }) {
                 <tr key={i.id}>
                   <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <AdLink i={i} /><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top' }}>{partes.map((k) => <div key={k}><b>{NOME_PARTE[k] || k}</b> <span className="muted">· {d.partes_origem?.[k]?.origem || d.origem} · {fmtDateTime(d.partes_origem?.[k]?.em || i.created_at)}</span></div>)}
-                    {(d.versoes_anteriores || []).length > 0 && <div className="muted">{d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
+                    {(d.n_versoes_anteriores ?? (d.versoes_anteriores || []).length) > 0 && <div className="muted">{d.n_versoes_anteriores ?? d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top', maxWidth: 520 }}>
                     {!p ? <span className="muted">⏳ calculando a prévia…</span>
                       : !p.ok ? <><span style={{ color: '#c4273f' }}>{p.erro}</span>{v !== 'enviado' && <> <button className="btn sm" onClick={() => acao(i.id, 'previa')}>Refazer prévia</button></>}</>
@@ -843,8 +855,15 @@ function Envios({ one }) {
                   </td>
                   <td className="small" style={{ verticalAlign: 'top' }}>
                     {v === 'aprovar' && <>{d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar e subir</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}{d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
-                    {d.erro_envio && <div style={{ color: '#c4273f', marginTop: 4 }}>Não subiu: {d.erro_envio}</div>}
-                    {v === 'na_fila' && <>{d.erro_envio && <div style={{ color: '#c4273f' }}>Não subiu: {d.erro_envio} <span className="muted">(tenta de novo em 1 h, ou “Enviar agora”)</span></div>}<span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div><div>{d.trava_ate ? <span className="gc-st orange">Sobe quando a trava acabar: {d.trava_ate.split('-').reverse().join('/')}</span> : 'Subindo…'}</div></>}
+                    {v === 'aprovar' && (d.erro_envio || d.erro_envio_em) && <div style={{ color: '#c4273f', marginTop: 4 }}>Não subiu: {d.erro_envio || 'a plataforma não aceitou, sem motivo informado'}</div>}
+                    {v === 'na_fila' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div>
+                      <div style={{ marginTop: 4 }}>{i.fila_envio?.subindo ? <span className="gc-st blue">⏫ Subindo agora…</span>
+                        : i.fila_envio ? <span className="gc-st blue">Na fila de envio: {i.fila_envio.posicao}º de {i.fila_envio.na_fila}</span>
+                        : d.trava_ate && d.trava_ate > new Date().toISOString().slice(0, 10) ? <span className="gc-st orange">Sobe quando a trava acabar: {d.trava_ate.split('-').reverse().join('/')}</span>
+                        : (d.erro_envio || d.erro_envio_em) ? <><div style={{ color: '#c4273f' }}>Não subiu ({fmtDateTime(d.erro_envio_em)}): {d.erro_envio || 'a plataforma não aceitou, sem motivo informado'}</div>
+                          <div className="muted">{(Number(d.tentativas_envio) || 0) >= 3 ? 'Parou de tentar sozinho depois de 3 tentativas: corrija, use “Enviar agora” ou recuse.' : 'Tenta de novo sozinho 1 h depois da falha (ou “Enviar agora”).'}</div>
+                          <button className="btn sm" style={{ marginTop: 4 }} onClick={() => recusar(i.id)}>Recusar</button></>
+                        : <span className="muted">Entra na fila de envio em até 10 min</span>}</div></>}
                     {v === 'enviado' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div></>}
                   </td>
                 </tr>

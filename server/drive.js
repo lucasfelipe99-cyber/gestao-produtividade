@@ -189,53 +189,26 @@ async function enviarArquivo(companyId, pastaId, nome, mime, arquivo) {
   return j;
 }
 
-// ---- baixar o vídeo: link direto (mp4) ou página de vídeo (YouTube, Instagram, TikTok…) com o yt-dlp ----
-let ytdlp = null;
-async function binYtdlp() {
-  if (ytdlp && fs.existsSync(ytdlp)) return ytdlp;
-  const p = path.join(TMP, 'yt-dlp');
-  if (!fs.existsSync(p)) {
-    fs.mkdirSync(TMP, { recursive: true });
-    const r = await fetch('https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_linux');
-    if (!r.ok) throw new Error('Não consegui obter o baixador de vídeos (yt-dlp)');
-    fs.writeFileSync(p, Buffer.from(await r.arrayBuffer()), { mode: 0o755 });
-  }
-  ytdlp = p; return p;
-}
-function rodar(cmd, args, ms) {
-  return new Promise((ok, falha) => {
-    const pr = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    let err = ''; pr.stderr.on('data', (d) => { err = (err + d).slice(-2000); });
-    const t = setTimeout(() => { pr.kill('SIGKILL'); falha(new Error('O download demorou demais')); }, ms);
-    pr.on('close', (c) => { clearTimeout(t); c === 0 ? ok() : falha(new Error((err.match(/ERROR:[^\n]*/) || [err.trim().split('\n').pop() || `saiu com ${c}`])[0].slice(0, 300))); });
-    pr.on('error', (e) => { clearTimeout(t); falha(e); });
-  });
-}
+// ---- baixar o arquivo de vídeo de um link direto (mp4/mov/webm), gravando em disco aos pedaços ----
+// O servidor não baixa mais de YouTube/Instagram/TikTok nem converte vídeo: quem baixa e ajusta é o agente (Grok).
 export async function baixarVideo(url, base) {
   fs.mkdirSync(TMP, { recursive: true });
-  // link direto de vídeo
-  const h = await fetch(url, { method: 'HEAD', redirect: 'follow' }).catch(() => null);
-  const ct = h?.headers.get('content-type') || '';
-  if (h?.ok && ct.startsWith('video/')) {
-    const r = await fetch(url);
-    const ext = ct.includes('webm') ? 'webm' : ct.includes('quicktime') ? 'mov' : 'mp4';
-    const arq = path.join(TMP, `${base}.${ext}`);
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (buf.length > MAX_BYTES) throw new Error('Vídeo acima de 400 MB');
-    fs.writeFileSync(arq, buf);
-    return { arquivo: arq, mime: ct.split(';')[0], ext };
-  }
-  const bin = await binYtdlp();
-  const molde = path.join(TMP, `${base}.%(ext)s`);
-  await rodar(bin, ['--no-playlist', '--no-warnings', '-f', 'mp4/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best', '--max-filesize', '400M', '-o', molde, url], 10 * 60_000);
-  const nome = fs.readdirSync(TMP).find((f) => f.startsWith(`${base}.`) && !f.endsWith('.part'));
-  if (!nome) throw new Error('O vídeo não foi baixado');
-  const ext = nome.split('.').pop();
-  return { arquivo: path.join(TMP, nome), mime: ext === 'webm' ? 'video/webm' : ext === 'mov' ? 'video/quicktime' : 'video/mp4', ext };
+  const r = await fetch(url, { redirect: 'follow' }).catch(() => null);
+  const ct = r?.headers.get('content-type') || '';
+  if (!r?.ok || !ct.startsWith('video/')) { r?.body?.cancel?.().catch(() => {}); throw new Error('Mande o link direto do arquivo de vídeo (mp4), não a página do vídeo'); }
+  const ext = ct.includes('webm') ? 'webm' : ct.includes('quicktime') ? 'mov' : 'mp4';
+  const arq = path.join(TMP, `${base}.${ext}`);
+  const { Readable } = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
+  let tam = 0;
+  const corpo = Readable.fromWeb(r.body);
+  corpo.on('data', (c) => { tam += c.length; if (tam > MAX_BYTES) corpo.destroy(new Error('Vídeo acima de 400 MB')); });
+  await pipeline(corpo, fs.createWriteStream(arq)).catch((e) => { fs.rmSync(arq, { force: true }); throw e; });
+  return { arquivo: arq, mime: ct.split(';')[0], ext };
 }
 
-// ---- deixa o vídeo no padrão do clip do Mercado Livre: vertical 9:16, de 10 s a 1 min, MP4, até 280 MB ----
-// Vídeo horizontal ou quadrado não é cortado: fica inteiro no centro, com o próprio vídeo desfocado preenchendo o fundo.
+// ---- confere se o vídeo está no modelo do clip do ML (vertical 9:16, 10 s a 1 min, MP4, até 280 MB) ----
+// Só lê o cabeçalho do arquivo (leve). A conversão é feita pelo agente, nunca pelo servidor.
 let binFfmpeg = null;
 async function ffmpeg() {
   if (binFfmpeg) return binFfmpeg;
@@ -245,13 +218,17 @@ async function ffmpeg() {
 function info(arquivo, bin) {
   return new Promise((ok) => {
     const pr = spawn(bin, ['-hide_banner', '-i', arquivo], { stdio: ['ignore', 'ignore', 'pipe'] });
-    let err = ''; pr.stderr.on('data', (d) => { err += d; });
+    let err = ''; pr.stderr.on('data', (d) => { err = (err + d).slice(-20000); });
+    const t = setTimeout(() => pr.kill('SIGKILL'), 20000);
     pr.on('close', () => {
+      clearTimeout(t);
       const d = err.match(/Duration: (\d+):(\d+):([\d.]+)/);
       const v = err.match(/Video:[^\n]*?(\d{2,5})x(\d{2,5})/);
-      ok({ duracao: d ? (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]) : null, largura: v ? +v[1] : null, altura: v ? +v[2] : null, audio: /Audio:/.test(err) });
+      const rot = /rotate\s*:\s*(-?90|270)/.test(err) || /rotation of -?90/.test(err);
+      const w = v ? +v[1] : null, h = v ? +v[2] : null;
+      ok({ duracao: d ? (+d[1]) * 3600 + (+d[2]) * 60 + parseFloat(d[3]) : null, largura: rot ? h : w, altura: rot ? w : h, audio: /Audio:/.test(err) });
     });
-    pr.on('error', () => ok({}));
+    pr.on('error', () => { clearTimeout(t); ok({}); });
   });
 }
 export async function checarFfmpeg() {
@@ -259,81 +236,52 @@ export async function checarFfmpeg() {
   return new Promise((ok) => { const pr = spawn(bin, ['-version'], { stdio: ['ignore', 'pipe', 'ignore'] }); let o = ''; pr.stdout.on('data', (d) => { o += d; }); pr.on('close', (c) => ok(c === 0 ? `${bin} · ${o.split('\n')[0]}` : null)); pr.on('error', () => ok(null)); });
 }
 export const ML_CLIP = { largura: 1080, altura: 1920, min_s: 10, max_s: 60, max_mb: 280 };
-export async function prepararParaML(arquivo, video = {}) {
-  const bin = await ffmpeg();
-  const i = await info(arquivo, bin);
-  if (!i.duracao || !i.largura) throw new Error('Não consegui ler o vídeo (arquivo corrompido ou formato desconhecido)');
-  const ini = Math.max(0, Math.min(Number(video.trecho?.inicio_s) || 0, i.duracao - 1));
-  const fimPedido = Number(video.trecho?.fim_s) || i.duracao;
-  const dur = Math.max(1, Math.min(fimPedido - ini, i.duracao - ini, ML_CLIP.max_s - 0.5));
-  const saida = arquivo.replace(/\.[^.]+$/, '') + '-ml.mp4';
-  const { largura: W, altura: H } = ML_CLIP;
-  const filtro = `[0:v]scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},boxblur=20:2[fundo];[0:v]scale=${W}:${H}:force_original_aspect_ratio=decrease[frente];[fundo][frente]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p[v]`;
-  const args = ['-hide_banner', '-y', '-ss', String(ini), '-t', String(dur.toFixed(2)), '-i', arquivo, '-filter_complex', filtro, '-map', '[v]', '-map', '0:a?',
-    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-r', '30', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', saida];
-  await rodar(bin, args, 15 * 60_000);
-  const mb = fs.statSync(saida).size / 1024 / 1024;
-  if (mb > ML_CLIP.max_mb) { fs.rmSync(saida, { force: true }); throw new Error(`O vídeo ajustado ficou com ${mb.toFixed(0)} MB (o Mercado Livre aceita até 280 MB)`); }
-  fs.rmSync(arquivo, { force: true });
-  const vertical = Math.abs(i.largura / i.altura - 9 / 16) < 0.02;
-  return {
-    arquivo: saida, mime: 'video/mp4', ext: 'mp4',
-    ajuste: { original: `${i.largura}x${i.altura}, ${Math.round(i.duracao)}s`, final: `${W}x${H} (9:16), ${Math.round(dur)}s, ${mb.toFixed(1)} MB`,
-      cortado: i.duracao > dur + 0.5 ? `trecho de ${Math.round(ini)}s a ${Math.round(ini + dur)}s` : null, fundo_desfocado: !vertical,
-      aviso: dur < ML_CLIP.min_s ? `O vídeo tem só ${Math.round(dur)}s: o Mercado Livre pede no mínimo 10s` : null },
-  };
+export async function conferirModeloML(arquivo, mime) {
+  const mb = fs.statSync(arquivo).size / 1024 / 1024;
+  const i = await info(arquivo, await ffmpeg());
+  const problemas = [];
+  if (!/mp4/.test(mime || '') && !/\.mp4$/i.test(arquivo)) problemas.push('não é MP4');
+  if (mb > ML_CLIP.max_mb) problemas.push(`${mb.toFixed(0)} MB (máximo 280 MB)`);
+  if (i.largura && i.altura && Math.abs(i.largura / i.altura - 9 / 16) > 0.02) problemas.push(`${i.largura}x${i.altura} não é vertical 9:16`);
+  else if (i.altura && i.altura < 1280) problemas.push(`resolução baixa (${i.largura}x${i.altura}; o ideal é 1080x1920)`);
+  if (i.duracao && i.duracao > ML_CLIP.max_s + 0.5) problemas.push(`${Math.round(i.duracao)} s (máximo 60 s)`);
+  if (i.duracao && i.duracao < ML_CLIP.min_s) problemas.push(`${Math.round(i.duracao)} s (mínimo 10 s)`);
+  const lido = !!(i.largura && i.duracao);
+  return { no_modelo: lido && !problemas.length, lido, problemas, final: lido ? `${i.largura}x${i.altura}, ${Math.round(i.duracao)}s, ${mb.toFixed(1)} MB` : `${mb.toFixed(1)} MB (não consegui ler as dimensões)` };
 }
 
 const limpo = (s) => String(s || '').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
 
-// vídeo que já está no Drive (salvo antes do ajuste): baixa do Drive, deixa no modelo do clip do ML, salva e manda o antigo para a lixeira
-export async function ajustarVideoDoDrive({ companyId, video, itemId, k }) {
-  const id = video.drive?.id;
-  if (!id) throw new Error('O vídeo não tem arquivo no Drive');
-  fs.mkdirSync(TMP, { recursive: true });
-  const meta = await (await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?fields=id,name,parents,mimeType&supportsAllDrives=true`)).json().catch(() => ({}));
-  if (!meta.id) throw new Error('Não achei o arquivo no Drive (foi apagado ou a conta não tem acesso)');
-  const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?alt=media&supportsAllDrives=true`);
-  if (!r.ok) throw new Error(`Não consegui baixar o vídeo do Drive (${r.status})`);
-  const orig = path.join(TMP, `drv-${itemId}-${k}-${Date.now()}.${(meta.name || '').split('.').pop() || 'mp4'}`);
-  fs.writeFileSync(orig, Buffer.from(await r.arrayBuffer()));
-  let atual = orig;
-  try {
-    const ml = await prepararParaML(orig, video); atual = ml.arquivo;
-    const nome = `${String(meta.name || 'clip').replace(/\.[^.]+$/, '').replace(/ \(ML 9x16\)$/, '')} (ML 9x16).mp4`;
-    const f = await enviarArquivo(companyId, meta.parents?.[0], nome, ml.mime, ml.arquivo);
-    await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }).catch(() => {});
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, ajuste: ml.ajuste };
-  } finally { fs.rmSync(orig, { force: true }); fs.rmSync(atual, { force: true }); }
-}
-
-// o gestor enviou o arquivo do vídeo (baixado no computador dele): salva na pasta do SKU / Clips
-export async function salvarArquivoDeVideo({ companyId, businessId, sku, video, arquivo, mime, ext }) {
-  let atual = arquivo;
+// salva o arquivo do vídeo (já no modelo do ML, feito pelo agente — ou enviado pelo gestor) na pasta do SKU / Clips.
+// Se o vídeo já tinha arquivo no Drive (versão antiga, fora do modelo), a antiga vai para a lixeira do Drive (recuperável por 30 dias).
+export async function salvarArquivoDeVideo({ companyId, businessId, sku, video, arquivo, mime, ext, conferido }) {
   try {
     await token(companyId);
     const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
-    const ml = await prepararParaML(arquivo, video); atual = ml.arquivo;
-    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')} (ML 9x16).mp4`;
-    const f = await enviarArquivo(companyId, destino, nome, ml.mime, ml.arquivo);
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, enviado_manual: true, ajuste: ml.ajuste };
-  } finally { fs.rmSync(arquivo, { force: true }); fs.rmSync(atual, { force: true }); }
+    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')}${conferido?.no_modelo ? ' (ML 9x16)' : ''}.${ext || 'mp4'}`;
+    const f = await enviarArquivo(companyId, destino, nome, mime || 'video/mp4', arquivo);
+    const antigo = video.drive?.id;
+    if (antigo && antigo !== f.id) await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${antigo}?supportsAllDrives=true`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ trashed: true }) }).catch(() => {});
+    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}` };
+  } finally { fs.rmSync(arquivo, { force: true }); }
 }
 export const TMP_CLIPS = TMP;
 
-// baixa o vídeo e salva na pasta do SKU (subpasta "Clips"); devolve { arquivo, id, link }
-export async function salvarVideoNoDrive({ companyId, businessId, sku, video, itemId, k }) {
-  await token(companyId);
-  const destino = await pastaDoTipo(companyId, businessId, sku, 'Clips');
-  const base = `item${itemId}-v${k}-${Date.now()}`;
-  const v = await baixarVideo(video.url, base);
-  let atual = v.arquivo;
-  try {
-    const ml = await prepararParaML(v.arquivo, video); atual = ml.arquivo;
-    const nome = `${limpo(sku)} - ${limpo(video.tipo || 'video')} - ${limpo(video.titulo || video.dono || 'clip')} (ML 9x16).mp4`;
-    const f = await enviarArquivo(companyId, destino, nome, ml.mime, ml.arquivo);
-    return { arquivo: nome, id: f.id, link: f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`, pasta: `https://drive.google.com/drive/folders/${destino}`, ajuste: ml.ajuste };
-  } finally { fs.rmSync(v.arquivo, { force: true }); fs.rmSync(atual, { force: true }); }
+// ---- foto do envio vinda do Drive: o ML e a Shopee baixam direto do Google, não do nosso servidor ----
+// Deixa o arquivo "qualquer pessoa com o link pode ver" (só leitura; só esse arquivo, nunca a pasta) e devolve o link direto.
+// Sem Drive, foto ainda não salva ou compartilhamento bloqueado pela conta: devolve null (o envio usa o link do sistema).
+export const idDoLinkDrive = (link) => (/\/d\/([\w-]{10,})/.exec(String(link || '')) || /[?&]id=([\w-]{10,})/.exec(String(link || '')) || [])[1] || null;
+export async function linkFotoDoDrive(companyId, fotoId) {
+  const f = await one(`SELECT id, drive_status, drive_link, drive_publico FROM gc_files WHERE id=$1`, [fotoId]).catch(() => null);
+  const id = f?.drive_status === 'salvo' ? idDoLinkDrive(f.drive_link) : null;
+  if (!id) return null;
+  if (!f.drive_publico) {
+    const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${id}/permissions?supportsAllDrives=true`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false }) }).catch(() => null);
+    if (!r?.ok) { const j = await r?.json().catch(() => ({})); console.warn('[drive] não consegui deixar a foto pública', fotoId, j?.error?.message || r?.status); return null; }
+    await pool.query('UPDATE gc_files SET drive_publico=true WHERE id=$1', [fotoId]);
+  }
+  return `https://drive.usercontent.google.com/download?id=${id}&export=view`;
 }
 
 // ---- fotos aprovadas → pasta do SKU / Fotos (uma de cada vez) ----

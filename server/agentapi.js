@@ -12,7 +12,7 @@ import { enc, dec, claudeParaAgente, settings, hasKey } from './gestao.js';
 import { detalheAnuncio } from './relatorios.js';
 import { aplicarTravas, situacao } from './partes.js';
 import { channelPairs, seesPair } from './scope.js';
-import { juntarVideos, etapaClip, situacaoClip, receberArquivoDeVideo } from './clips.js';
+import { juntarVideos, etapaClip, situacaoClip, receberArquivoDeVideo, MODELO_ML } from './clips.js';
 import { LIBERADO_SQL, PRECISA_FICHA, temFicha, fichaDoSku, pedirFichas } from './fichas.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -324,15 +324,19 @@ export function registerAgentApi(app) {
     import('./agents.js').then((m) => m.autoAprovar(it.company_id)).catch(() => {});
     res.json({ ok: true, etapa: stage });
   }));
-  // clips: vídeos aprovados que o servidor não conseguiu baixar — o agente baixa do lado dele e manda o arquivo
+  // clips: vídeos aprovados que o agente precisa baixar, deixar no modelo do clip do ML e mandar o arquivo
+  // (o servidor não baixa nem converte vídeo); inclui os que já estão no Drive fora do modelo
   app.get(`${r}/videos-para-baixar`, wrap(async (req, res) => {
     if (!['clips', 'todas'].includes(req.agent.func)) throw new HttpError(403, 'Só o agente de Clips');
     const cli = parseInt(req.query.cliente, 10) || null;
     const rows = await Q(`SELECT id, business_id, sku, data FROM gc_items WHERE company_id=$1 AND tab='clip' AND stage <> 'descartado' AND data ? 'videos' ${cli ? 'AND business_id=$2' : ''}`, [req.agent.company_id, ...(cli ? [cli] : [])]);
     const out = [];
     for (const it of rows) (it.data.videos || []).forEach((v, k) => {
-      if (['aprovado', 'autorizado'].includes(v.status) && v.drive?.status === 'aguardando_agente')
-        out.push({ item: it.id, cliente_id: it.business_id, sku: it.sku, video: k, url: v.url, tipo: v.tipo, titulo: v.titulo, erro: v.drive.erro, enviar_em: `${r}/itens/${it.id}/videos/${k}/arquivo?cliente_id=${it.business_id}` });
+      const ajustar = v.drive?.status === 'salvo' && !v.drive.ajuste;
+      if (['aprovado', 'autorizado'].includes(v.status) && (v.drive?.status === 'aguardando_agente' || ajustar))
+        out.push({ item: it.id, cliente_id: it.business_id, sku: it.sku, video: k, url: v.url, tipo: v.tipo, titulo: v.titulo, trecho: v.trecho || null,
+          motivo: ajustar ? 'ajustar' : 'baixar', fora_do_modelo: v.drive?.fora_do_modelo || null, erro: v.drive?.erro || null, modelo: MODELO_ML,
+          enviar_em: `${r}/itens/${it.id}/videos/${k}/arquivo?cliente_id=${it.business_id}` });
     });
     res.json(out);
   }));
@@ -346,7 +350,7 @@ export function registerAgentApi(app) {
     if (cli !== Number(it.business_id)) throw new HttpError(409, `cliente_id ${cli} não é o cliente deste item. Nada foi gravado.`);
     if (Number(req.headers['content-length'] || 0) > 400 * 1024 * 1024) throw new HttpError(400, 'Vídeo acima de 400 MB');
     const fonte = mime === 'application/json' ? { url: String(req.body?.url_arquivo || '') } : { stream: req, mime };
-    try { res.json({ ok: true, ...(await receberArquivoDeVideo(it, parseInt(req.params.k, 10), fonte, req.agent.name)) }); }
+    try { res.json({ ok: true, ...(await receberArquivoDeVideo(it, parseInt(req.params.k, 10), fonte, req.agent.name, { doAgente: true })) }); }
     catch (e) { throw new HttpError(e.status || 500, e.message); }
   }));
   // quando o item não precisa ser feito (ex.: o produto já existe no canal)

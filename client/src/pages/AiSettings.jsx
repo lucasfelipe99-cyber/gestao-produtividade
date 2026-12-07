@@ -53,7 +53,7 @@ function GoogleDrive({ isAdmin }) {
 export default function AiSettings() {
   const { isAdmin } = useApp();
   const { data } = useData('/ai/settings');
-  const usage = useData('/ai/usage');
+  const usage = useData('/ai/usage', [], { live: ['gc'] });
   const [f, setF] = useState(null);
   const [testing, setTesting] = useState(false);
   if (!data) return <Loading />;
@@ -150,8 +150,8 @@ export default function AiSettings() {
 
 const FUNC_OPTS = [['avaliacao', 'Avaliar anúncios'], ['ficha', 'Ficha técnica do produto (Grok + Claude)'], ['texto', 'Título e descrição (Grok + Claude)'], ['anuncios', 'Criar anúncio'], ['promocoes', 'Promoções e cupons'], ['ads', 'Ads'], ['fotos', 'Fotos (Grok Imagine)'], ['clips', 'Clips (vídeos do produto)'], ['funil', 'Pesquisa + Funil']];
 function AgentKeys() {
-  const { data } = useData('/agent-keys');
-  const hooks = useData('/agent-webhooks');
+  const { data } = useData('/agent-keys', [], { live: ['gc'] });
+  const hooks = useData('/agent-webhooks', [], { live: ['gc'] });
   const [shown, setShown] = useState(null);
   const [hook, setHook] = useState(null);
   const [guia, setGuia] = useState(null);

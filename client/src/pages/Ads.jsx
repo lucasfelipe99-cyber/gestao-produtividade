@@ -108,12 +108,12 @@ const fileToData = (file) => new Promise((ok, fail) => { const r = new FileReade
 export default function Ads() {
   const { me, isAdmin, businesses, channels } = useApp();
   const people = usePeople();
-  const { data, setData, reload } = useData('/ads');
+  const { data, setData, reload } = useData('/ads', [], { live: ['ads', 'changed'] });
   const [month, setMonth] = useState('');
   const [scope, setScope] = useState(() => LS(`ads.scope.${me.id}`, 'client'));
   useEffect(() => saveLS(`ads.scope.${me.id}`, scope), [scope, me.id]);
-  const sales = useData(`/sales/summary${month ? `?month=${month}` : ''}`);
-  const fichas = useData('/product-sheets');
+  const sales = useData(`/sales/summary${month ? `?month=${month}` : ''}`, [month], { live: ['ads', 'changed'] });
+  const fichas = useData('/product-sheets', [], { live: ['gc', 'ads'] });
   const [ficha, setFicha] = useState(null);
   const biz = 'all'; // o cliente vem do seletor do topo
   const [f, setF] = useState({ channel: '', account: '', resp: '', cls: '', level: '', prio: '', q: '', pending: false, missing: '', curva: '' });
@@ -781,7 +781,7 @@ export function WeightsPanel({ data }) {
 }
 
 export function ImportsLog({ onClose }) {
-  const { data } = useData('/ads/imports');
+  const { data } = useData('/ads/imports', [], { live: ['ads', 'changed'] });
   return (
     <Modal title="Histórico de importações" onClose={onClose} wide>
       {!data ? <Loading /> : !data.length ? <Empty>Nenhuma importação ainda.</Empty> : (
@@ -1017,7 +1017,7 @@ export function ImportSales({ onClose, biz }) {
 
 function AbcSettings() {
   const { isAdmin } = useApp();
-  const { data } = useData('/sales/summary');
+  const { data } = useData('/sales/summary', [], { live: ['ads', 'changed'] });
   const cur = { ...ABC_PADRAO, ...(data?.settings || {}) };
   const [v, setV] = useState(null);
   const val = v || cur;
@@ -1048,7 +1048,7 @@ export function FichaValor({ v, nivel = 0 }) {
   return <span style={{ whiteSpace: 'pre-wrap' }}>{String(v)}</span>;
 }
 export function FichaModal({ r, onClose }) {
-  const { data } = useData(`/product-sheets/${r.business_id}/${encodeURIComponent(String(r.sku || '').trim())}`);
+  const { data } = useData(`/product-sheets/${r.business_id}/${encodeURIComponent(String(r.sku || '').trim())}`, [], { live: ['gc', 'ads'] });
   const pedir = async () => { try { const x = await api('/product-sheets/request', { method: 'POST', body: { ad_ids: [r.id] } }); toast(x.criados ? 'Pedido ao agente Ficha técnica do produto' : 'Já está em produção', 'success'); emitLocal(); } catch (e) { toast(e.message, 'error'); } };
   const f = data?.ficha; const c = f?.conteudo || {};
   const campos = data?.campos || [];

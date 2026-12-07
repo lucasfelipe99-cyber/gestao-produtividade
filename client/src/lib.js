@@ -7,7 +7,7 @@ export const getActiveClient = () => ACTIVE_CLIENT;
 export function setActiveClient(id) {
   ACTIVE_CLIENT = id ? String(id) : '';
   try { localStorage.setItem('cliente.ativo', ACTIVE_CLIENT); } catch { /* */ }
-  listeners.forEach((fn) => fn());
+  listeners.forEach((fn) => fn('local'));
 }
 export async function api(path, { method = 'GET', body } = {}) {
   const headers = {};
@@ -34,14 +34,21 @@ let source;
 export function connectLive() {
   if (source) return;
   source = new EventSource('/api/stream');
-  source.onmessage = () => listeners.forEach((fn) => fn());
+  // o servidor diz o tipo da mudança (gc = agentes, ads = anúncios, …): cada tela só recarrega o que for dela
+  source.onmessage = (e) => { let t = 'changed'; try { t = JSON.parse(e.data).type || 'changed'; } catch { /* */ } listeners.forEach((fn) => fn(t)); };
 }
 export function disconnectLive() { source?.close(); source = null; }
 export function onLive(fn) { listeners.add(fn); return () => listeners.delete(fn); }
-export function emitLocal() { listeners.forEach((fn) => fn()); }
+export function emitLocal() { listeners.forEach((fn) => fn('local')); }
 
-// Busca dados e refaz automaticamente quando algo muda no servidor
-export function useData(path, deps = []) {
+// Busca dados e refaz automaticamente quando algo muda no servidor.
+// live: lista de tipos de mudança que fazem esta busca recarregar (ex.: ['gc']). Sem ela, recarrega em qualquer mudança,
+// menos as dos agentes (gc) e dos anúncios (ads), que são muitas e pesadas: só as telas que mostram isso pedem.
+// Mudanças feitas nesta tela (emitLocal) e a troca de cliente sempre recarregam.
+const IGNORA_POR_PADRAO = ['gc', 'ads'];
+export function useData(path, deps = [], { live } = {}) {
+  const liveRef = useRef(live);
+  liveRef.current = live;
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -57,7 +64,11 @@ export function useData(path, deps = []) {
   useEffect(() => { setLoading(true); load(); }, [path, ...deps]); // eslint-disable-line
   useEffect(() => {
     let t;
-    const off = onLive(() => { clearTimeout(t); t = setTimeout(load, 250); });
+    const off = onLive((tipo) => {
+      const l = liveRef.current;
+      if (tipo && tipo !== 'local' && (l ? !l.includes(tipo) : IGNORA_POR_PADRAO.includes(tipo))) return;
+      clearTimeout(t); t = setTimeout(load, 250);
+    });
     return () => { off(); clearTimeout(t); };
   }, [load]);
   return { data, error, loading, reload: load, setData };

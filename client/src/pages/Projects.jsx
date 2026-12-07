@@ -151,8 +151,8 @@ export function ProjectDetail() {
   const { me, isAdmin, channels } = useApp();
   const people = usePeople();
   const { data: p, reload } = useData(`/projects/${id}`);
-  const ads = useData('/ads');
-  const sales = useData('/sales/summary');
+  const ads = useData('/ads', [], { live: ['ads'] });
+  const sales = useData('/sales/summary', [], { live: ['ads', 'changed'] });
   const [linking, setLinking] = useState(false);
   const [newStage, setNewStage] = useState('');
   const [view, setView] = useState(() => { try { return localStorage.getItem(`pj.view.${me.id}`) || 'lista'; } catch { return 'lista'; } });

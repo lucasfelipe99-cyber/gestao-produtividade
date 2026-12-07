@@ -4,7 +4,7 @@ import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
 import { channelPairs, seesPair } from './scope.js';
-import { criarEnvio, enviarFila, aprovarEnvio, reprovarEnvio, prepararEnvio } from './envio.js';
+import { criarEnvio, enviarAgora, aprovarEnvio, reprovarEnvio, prepararEnvio, situacaoFilaEnvio } from './envio.js';
 import { avisarAgente } from './agentapi.js';
 import { partesPropostas, aplicarTravas, situacao, nomeParte, temPartes } from './partes.js';
 import { salvarFicha, LIBERADO_SQL, TEM_FICHA_SQL, PRECISA_FICHA, pedirFichasFaltantes, garantirFichaPlataforma } from './fichas.js';
@@ -249,7 +249,7 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
         set.data = { ...it.data, motivo_reprova: ok ? null : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
       } else throw new HttpError(400, 'Este item não está aguardando aprovação');
     } else if (it.tab === 'clip') {
-      // um vídeo por vez: aprovado → o sistema baixa e salva no Drive do cliente; recusado → o agente acha outro
+      // um vídeo por vez: aprovado → o agente baixa e ajusta, o sistema salva no Drive do cliente; recusado → o agente acha outro
       const k = Number(req.body?.video);
       const vids = [...(it.data?.videos || [])];
       if (!Number.isInteger(k) || !vids[k]) throw new HttpError(400, 'Escolha o vídeo');
@@ -258,7 +258,7 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
       const data = { ...it.data, videos: vids };
       const s = situacaoClip(data);
       set.data = data; set.stage = etapaClip(data);
-      what = ok ? `Vídeo aprovado (${motivo}) — o sistema vai baixar e salvar no Drive: ${vids[k].url}` : `Vídeo recusado: ${motivo || 'sem motivo'} — ${vids[k].url}`;
+      what = ok ? `Vídeo aprovado (${motivo}) — o agente baixa, deixa no modelo do clip do ML e o sistema salva no Drive: ${vids[k].url}` : `Vídeo recusado: ${motivo || 'sem motivo'} — ${vids[k].url}`;
       if (set.stage === 'pesquisa') { what += ` · o agente procura mais ${s.faltam}`; avisarAgente(it.company_id, 'clips', { videos_recusados: 1, faltam: s.faltam, cliente_id: it.business_id, item: it.id }).catch(() => {}); }
       if (set.stage === 'aprovado') { what += ` · ${s.aprovados} vídeo(s) aprovados: produto concluído`; set.decided_by = u.id || null; }
       if (set.stage === 'descartado') what += ` · limite de sugestões atingido sem nenhum vídeo aprovado`;
@@ -508,17 +508,46 @@ export function registerAgents(app, { requireTab }) {
   const T = requireTab('contas');
   const done = (u) => broadcast(u.company_id, { type: 'gc' });
 
-  app.get('/api/agents/items', T, wrap(async (req, res) => {
-    const u = req.user;
-    const tab = String(req.query.tab || '');
-    const pairs = await channelPairs(u);
-    const cv = await curvaDosItens(u.company_id);
-    const rows = await Q(`SELECT i.*, b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title,
+  // listas dos agentes: duas formas da MESMA consulta.
+  //  - lista (GET /api/agents/items?tab=…): sem o histórico e sem as partes pesadas do JSON (rodadas do Claude/Grok,
+  //    versões anteriores, rascunho completo…) — só o que as colunas mostram, com contadores no lugar das listas;
+  //  - item completo (GET /api/agents/items/:id): tudo, ao abrir o detalhe. Nada é apagado do banco.
+  const LEVES_SQL = `i.data - 'revisoes' - 'execucoes_claude' - 'versoes_anteriores' - 'ultima_tentativa' - 'resultado' - 'contexto' - 'ficha_atual' - 'campos' - 'tentativas'`;
+  const itensDosAgentes = (u, { tab, id, completo }) => Q(`SELECT i.id, i.company_id, i.tab, i.kind, i.business_id, i.channel_id, i.ad_id, i.sku, i.title, i.stage, i.created_by, i.decided_by, i.decided_at,
+        i.locked_until, i.note, i.attempts, i.live_at, i.created_at, i.updated_at, ${completo ? 'i.data, i.history' : `${LEVES_SQL} AS data, jsonb_array_length(coalesce(i.history, '[]'::jsonb)) AS n_hist,
+        jsonb_build_object('n_revisoes', jsonb_array_length(coalesce(i.data->'revisoes', '[]'::jsonb)), 'n_versoes_anteriores', jsonb_array_length(coalesce(i.data->'versoes_anteriores', '[]'::jsonb))) AS contagens`},
+        b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title,
         d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
-      WHERE i.company_id=$1 AND i.tab=$2 AND i.stage <> 'descartado' ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, tab]);
+      WHERE i.company_id=$1 AND ${id ? 'i.id=$2' : `i.tab=$2 AND i.stage <> 'descartado'`} ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, id || tab]);
+  // tira do JSON da lista o que só o detalhe usa (o valor de cada parte e o texto completo do rascunho/envio)
+  const enxugar = (r) => {
+    const d = { ...(r.data || {}), ...(r.contagens || {}) };
+    if (d.draft && typeof d.draft === 'object') d.draft = { titulo: d.draft.titulo ?? null };
+    if (d.partes && typeof d.partes === 'object') d.partes = Object.fromEntries(Object.entries(d.partes).map(([k, p]) => [k, { s: p?.s, por: p?.por, em: p?.em }]));
+    if (d.envio_partes && typeof d.envio_partes === 'object') d.envio_partes = Object.fromEntries(Object.keys(d.envio_partes).map((k) => [k, true]));
+    if (d.envio && typeof d.envio === 'object') { const { aplicado, ...e } = d.envio; d.envio = e; }
+    if (d.ficha && typeof d.ficha === 'object' && r.tab !== 'envio') { d.n_campos_ficha = Array.isArray(d.ficha) ? d.ficha.length : Object.keys(d.ficha).length; delete d.ficha; }
+    if (d.parecer_grok && typeof d.parecer_grok === 'object') d.parecer_grok = { aprovado: d.parecer_grok.aprovado, nota: d.parecer_grok.nota, n_problemas: (d.parecer_grok.problemas || []).length };
+    const { contagens, ...resto } = r;
+    return { ...resto, data: d, enxuto: true };
+  };
+  const extras = (r, cv) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
+    ...(r.tab === 'envio' ? { fila_envio: situacaoFilaEnvio(r.id) } : {}) });
+  app.get('/api/agents/items', T, wrap(async (req, res) => {
+    const u = req.user;
+    const pairs = await channelPairs(u);
+    const cv = await curvaDosItens(u.company_id);
+    const rows = await itensDosAgentes(u, { tab: String(req.query.tab || '') });
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
-      .map((r) => ({ ...r, curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}) })));
+      .map((r) => enxugar({ ...r, ...extras(r, cv) })));
+  }));
+  app.get('/api/agents/items/:id', T, wrap(async (req, res) => {
+    const u = req.user;
+    const r = (await itensDosAgentes(u, { id: int(req.params.id), completo: true }))[0];
+    const pairs = await channelPairs(u);
+    if (!r || !(seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))) throw new HttpError(404, 'Item não encontrado');
+    res.json({ ...r, ...extras(r, await curvaDosItens(u.company_id)) });
   }));
 
   const loadVisible = async (u, id) => {
@@ -550,7 +579,7 @@ export function registerAgents(app, { requireTab }) {
     if (it.tab !== 'clip' || !v) throw new HttpError(404, 'Vídeo não encontrado');
     if (v.drive?.status !== 'salvo') throw new HttpError(409, 'O vídeo ainda não está no Drive');
     if (v.drive?.ajuste) return res.json({ ok: true, ja_no_modelo: true });
-    enfileirarAjuste(it.id, parseInt(req.params.k, 10)); res.json({ ok: true });
+    await enfileirarAjuste(it.id, parseInt(req.params.k, 10)); res.json({ ok: true, pedido_ao_agente: true });
   }));
   app.post('/api/agents/clips/ml-todos', T, wrap(async (req, res) => {
     const u = req.user;
@@ -560,7 +589,7 @@ export function registerAgents(app, { requireTab }) {
     for (const it of rows) {
       if (req.body?.cliente && it.business_id !== Number(req.body.cliente)) continue;
       if (!seesPair(pairs, u, it.business_id, it.channel_id) && pairs) continue;
-      (it.data.videos || []).forEach((v, k) => { if (v.drive?.status === 'salvo' && !v.drive.ajuste) { enfileirarAjuste(it.id, k); n++; } });
+      for (const [k, v] of (it.data.videos || []).entries()) if (v.drive?.status === 'salvo' && !v.drive.ajuste && await enfileirarAjuste(it.id, k)) n++;
     }
     res.json({ ok: true, na_fila: n });
   }));
@@ -570,7 +599,7 @@ export function registerAgents(app, { requireTab }) {
     const v = it.data?.videos?.[k];
     if (it.tab !== 'clip' || !v) throw new HttpError(404, 'Vídeo não encontrado');
     if (!['aprovado', 'autorizado'].includes(v.status)) throw new HttpError(409, 'Só vídeo aprovado vai para o Drive');
-    enfileirarDrive(it.id, k); res.json({ ok: true });
+    await enfileirarDrive(it.id, k); res.json({ ok: true, pedido_ao_agente: true });
   }));
 
   // tentar novamente: devolve o item ao agente para refazer do zero (o que já foi aprovado continua travado; a versão anterior fica guardada)
@@ -620,7 +649,7 @@ export function registerAgents(app, { requireTab }) {
   // envio para a plataforma agora (sem esperar as 18h) — respeita a trava de 7 dias
   app.post('/api/agents/envio-agora', T, wrap(async (req, res) => {
     if (req.user.role !== 'admin') throw new HttpError(403, 'Só administradores');
-    res.json({ ok: true, ...(await enviarFila(req.user.company_id, req.user.name)) });
+    res.json({ ok: true, ...(await enviarAgora(req.user.company_id, req.user.name)) });
   }));
   // aprovar / recusar o envio de um anúncio (depois de ver a prévia do que muda) e refazer a prévia
   app.post('/api/agents/envios/:id/aprovar', T, wrap(async (req, res) => {

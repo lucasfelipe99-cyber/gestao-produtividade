@@ -119,7 +119,7 @@ function DescCell({ value, onSave }) {
 const ACC_KEY = (c, a) => (a ? `a${a}` : `c${c}`);
 const accOf = (k) => (k[0] === 'a' ? Number(k.slice(1)) : undefined);
 export function ProductsPage() {
-  const { data } = useData('/ads');
+  const { data } = useData('/ads', [], { live: ['ads', 'changed'] });
   const { businesses, channels } = useApp();
   const [bSel, setB] = useState(() => { try { return localStorage.getItem('prod.biz') || ''; } catch { return ''; } });
   const [byAcc, setByAcc] = useState(false);

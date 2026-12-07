@@ -2197,7 +2197,7 @@ registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./envio.js').then((m) => setTimeout(() => m.unificarEnvios().then((n) => n && console.log(`[envio] ${n} anúncio(s) com envios juntados numa versão só`)).catch((e) => console.error('[envio]', e.message)), 20_000)).catch(() => {});
-import('./drive.js').then((m) => m.checarFfmpeg().then((v) => console.log(`[clips] conversor de vídeo: ${v || 'NÃO ENCONTRADO'}`))).catch(() => {});
+import('./drive.js').then((m) => m.checarFfmpeg().then((v) => console.log(`[clips] leitor de vídeo (só confere o formato; quem converte é o agente): ${v || 'NÃO ENCONTRADO'}`))).catch(() => {});
 import('./drive.js').then((m) => setTimeout(() => m.retomarFotos().catch((e) => console.error('[fotos drive]', e.message)), 40_000)).catch(() => {});
 registerAgentKeys(app, { adminOnly });
 registerDrive(app, { adminOnly, wrap });

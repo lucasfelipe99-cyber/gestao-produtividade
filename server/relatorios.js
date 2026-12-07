@@ -163,7 +163,13 @@ export async function enviarAnuncioDeVerdade(base, dados) {
   if (!COM_API.includes(acc.rv_canal)) return { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir fica manual' };
   if (!base.ad_code) return { ok: false, erro: 'Anúncio novo: a criação pela API ainda não está ligada (só alteração de anúncio existente)' };
   const d = { ...dados };
-  if (Array.isArray(d.fotos)) d.fotos = d.fotos.map((f) => (typeof f === 'number' ? linkPublicoFoto(f) : f));
+  if (Array.isArray(d.fotos)) {
+    // fotos aprovadas: link do Drive (a plataforma baixa do Google); sem Drive, o link assinado do sistema
+    const { linkFotoDoDrive } = await import('./drive.js');
+    const fotos = [];
+    for (const f of d.fotos) fotos.push(typeof f === 'number' ? ((await linkFotoDoDrive(base.company_id, f).catch(() => null)) || linkPublicoFoto(f)) : f);
+    d.fotos = fotos;
+  }
   try {
     const r = await rv('POST', '/anuncios/enviar', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal: acc.rv_canal, item_id: base.ad_code, dados: d, confirmar: true }, 300000);
     return { teste: false, em: new Date().toISOString(), ok: !!r.ok, erro: r.erro || null, aplicado: r.aplicado || [], mudaria: (r.aplicado || []).map((x) => ({ campo: x.campo, de: x.de, para: x.para, ok: x.ok, erro: x.erro })), avisos: r.avisos || [], link: r.link || null };

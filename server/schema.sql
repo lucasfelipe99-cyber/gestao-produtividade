@@ -1076,3 +1076,6 @@ ALTER TABLE businesses ADD COLUMN IF NOT EXISTS drive_folder_id TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_status TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_link TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_erro TEXT;
+
+-- v56: fotos do envio saem do Drive (link público só para leitura) em vez de saírem do servidor
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_publico BOOLEAN NOT NULL DEFAULT false;

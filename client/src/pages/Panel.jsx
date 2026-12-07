@@ -118,8 +118,8 @@ export default function PanelRoute() {
 function ClientResumo() {
   const { me, channels, businesses } = useApp();
   const seeAds = canTab(me, 'anuncios'), seeProj = canTab(me, 'projetos');
-  const adsD = useData(seeAds ? '/ads' : null);
-  const sales = useData(seeAds ? '/sales/summary' : null);
+  const adsD = useData(seeAds ? '/ads' : null, [], { live: ['ads'] });
+  const sales = useData(seeAds ? '/sales/summary' : null, [], { live: ['ads', 'changed'] });
   const projects = useData(seeProj ? '/projects' : null);
   const ad = useMemo(() => {
     const d = adsD.data; if (!d?.ads) return null;
@@ -161,8 +161,8 @@ function Panel() {
   const { me, channels, isAdmin } = useApp();
   const { data } = useData('/manager-panel');
   const seeAds = canTab(me, 'anuncios');
-  const adsD = useData(seeAds ? '/ads' : null);
-  const sales = useData(seeAds ? '/sales/summary' : null);
+  const adsD = useData(seeAds ? '/ads' : null, [], { live: ['ads'] });
+  const sales = useData(seeAds ? '/sales/summary' : null, [], { live: ['ads', 'changed'] });
 
   // métricas de anúncios por cliente (mesma regra da planilha de Anúncios)
   const adStats = useMemo(() => {

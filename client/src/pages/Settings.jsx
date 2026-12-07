@@ -11,7 +11,7 @@ import Integracoes from './Integracoes.jsx';
 import AiSettings from './AiSettings.jsx';
 
 export default function Settings() {
-  const { data } = useData('/ads');
+  const { data } = useData('/ads', [], { live: ['ads', 'changed'] });
   const people = usePeople();
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('aba') || 'importacoes');
   return (

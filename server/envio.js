@@ -94,10 +94,51 @@ export async function aprovarEnvio(itemId, quem) {
   const it = (await Q(`SELECT id, company_id, data FROM gc_items WHERE id=$1 AND tab='envio' AND stage='na_fila'`, [itemId]))[0];
   if (!it) return false;
   await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1',
-    [it.id, JSON.stringify({ aprovado_envio: { por: quem, em: new Date().toISOString() } }), hist(quem, 'Aprovou o envio para a plataforma (viu a prévia do que muda)')]);
+    [it.id, JSON.stringify({ aprovado_envio: { por: quem, em: new Date().toISOString() }, tentativas_envio: 0 }), hist(quem, 'Aprovou o envio para a plataforma (viu a prévia do que muda)')]);
   broadcast(it.company_id, { type: 'gc' });
-  await enviarFila(it.company_id, quem, [it.id]); // aprovou, sobe na hora (se o anúncio não estiver na trava de 7 dias)
+  enfileirarEnvio(it.company_id, it.id, quem); // aprovou: entra na fila de envio (um anúncio por vez); não espera subir
   return true;
+}
+
+// ---- FILA DE ENVIO: um anúncio por vez, na ordem em que foi aprovado ----
+// Aprovar, "Enviar agora" e o tick só colocam na fila; quem sobe é este laço, sempre um de cada vez.
+// A fila fica na memória: se o servidor reiniciar, o tick põe de volta o que está aprovado e não subiu.
+const filaEnvio = []; let subindoAgora = null; let rodandoEnvio = false;
+export function situacaoFilaEnvio(id) {
+  if (subindoAgora === id) return { subindo: true, posicao: 0, na_fila: filaEnvio.length };
+  const i = filaEnvio.findIndex((x) => x.id === id);
+  return i < 0 ? null : { subindo: false, posicao: i + 1 + (subindoAgora ? 1 : 0), na_fila: filaEnvio.length + (subindoAgora ? 1 : 0) };
+}
+export function enfileirarEnvio(companyId, id, quem = 'Sistema') {
+  if (subindoAgora === id || filaEnvio.some((x) => x.id === id)) return false;
+  filaEnvio.push({ companyId, id, quem });
+  broadcast(companyId, { type: 'gc' });
+  if (!rodandoEnvio) rodarFilaEnvio();
+  return true;
+}
+async function rodarFilaEnvio() {
+  rodandoEnvio = true;
+  try {
+    while (filaEnvio.length) {
+      const x = filaEnvio.shift();
+      subindoAgora = x.id; broadcast(x.companyId, { type: 'gc' });
+      try { await enviarFila(x.companyId, x.quem, [x.id]); } catch (e) { console.error('[envio] item', x.id, e.message); }
+      subindoAgora = null; broadcast(x.companyId, { type: 'gc' });
+    }
+  } finally { rodandoEnvio = false; subindoAgora = null; }
+}
+// o que está aprovado e pode subir agora (fora da trava; quem falhou espera 1 h antes de tentar de novo, a não ser que forceAgora)
+async function aprovadosParaSubir(companyId, forcarAgora = false) {
+  return Q(`SELECT i.id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id
+    WHERE i.company_id=$1 AND i.tab='envio' AND i.stage='na_fila' AND coalesce(i.data->>'aprovado_envio','') <> ''
+      AND (a.agent_lock_until IS NULL OR a.agent_lock_until <= (now() AT TIME ZONE 'America/Sao_Paulo')::date)
+      ${forcarAgora ? '' : `AND (i.data->>'erro_envio_em' IS NULL OR (i.data->>'erro_envio_em')::timestamptz < now() - interval '1 hour') AND coalesce((i.data->>'tentativas_envio')::int, 0) < 3`}
+    ORDER BY (i.data->'aprovado_envio'->>'em') NULLS LAST, i.id`, [companyId]);
+}
+export async function enviarAgora(companyId, quem) {
+  const ids = await aprovadosParaSubir(companyId, true);
+  let entraram = 0; for (const r of ids) if (enfileirarEnvio(companyId, r.id, quem)) entraram++;
+  return { na_fila: entraram };
 }
 export async function reprovarEnvio(itemId, quem, motivo) {
   const it = (await Q(`SELECT id, company_id FROM gc_items WHERE id=$1 AND tab='envio' AND stage='na_fila'`, [itemId]))[0];
@@ -133,8 +174,11 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
       const base = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [principal.id]))[0];
       envio = await enviarAnuncioDeVerdade(base, partes);
       real = !!envio.ok;
-      if (!envio.ok) { // não subiu: continua na fila, com o erro à vista
-        for (const it of lista) await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ erro_envio: envio.erro, erro_envio_em: new Date().toISOString() }), hist(quem, `Não subiu na plataforma: ${envio.erro}`)]);
+      if (!envio.ok) { // não subiu (ou subiu em parte): continua na fila, com o motivo de cada campo à vista
+        const falhas = (envio.mudaria || []).filter((m) => m.ok === false).map((m) => `${m.campo}: ${m.erro || 'recusado'}`);
+        const subiram = (envio.mudaria || []).filter((m) => m.ok !== false).map((m) => m.campo);
+        const motivo = envio.erro || (falhas.length ? falhas.join(' · ') : 'a plataforma não aceitou, sem motivo informado') + (subiram.length ? ` (subiu: ${subiram.join(', ')})` : '');
+        for (const it of lista) await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ erro_envio: motivo, erro_envio_em: new Date().toISOString(), ultima_tentativa: envio, tentativas_envio: (Number(it.data?.tentativas_envio) || 0) + 1 }), hist(quem, `Não subiu na plataforma: ${motivo}`)]);
         continue;
       }
     } else envio = await simulateItem(principal.id);
@@ -144,7 +188,7 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
         [it.id, JSON.stringify({ envio, enviado_em: new Date().toISOString(), real, junto_com: lista.length > 1 ? lista.map((x) => x.id) : undefined }),
           hist(quem, `${real ? 'Enviado' : 'Envio em teste (nada mudou na plataforma)'}: ${Object.keys(it.data?.envio_partes || {}).map((k) => NOME_PARTE[k] || k).join(', ')}${ad.ad_id && real ? ` — anúncio travado até ${ate.split('-').reverse().join('/')}` : ''}`)]);
     }
-    if (ad.ad_id && real) await pool.query('UPDATE ads SET agent_lock_until=$2 WHERE id=$1', [ad.ad_id, ate]); // em modo teste nada mudou: não trava
+    if (ad.ad_id && real) { await pool.query('UPDATE ads SET agent_lock_until=$2 WHERE id=$1', [ad.ad_id, ate]); broadcast(companyId, { type: 'ads' }); } // em modo teste nada mudou: não trava
     enviados += lista.length;
   }
   if (enviados || travados) broadcast(companyId, { type: 'gc' });
@@ -154,7 +198,9 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
 // aprovado sobe na hora; este tick (a cada 10 min) sobe o que estava aprovado esperando a trava de 7 dias acabar
 export async function envioDiarioTick() {
   for (const c of await Q(`SELECT DISTINCT company_id FROM gc_items WHERE tab='envio' AND stage='na_fila' AND coalesce(data->>'aprovado_envio', '') <> ''`)) {
-    try { const r = await enviarFila(c.company_id, 'Sistema (fim da trava de 7 dias)'); if (r.enviados) console.log(`[envio] empresa ${c.company_id}: ${r.enviados} enviado(s), ${r.travados} ainda na trava`); }
-    catch (e) { console.error('[envio]', e.message); }
+    try {
+      let n = 0; for (const r of await aprovadosParaSubir(c.company_id)) if (enfileirarEnvio(c.company_id, r.id, 'Sistema (fila de envio)')) n++;
+      if (n) console.log(`[envio] empresa ${c.company_id}: ${n} anúncio(s) entraram na fila de envio`);
+    } catch (e) { console.error('[envio]', e.message); }
   }
 }
