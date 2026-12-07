@@ -81,10 +81,14 @@ export async function syncAccount(acc) {
   }
   // o que sumiu da plataforma fica marcado (não é apagado)
   await pool.query('UPDATE platform_listings SET removed_at=now() WHERE account_id=$1 AND removed_at IS NULL AND NOT (item_id = ANY($2::text[]))', [acc.id, seen]);
+  // a lista da plataforma também é o cadastro dos anúncios (ID, título, link, SKU); as vendas continuam vindo do Dashboard
+  const { cadastrarDaApi } = await import('./cadastro.js');
+  const cad = await cadastrarDaApi(acc, j.itens || []).catch((e) => { console.error('[cadastro pela API]', e.message); return null; });
+  if (cad && (cad.novos || cad.sku_corrigido || cad.sku_diferente)) console.log(`[cadastro pela API] conta ${acc.id}: ${cad.novos} novo(s), ${cad.atualizados} atualizado(s), ${cad.sku_corrigido} SKU corrigido(s), ${cad.sku_diferente} SKU diferente(s) para conferir`);
   const { statusDaLista } = await import('./status.js');
   await statusDaLista(acc.id, j.itens || []).catch((e) => console.error('[status anúncios]', e.message));
   await pool.query('UPDATE mkt_accounts SET rv_sync_at=now(), rv_sync_error=NULL, rv_count=$2 WHERE id=$1', [acc.id, seen.length]);
-  return { ok: true, total: seen.length };
+  return { ok: true, total: seen.length, cadastro: cad };
 }
 
 export async function syncCompany(companyId, accountId) {

@@ -1085,3 +1085,8 @@ ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status TEXT;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_raw TEXT;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_sub JSONB;
 ALTER TABLE ads ADD COLUMN IF NOT EXISTS plat_status_at TIMESTAMPTZ;
+
+-- v58: cadastro dos anúncios pela API das plataformas — SKU que a plataforma informa (para comparar) e SKU corrigido à mão
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS sku_api TEXT;
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS sku_manual BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE ads ADD COLUMN IF NOT EXISTS origem TEXT;

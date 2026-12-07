@@ -165,7 +165,7 @@ export function registerAds(app, { requireTab }) {
     return a;
   };
   const AD_COLS = `a.id, a.business_id, a.channel_id, a.account_id, a.ad_code, a.link, a.sku, a.title, a.classification, a.checks, a.responsible_id,
-    a.notes, a.extra, a.created_at, a.updated_at, a.updated_by, a.legacy->>'curva' AS legacy_curva, a.plat_status, a.plat_status_raw, a.plat_status_at`;
+    a.notes, a.extra, a.created_at, a.updated_at, a.updated_by, a.legacy->>'curva' AS legacy_curva, a.plat_status, a.plat_status_raw, a.plat_status_at, a.sku_api, a.sku_manual, a.origem`;
 
   // tudo que a planilha precisa
   app.get('/api/ads', T, wrap(async (req, res) => {
@@ -217,7 +217,7 @@ export function registerAds(app, { requireTab }) {
       put('ad_code', code); put('link', isUrl(raw) ? raw : (code === ad.ad_code ? ad.link : null));
       if (raw) { put('link_by', u.id); set.push('link_at=now()'); }
     }
-    if ('sku' in b) put('sku', txt(b.sku, 120));
+    if ('sku' in b) { put('sku', txt(b.sku, 120)); set.push('sku_manual=true'); } // corrigido à mão: a leitura da API não troca mais
     if ('title' in b) put('title', txt(b.title, 500));
     if ('notes' in b) put('notes', txt(b.notes, 4000));
     if ('classification' in b) { if (!CLASSES.includes(b.classification)) throw new HttpError(400, 'Classificação inválida'); put('classification', b.classification); }
@@ -750,8 +750,8 @@ export function registerAds(app, { requireTab }) {
       if (b.create_missing !== false) {
         for (const m of p.unmatched) {
           const accountId = accOf.get(`${m.channel_id}|${m.source}`);
-          const id = (await db.query(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, sku, title, created_by, updated_by, legacy, responsible_id)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,'{"import":true,"from":"vendas"}'::jsonb,(SELECT ad_user_id FROM client_channel_owners WHERE business_id=$2 AND channel_id=$3)) RETURNING id`,
+          const id = (await db.query(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, sku, title, created_by, updated_by, origem, legacy, responsible_id)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,'vendas','{"import":true,"from":"vendas"}'::jsonb,(SELECT ad_user_id FROM client_channel_owners WHERE business_id=$2 AND channel_id=$3)) RETURNING id`,
             [u.company_id, p.businessId, m.channel_id, accountId, normCode(m.code), m.sku, m.title, u.id])).rows[0].id;
           for (const a of p.agg.values()) if (a.ch === m.channel_id && a.acc === m.source && a.code === m.code) a.ad_id = id;
           created++;

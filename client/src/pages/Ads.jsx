@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import StatusAnuncio from '../components/StatusAnuncio.jsx';
+// SKU que a plataforma informa e que é diferente do daqui (não é trocado sozinho)
+const nrm = (x) => String(x || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
+const skuDiferente = (r) => !!r.sku_api && !!nrm(r.sku_api) && nrm(r.sku_api) !== nrm(r.sku) && !['sku', 'semsku'].includes(nrm(r.sku_api));
 import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
 import { Icon, Avatar, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
@@ -472,7 +475,9 @@ const Row = React.memo(function Row({ r, cols, stick, lastSticky, ctx, people, m
             : <span className="ellip muted">{ctx.acc.get(r.account_id)?.name}</span>);
           case 'sku': return cell(k, w, <span className="sku-cell"><TextCell value={r.sku} onSave={(v) => patch(r, { sku: v })} mono placeholder="SKU" />
             {isNew(r.sku_info?.created_at) && <span className="novo-tag" title="SKU adicionado nos últimos 7 dias">NOVO</span>}
-            {r.sku_info?.drive_link && <a className="drive-ic" href={r.sku_info.drive_link} target="_blank" rel="noreferrer" title="Pasta do Drive (fotos e vídeos)">📁</a>}</span>);
+            {r.sku_info?.drive_link && <a className="drive-ic" href={r.sku_info.drive_link} target="_blank" rel="noreferrer" title="Pasta do Drive (fotos e vídeos)">📁</a>}
+            {skuDiferente(r) && <button className="link small warn" title={`A plataforma informa o SKU "${r.sku_api}". O SKU daqui não foi trocado sozinho porque a ficha do produto e os agentes usam o SKU.${r.sku_manual ? ' (SKU corrigido à mão)' : ''} Clique para usar o da plataforma.`}
+              onClick={() => { if (confirm(`Trocar o SKU "${r.sku || ''}" pelo da plataforma "${r.sku_api}"? A ficha do produto passa a ser a do SKU novo.`)) patch(r, { sku: r.sku_api }); }}>⚠ plataforma: {r.sku_api}</button>}</span>);
           case 'ad': return cell(k, w, <AdCell r={r} patch={patch} />, !r.ad_code ? 'miss' : '');
           case 'fichaprod': { const fi = ctx.fichaDe(r); return cell(k, w, !r.sku ? <span className="muted small">sem SKU</span>
             : <button className={'ficha-btn ' + (fi.pronta ? 'ok' : fi.aberta ? 'and' : '')} onClick={() => ctx.abrirFicha(r)} title="Ficha do produto (a mesma para todos os anúncios deste SKU)">

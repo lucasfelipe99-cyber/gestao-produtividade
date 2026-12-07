@@ -68,7 +68,16 @@ export async function scanCompany(companyId) {
       [companyId, tab, kind, a.business_id, a.channel_id, a.id || null, a.sku || null, title || a.title || a.sku || '', stage, JSON.stringify(data || {}), hist('Sistema', 'Entrou na fila: ' + kind)]);
     created++; novos[tab] = (novos[tab] || 0) + 1;
   };
+  // prioridade: quem vende primeiro (maior faturamento em 30 dias). Anúncio sem venda (sem curva) só entra quando a fila
+  // dos agentes está folgada — o cadastro pela API traz todos os anúncios da conta, inclusive os parados.
+  const fat30 = new Map((await adMetrics(companyId)).map((r) => [r.ad_id, r.fat || 0]));
+  ads.sort((x, y) => (fat30.get(y.id) || 0) - (fat30.get(x.id) || 0));
+  const fila = (await one(`SELECT count(*)::int AS n FROM gc_items WHERE company_id=$1 AND tab = ANY('{texto,foto,clip,promo,anuncio}'::text[]) AND stage <> ALL($2::text[])`, [companyId, FINAL]))?.n || 0;
+  let folgaSemVenda = Math.max(0, Math.min(30, 60 - fila));
+  const podeSemVenda = (a) => (fat30.get(a.id) || 0) > 0 || folgaSemVenda > 0;
   for (const a of ads) {
+    if (!podeSemVenda(a)) continue;
+    const antes = created;
     // anúncio sem ID (ou "no ar" pendente no checklist) → criar o anúncio
     if (!a.ad_code) await add('anuncio', 'criar', a, 'a_escrever', {}, null);
     // título, descrição, ficha técnica ou categoria pendentes → o Claude reescreve o anúncio
@@ -86,6 +95,7 @@ export async function scanCompany(companyId) {
     if (a.ad_code && pending(a, 'video')) await add('clip', 'clip', a, 'pesquisa', {}, null);
     // promoção ou cupom pendentes → o app calcula a margem e o Grok escolhe
     if (a.ad_code && (pending(a, 'promocao') || pending(a, 'cupom'))) await add('promo', 'promocao', a, 'calcular', { faltam: ['promocao', 'cupom'].filter((k) => pending(a, k)) }, null);
+    if (!(fat30.get(a.id) > 0)) folgaSemVenda -= created - antes;
   }
   // o que está na plataforma (lido pelo Relatório de Vendas): avaliação automática do anúncio real
   const plat = await Q(`SELECT l.*, a.id AS ad_id FROM platform_listings l
@@ -93,9 +103,11 @@ export async function scanCompany(companyId) {
     WHERE l.company_id=$1 AND l.removed_at IS NULL`, [companyId]);
   const adById0 = new Map(ads.map((a) => [a.id, a]));
   for (const l of plat) {
-    const a = l.ad_id && adById0.get(l.ad_id); if (!a) continue;
+    const a = l.ad_id && adById0.get(l.ad_id); if (!a || !podeSemVenda(a)) continue;
+    const antes = created;
     if (l.photos < 6) await add('foto', 'fotos', a, 'roteiro', { faltam: PHOTO.slice(Math.max(0, l.photos)).map(([k, lb]) => ({ k, l: lb })), plataforma: { fotos: l.photos } }, null);
     if (!l.has_video) await add('clip', 'clip', a, 'pesquisa', { plataforma: { video: false } }, null);
+    if (!(fat30.get(a.id) > 0)) folgaSemVenda -= created - antes;
   }
   // produtos que estão no ar num canal e não existem em outro (Produtos por canal) → o Grok confere se falta mesmo
   const chOf = {};
