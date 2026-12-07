@@ -163,8 +163,8 @@ function cleanTask(body, { partial = false } = {}) {
   if (has('priority')) { if (!PRIORITIES.includes(body.priority)) throw new HttpError(400, 'Prioridade inválida'); out.priority = body.priority; }
   if (has('status')) { if (!STATUSES.includes(body.status)) throw new HttpError(400, 'Status inválido'); out.status = body.status; }
   if (has('due_date')) { if (!isDate(body.due_date)) throw new HttpError(400, 'Data inválida'); out.due_date = body.due_date; }
-  if (has('start_date')) out.start_date = isDate(body.start_date) ? body.start_date : null;
   else if (!partial) throw new HttpError(400, 'Informe a data');
+  if (has('start_date')) out.start_date = isDate(body.start_date) ? body.start_date : null;
   if (has('scheduled_time')) {
     const v = body.scheduled_time || null;
     if (v && !/^\d{2}:\d{2}(:\d{2})?$/.test(v)) throw new HttpError(400, 'Horário inválido');
