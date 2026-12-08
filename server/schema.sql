@@ -1170,3 +1170,21 @@ CREATE TABLE IF NOT EXISTS cons_tarefas (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS cons_tarefas_biz ON cons_tarefas (business_id) WHERE NOT arquivada;
+
+-- v63: transcrições de reunião (PDF) por cliente: o Claude resume no padrão e sugere as tarefas; a equipe revisa e lança
+CREATE TABLE IF NOT EXISTS reunioes (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  arquivo_nome TEXT,
+  arquivo_mime TEXT,
+  arquivo BYTEA,                       -- a transcrição original (fica guardada)
+  analise JSONB,                       -- o que o Claude devolveu (resumo e tarefas sugeridas)
+  status TEXT NOT NULL DEFAULT 'analisada',   -- analisada | lancada
+  post_id INT REFERENCES client_posts(id) ON DELETE SET NULL,
+  lancadas JSONB,                      -- o que foi lançado (tarefas da equipe e do aluno)
+  criado_por INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  lancada_em TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS reunioes_biz ON reunioes (business_id, created_at DESC);
