@@ -9,10 +9,25 @@ export function setActiveClient(id) {
   try { localStorage.setItem('cliente.ativo', ACTIVE_CLIENT); } catch { /* */ }
   listeners.forEach((fn) => fn('local'));
 }
+// versão no topo: Assessoria (o sistema completo de sempre), Consultoria (simplificada) ou Todos
+let ACTIVE_MODE = (() => { try { return localStorage.getItem('modo.ativo') || 'assessoria'; } catch { return 'assessoria'; } })();
+const modeListeners = new Set();
+export const getActiveMode = () => ACTIVE_MODE;
+export const onModo = (fn) => { modeListeners.add(fn); return () => modeListeners.delete(fn); };
+export function setActiveMode(m) {
+  if (m === ACTIVE_MODE) return;
+  ACTIVE_MODE = m;
+  try { localStorage.setItem('modo.ativo', m); } catch { /* */ }
+  // trocou a versão: o cliente escolhido pode não existir nela
+  ACTIVE_CLIENT = ''; try { localStorage.setItem('cliente.ativo', ''); } catch { /* */ }
+  modeListeners.forEach((fn) => fn(m));
+  listeners.forEach((fn) => fn('local'));
+}
 export async function api(path, { method = 'GET', body } = {}) {
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   if (ACTIVE_CLIENT) headers['X-Client'] = ACTIVE_CLIENT;
+  if (ACTIVE_MODE && ACTIVE_MODE !== 'assessoria') headers['X-Modo'] = ACTIVE_MODE;
   const res = await fetch('/api' + path, {
     method,
     credentials: 'same-origin',
@@ -165,7 +180,15 @@ export const TABS = [
   ['tarefas', 'Tarefas'], ['clientes', 'Clientes (comentários e reuniões)'],
 ];
 export const CLIENT_TABS = [['resumo', 'Resumo'], ['anuncios', 'Anúncios e Produtos por canal'], ['projetos', 'Projetos']];
+// abas da versão Consultoria (o administrador escolhe quais cada colaborador vê)
+export const CONS_TABS = [['resumo', 'Resumo'], ['anuncios', 'Anúncios'], ['tarefas', 'Tarefas'], ['clientes', 'Clientes']];
+export const ALUNO_TABS = ['resumo', 'anuncios', 'tarefas', 'conta'];
 export const canTab = (me, tab) => {
+  if (me.modo === 'consultoria') {
+    if (me.role === 'client') return ALUNO_TABS.includes(tab);
+    if (!CONS_TABS.some(([k]) => k === tab)) return false;
+    return me.role === 'admin' || (me.tabs_consultoria || []).includes(tab);
+  }
   if (me.role === 'admin') return true;
   if (me.role === 'client') return (me.allowed_tabs || CLIENT_TABS.map(([k]) => k)).includes(tab);
   return tab === 'resumo' || !me.allowed_tabs || me.allowed_tabs.includes(tab);

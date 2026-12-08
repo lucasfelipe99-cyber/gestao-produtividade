@@ -1,5 +1,6 @@
 // Ficha do produto: uma por SKU de cada cliente. Feita pelo agente Ficha técnica do produto com o Claude, aprovada pelo gestor
 // (ou automática pela curva) e usada por todos os anúncios daquele SKU e pelos outros agentes.
+import { SO_ASSESSORIA } from './tipos.js';
 import { pool, broadcast } from './db.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -14,7 +15,7 @@ const ABERTO = ['a_escrever', 'aguardando_aprovacao', 'revisao_grok'];
 export const PRECISA_FICHA = ['texto', 'anuncio', 'foto', 'clip'];
 export const TEM_FICHA_SQL = (a = 'i') => `EXISTS (SELECT 1 FROM product_sheets ps WHERE ps.business_id=${a}.business_id AND ps.sku_norm=lower(trim(${a}.sku)))`;
 // liberado para o agente: tem a ficha do produto (quando precisa) e o anúncio não está excluído/fechado na plataforma
-export const LIBERADO_SQL = (a = 'i') => `((${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})
+export const LIBERADO_SQL = (a = 'i') => `(${SO_ASSESSORIA(`${a}.business_id`)} AND (${a}.tab <> ALL('{${PRECISA_FICHA.join(',')}}'::text[]) OR ${TEM_FICHA_SQL(a)})
   AND (${a}.ad_id IS NULL OR NOT EXISTS (SELECT 1 FROM ads bloq WHERE bloq.id=${a}.ad_id AND bloq.plat_status IN ('excluido','nao_encontrado'))))`;
 export async function temFicha(businessId, sku) { return !!(sku && String(sku).trim() && await fichaDoSku(businessId, sku)); }
 

@@ -24,6 +24,8 @@ import { registerRelatorios, rvTick, registerFotoPublica } from './relatorios.js
 import { registerFichas } from './fichas.js';
 import { envioDiarioTick } from './envio.js';
 import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inScope } from './scope.js';
+import { aplicarModo, limparTipos, CONS_TABS, ALUNO_TABS, TIPOS, podeConsultoria } from './tipos.js';
+import { registerConsultoria, consTick } from './consultoria.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -65,12 +67,15 @@ async function auth(req, _res, next) {
     if (!token) throw new HttpError(401, 'Não autenticado');
     const { uid } = jwt.verify(token, JWT_SECRET);
     const u = await one(
-      `SELECT u.id, u.company_id, u.team_id, u.name, u.email, u.role, u.active, u.allowed_tabs, u.business_id, u.all_clients, c.name AS company_name, c.timezone,
+      `SELECT u.id, u.company_id, u.team_id, u.name, u.email, u.role, u.active, u.allowed_tabs, u.tabs_consultoria, u.business_id, u.all_clients, c.name AS company_name, c.timezone,
          b.name AS business_name, b.archived AS business_archived
        FROM users u JOIN companies c ON c.id=u.company_id LEFT JOIN businesses b ON b.id=u.business_id WHERE u.id=$1`, [uid]);
     if (!u || !u.active) throw new HttpError(401, 'Sessão inválida');
     if (u.role === 'client' && (!u.business_id || u.business_archived)) throw new HttpError(401, 'Acesso do cliente desativado');
     u.scope = await loadScope(u);
+    // modo do topo (Assessoria / Consultoria / Todos): limita os clientes pelo tipo de produto
+    // (o cadastro de usuários vê os dois tipos: criar o login do aluno ou liberar clientes não depende do modo)
+    await aplicarModo(u, req.get('X-Modo'), { semFiltro: /^\/(api\/)?users(\/|$)/.test(req.path) && u.role === 'admin' });
     // seletor de cliente do topo: restringe a visão a um cliente (dentro do que a pessoa pode ver)
     const pick = parseInt(req.get('X-Client'), 10);
     if (u.role !== 'client' && pick > 0 && !(req.path.startsWith('/businesses') && req.query.selector)) {
@@ -83,7 +88,15 @@ async function auth(req, _res, next) {
 const adminOnly = (req, _res, next) => (isAdmin(req.user) ? next() : next(new HttpError(403, 'Apenas administradores')));
 // Abas do sistema que o administrador pode liberar/bloquear por colaborador
 export const TABS = ['anuncios', 'contas', 'projetos', 'tarefas', 'clientes'];
-const canTab = (u, tab) => isAdmin(u) || (u.role === 'client' ? (u.allowed_tabs || CLIENT_TABS).includes(tab) : !u.allowed_tabs || u.allowed_tabs.includes(tab));
+const canTab = (u, tab) => {
+  // versão Consultoria: só as abas dela (o aluno tem as dele; o colaborador, as liberadas pelo administrador)
+  if (u.modo === 'consultoria') {
+    if (u.role === 'client') return ALUNO_TABS.includes(tab);
+    if (!CONS_TABS.includes(tab)) return false;
+    return isAdmin(u) || (u.tabs_consultoria || []).includes(tab);
+  }
+  return isAdmin(u) || (u.role === 'client' ? (u.allowed_tabs || CLIENT_TABS).includes(tab) : !u.allowed_tabs || u.allowed_tabs.includes(tab));
+};
 const requireTab = (tab) => (req, _res, next) => (canTab(req.user, tab) ? next() : next(new HttpError(403, 'Você não tem acesso a esta área')));
 
 // Visibilidade de tarefas para colaboradores: próprias, compartilhadas ou da equipe sem responsável
@@ -205,6 +218,7 @@ async function setUserBusinesses(companyId, userId, ids) {
     for (const b of ok) await db.query('INSERT INTO user_businesses (user_id, business_id) VALUES ($1,$2)', [userId, b]);
   });
 }
+function cleanConsTabs(v) { return [...new Set((Array.isArray(v) ? v : []).filter((t) => CONS_TABS.includes(t)))]; }
 function cleanTabs(v) {
   if (v == null) return null;
   if (!Array.isArray(v)) throw new HttpError(400, 'Lista de abas inválida');
@@ -268,7 +282,7 @@ app.use('/api', auth, ensureAutomation);
 app.use('/api', clientGuard, recordGuard, responseFilter);
 
 app.get('/api/me', wrap(async (req, res) => {
-  res.json({ ...req.user, today: todayIn(req.user.timezone) });
+  res.json({ ...req.user, scope: undefined, allScope: undefined, pode_consultoria: podeConsultoria(req.user), today: todayIn(req.user.timezone) });
 }));
 
 app.post('/api/me/password', wrap(async (req, res) => {
@@ -293,7 +307,7 @@ app.get('/api/stream', (req, res) => {
 // ---------- cadastros: usuários, equipes, categorias ----------
 app.get('/api/users', wrap(async (req, res) => {
   res.json(await many(
-    `SELECT u.id, u.name, u.email, u.role, u.active, u.team_id, u.allowed_tabs, t.name AS team_name, u.created_at, u.business_id, u.all_clients,
+    `SELECT u.id, u.name, u.email, u.role, u.active, u.team_id, u.allowed_tabs, u.tabs_consultoria, t.name AS team_name, u.created_at, u.business_id, u.all_clients,
        (SELECT COALESCE(array_agg(ub.business_id ORDER BY ub.business_id), '{}') FROM user_businesses ub WHERE ub.user_id=u.id) AS business_ids
      FROM users u LEFT JOIN teams t ON t.id=u.team_id WHERE u.company_id=$1 ${isAdmin(req.user) ? '' : 'AND u.id=$2'}
      ORDER BY u.active DESC, u.name`, isAdmin(req.user) ? [req.user.company_id] : [req.user.company_id, req.user.id]));
@@ -305,7 +319,7 @@ app.get('/api/users/directory', wrap(async (req, res) => {
 }));
 
 app.post('/api/users', adminOnly, wrap(async (req, res) => {
-  const { name, email, password, role = 'member', team_id, allowed_tabs, business_id, all_clients, business_ids } = req.body || {};
+  const { name, email, password, role = 'member', team_id, allowed_tabs, business_id, all_clients, business_ids, tabs_consultoria } = req.body || {};
   if (!name?.trim() || !email?.trim()) throw new HttpError(400, 'Informe nome e e-mail');
   if (!password || password.length < 6) throw new HttpError(400, 'A senha precisa ter ao menos 6 caracteres');
   if (!['admin', 'member', 'client'].includes(role)) throw new HttpError(400, 'Perfil inválido');
@@ -318,6 +332,7 @@ app.post('/api/users', adminOnly, wrap(async (req, res) => {
     [req.user.company_id, name.trim(), email.trim().toLowerCase(), await bcrypt.hash(password, 10), role, role === 'client' ? null : team_id || null,
       role === 'client' ? cleanClientTabs(allowed_tabs) : cleanTabs(allowed_tabs), role === 'client' ? Number(business_id) : null, role === 'member' ? all_clients !== false : true]);
   if (role === 'member' && all_clients === false) await setUserBusinesses(req.user.company_id, u.id, business_ids);
+  if (role === 'member' && tabs_consultoria !== undefined) await q('UPDATE users SET tabs_consultoria=$2 WHERE id=$1', [u.id, cleanConsTabs(tabs_consultoria)]);
   changed(req);
   res.json(u);
 }));
@@ -351,6 +366,7 @@ app.patch('/api/users/:id', adminOnly, wrap(async (req, res) => {
   if (b.business_id !== undefined && target.role === 'client') { await assertRefs(pool, req.user.company_id, { business_id: b.business_id }); if (!b.business_id) throw new HttpError(400, 'Escolha o cliente'); add('business_id', Number(b.business_id)); }
   if (b.all_clients !== undefined && target.role === 'member') add('all_clients', !!b.all_clients);
   if (b.business_ids !== undefined && target.role === 'member') await setUserBusinesses(req.user.company_id, id, b.business_ids);
+  if (b.tabs_consultoria !== undefined && target.role === 'member') add('tabs_consultoria', cleanConsTabs(b.tabs_consultoria));
   if (sets.length) { params.push(id); await q(`UPDATE users SET ${sets.join(',')} WHERE id=$${params.length}`, params); }
   changed(req);
   res.json({ ok: true });
@@ -361,7 +377,10 @@ for (const [route, table] of [['teams', 'teams'], ['categories', 'categories'], 
   app.get(`/api/${route}`, wrap(async (req, res) => {
     const arch = table === 'businesses' || table === 'channels';
     let rows = await many(`SELECT * FROM ${table} WHERE company_id=$1${arch ? (req.query.archived ? ' AND archived' : ' AND NOT archived') : ''} ORDER BY name`, [req.user.company_id]);
-    if (table === 'businesses' && req.user.scope) rows = rows.filter((b) => inScope(req.user, b.id));
+    // ?todos_tipos=1 (administrador): os dois tipos, sem o filtro do modo — usado no cadastro de usuários,
+    // para nunca regravar a lista de clientes de alguém sem os de outro tipo
+    const todosTipos = table === 'businesses' && req.query.todos_tipos && isAdmin(req.user);
+    if (table === 'businesses' && req.user.scope && !todosTipos) rows = rows.filter((b) => inScope(req.user, b.id));
     res.json(rows);
   }));
   app.post(`/api/${route}`, adminOnly, wrap(async (req, res) => {
@@ -371,19 +390,30 @@ for (const [route, table] of [['teams', 'teams'], ['categories', 'categories'], 
       const ex = await one(`SELECT archived FROM ${table} WHERE company_id=$1 AND lower(name)=lower($2) LIMIT 1`, [req.user.company_id, name]);
       if (ex) throw new HttpError(400, ex.archived ? `"${name}" já existe e foi removido — use "Restaurar" para trazer de volta com todos os dados` : `"${name}" já está cadastrado`);
     }
-    const row = COLORED.includes(table)
+    // cliente novo: tipo escolhido no cadastro; sem escolha, o do modo atual (na Consultoria nasce de consultoria)
+    const tipo = TIPOS.includes(req.body?.tipo) ? req.body.tipo : req.user.modo === 'consultoria' ? 'consultoria' : 'assessoria';
+    const row = table === 'businesses'
+      ? await one('INSERT INTO businesses (company_id, name, color, tipo) VALUES ($1,$2,$3,$4) RETURNING *', [req.user.company_id, name, req.body.color || '#579bfc', tipo])
+      : COLORED.includes(table)
       ? await one(`INSERT INTO ${table} (company_id, name, color) VALUES ($1,$2,$3) RETURNING *`, [req.user.company_id, name, req.body.color || '#579bfc'])
       : await one('INSERT INTO teams (company_id, name) VALUES ($1,$2) RETURNING *', [req.user.company_id, name]);
-    if (table === 'businesses') await ensureFixedSkuGroups(req.user.company_id);
+    if (table === 'businesses') { await ensureFixedSkuGroups(req.user.company_id); limparTipos(req.user.company_id); }
     changed(req);
     res.json(row);
   }));
   app.patch(`/api/${route}/:id`, adminOnly, wrap(async (req, res) => {
     const name = String(req.body?.name || '').trim();
-    if (!name && !req.body?.restore) throw new HttpError(400, 'Informe o nome');
+    if (!name && !req.body?.restore && !(table === 'businesses' && req.body?.tipo !== undefined)) throw new HttpError(400, 'Informe o nome');
     if ((table === 'businesses' || table === 'channels') && req.body?.restore) {
       await q(`UPDATE ${table} SET archived=FALSE WHERE id=$1 AND company_id=$2`, [req.params.id, req.user.company_id]);
       changed(req); return res.json({ ok: true });
+    }
+    if (table === 'businesses' && req.body?.tipo !== undefined) {
+      // trocar o tipo não apaga nada: os dados do cliente ficam; só muda em qual versão ele aparece
+      if (!TIPOS.includes(req.body.tipo)) throw new HttpError(400, 'Tipo inválido');
+      await q('UPDATE businesses SET tipo=$1 WHERE id=$2 AND company_id=$3', [req.body.tipo, req.params.id, req.user.company_id]);
+      limparTipos(req.user.company_id);
+      if (!name) { changed(req); return res.json({ ok: true }); }
     }
     if (COLORED.includes(table)) await q(`UPDATE ${table} SET name=$1, color=COALESCE($2,color) WHERE id=$3 AND company_id=$4`, [name, req.body.color || null, req.params.id, req.user.company_id]);
     else await q('UPDATE teams SET name=$1 WHERE id=$2 AND company_id=$3', [name, req.params.id, req.user.company_id]);
@@ -2128,6 +2158,7 @@ const noteDay = async (db, noteId) => (await db.query(`SELECT to_char(${localDay
 
 setInterval(() => runCoupons().catch((e) => console.error('[cupons]', e.message)), 5 * 60 * 1000);
 setInterval(() => agentsTick(), 15 * 60 * 1000);
+setInterval(() => consTick().catch((e) => console.error('[consultoria]', e.message)), 15 * 60 * 1000); // Consultoria: leitura diária das contas do Mercado Livre (de madrugada)
 setInterval(() => envioDiarioTick().catch((e) => console.error('[envio diário]', e.message)), 10 * 60 * 1000); // aprovado sobe na hora; isto sobe os que estavam na trava de 7 dias
 setInterval(() => autoAprovarTodos().catch((e) => console.error('[aprovação automática]', e.message)), 5 * 60 * 1000); // curvas B- para baixo: sem aprovação do gestor
 setInterval(() => rvTick().catch((e) => console.error('[relatorios]', e.message)), 10 * 60 * 1000); // anúncios das plataformas: toda madrugada // agentes: acham o trabalho e produzem; o gestor só aprova
@@ -2195,6 +2226,7 @@ registerRoutines(app, { requireTab });
 registerPanel(app);
 registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
+registerConsultoria(app);
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./status.js').then((m) => setTimeout(() => m.statusInicial().catch((e) => console.error('[status anúncios]', e.message)), 60_000)).catch(() => {});
 import('./envio.js').then((m) => setTimeout(() => m.unificarEnvios().then((n) => n && console.log(`[envio] ${n} anúncio(s) com envios juntados numa versão só`)).catch((e) => console.error('[envio]', e.message)), 20_000)).catch(() => {});

@@ -28,10 +28,19 @@ const CLIENT_GET = [
   [/^\/api\/projects$/, 'projetos'], [/^\/api\/projects\/templates$/, 'projetos'], [/^\/api\/projects\/\d+$/, 'projetos'], [/^\/api\/projects-gantt$/, 'projetos'], [/^\/api\/project-due-tasks$/, 'projetos'],
 ];
 const CLIENT_WRITE = [/^\/api\/auth\/logout$/, /^\/api\/me\/password$/, /^\/api\/notifications\/read$/];
+// aluno (login de cliente de consultoria): só o básico e as rotas da Consultoria; pode marcar as tarefas dele e conectar o Mercado Livre
+const ALUNO_GET = [/^\/api\/me$/, /^\/api\/stream$/, /^\/api\/(businesses|channels|categories|teams|users)$/, /^\/api\/alerts$/, /^\/api\/timer\/active$/,
+  /^\/api\/cons\/(contas|resumo|anuncios|tarefas)$/, /^\/api\/cons\/ml\/retorno$/];
+const ALUNO_WRITE = [/^\/api\/auth\/logout$/, /^\/api\/me\/password$/, /^\/api\/notifications\/read$/,
+  /^\/api\/cons\/ml\/conectar$/, /^\/api\/cons\/contas\/\d+\/atualizar$/, /^\/api\/cons\/tarefas\/\d+$/];
 export function clientGuard(req, _res, next) {
   const u = req.user;
   if (!u || u.role !== 'client') return next();
   const path = req.path.startsWith('/api') ? req.path : '/api' + req.path;
+  if (u.modo === 'consultoria') {
+    const ok = (req.method === 'GET' || req.method === 'HEAD') ? ALUNO_GET.some((re) => re.test(path)) : ALUNO_WRITE.some((re) => re.test(path)) && (req.method !== 'PATCH' || /^\/api\/cons\/tarefas\/\d+$/.test(path));
+    return ok ? next() : next(new HttpError(403, 'Esta área não está liberada para o seu acesso.'));
+  }
   if (req.method === 'GET' || req.method === 'HEAD') {
     const hit = CLIENT_GET.find(([re]) => re.test(path));
     if (hit && (!hit[1] || (u.allowed_tabs || CLIENT_TABS).includes(hit[1]))) return next();

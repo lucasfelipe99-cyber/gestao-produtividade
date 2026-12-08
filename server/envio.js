@@ -21,6 +21,8 @@ export const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 
 export async function criarEnvio(base, partes, origem, quem, origemItem = null) {
   const limpas = Object.fromEntries(Object.entries(partes || {}).filter(([, v]) => v != null && !(Array.isArray(v) && !v.length) && v !== ''));
   if (!Object.keys(limpas).length) return null;
+  // trava central: cliente de consultoria não tem envio para a plataforma por aqui
+  if (base.business_id && (await Q(`SELECT 1 FROM businesses WHERE id=$1 AND tipo='consultoria'`, [base.business_id])).length) return null;
   const agora = new Date().toISOString();
   const origens = Object.fromEntries(Object.keys(limpas).map((k) => [k, { origem, em: agora, origem_item: origemItem, por: quem }]));
   // um envio por anúncio: o que está na fila — ou o que falhou (ex.: devolvido ao agente) — recebe a nova versão e volta a esperar aprovação

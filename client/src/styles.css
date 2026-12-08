@@ -1391,3 +1391,11 @@ input.bad { border-color: #e2445c; }
 .ficha-tab th { text-align: left; color: #676879; font-weight: 600; vertical-align: top; }
 .ficha-ul { margin: 0; padding-left: 18px; } .ficha-item { border-left: 2px solid #e6e9ef; padding: 2px 0 2px 8px; margin-bottom: 4px; }
 .ficha-sub { border-collapse: collapse; width: 100%; } .ficha-sub th { text-align: left; font-weight: 600; color: #8a90a6; font-size: 12px; padding: 2px 10px 2px 0; vertical-align: top; width: 160px; text-transform: capitalize; } .ficha-sub td { padding: 2px 0; }
+
+/* versão no topo: Assessoria / Consultoria / Todos */
+.mode-picker { display: inline-flex; border: 1px solid #d0d4e4; border-radius: 8px; overflow: hidden; margin-right: 10px; background: #fff; }
+.mode-picker button { border: 0; background: transparent; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 600; color: #676879; cursor: pointer; }
+.mode-picker button + button { border-left: 1px solid #e6e9ef; }
+.mode-picker button.on { background: #0073ea; color: #fff; }
+.tipo-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; background: #e6e9ef; color: #323338; }
+.tipo-tag.consultoria { background: #e8dbff; color: #5a2db0; }

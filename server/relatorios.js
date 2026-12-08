@@ -1,6 +1,7 @@
 // Ligação com o Relatório de Vendas: lá estão as APIs dos marketplaces (Mercado Livre, Shopee, Magalu).
 // O Gestão lê os anúncios de cada conta e, nesta etapa, só SIMULA o envio (modo teste) — nada muda na plataforma.
 // Variáveis no Render do Gestão: RELATORIOS_URL e RELATORIOS_TOKEN (o token cadastrado em AGENTES_TOKENS do Relatório).
+import { SO_ASSESSORIA } from './tipos.js';
 import { pool, broadcast } from './db.js';
 
 class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
@@ -92,7 +93,7 @@ export async function syncAccount(acc) {
 }
 
 export async function syncCompany(companyId, accountId) {
-  const accs = await Q(`SELECT * FROM mkt_accounts WHERE company_id=$1 AND active AND rv_conta IS NOT NULL AND rv_canal = ANY($2) ${accountId ? 'AND id=$3' : ''} ORDER BY id`,
+  const accs = await Q(`SELECT * FROM mkt_accounts WHERE company_id=$1 AND active AND rv_conta IS NOT NULL AND rv_canal = ANY($2) AND ${SO_ASSESSORIA('business_id')} ${accountId ? 'AND id=$3' : ''} ORDER BY id`,
     accountId ? [companyId, COM_API, accountId] : [companyId, COM_API]);
   const out = [];
   for (const a of accs) {

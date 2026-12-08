@@ -1,12 +1,15 @@
 import React, { useState } from 'react';
-import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS, CLIENT_TABS, useData } from '../lib.js';
+import { api, toast, emitLocal, PALETTE, TABS, COMMON_CHANNELS, CLIENT_TABS, CONS_TABS, useData } from '../lib.js';
 import { Card, Avatar, Modal, Field, Icon } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import RoutineBuilder from '../components/RoutineBuilder.jsx';
 
 // section: 'clientes' (clientes e acessos), 'usuarios' (equipe), 'cadastros' (listas gerais) ou tudo (página /equipe)
 export default function Team({ section }) {
-  const { users, teams, categories, me, businesses, channels } = useApp();
+  const { users, teams, categories, me, businesses: bizModo, channels } = useApp();
+  // Configurações mostra os clientes dos dois tipos (Assessoria e Consultoria), qualquer que seja o modo do topo
+  const todosTipos = useData(me.role === 'admin' ? '/businesses?todos_tipos=1' : null);
+  const businesses = todosTipos.data || bizModo;
   const show = (k) => !section || section === k;
   const addCommon = async () => {
     const have = new Set(channels.map((c) => c.name.toLowerCase()));
@@ -71,12 +74,16 @@ export default function Team({ section }) {
   );
 }
 
-function UserForm({ user, teams, businesses, onClose }) {
+function UserForm({ user, teams, businesses: bizModo, onClose }) {
+  // os dois tipos (Assessoria e Consultoria), sem o filtro do modo do topo: salvar nunca tira o acesso a clientes do outro tipo
+  const todos = useData('/businesses?todos_tipos=1');
+  const businesses = todos.data || bizModo;
   const editing = !!user.id;
   const isClient = (user.role || '') === 'client';
   const [f, setF] = useState({ name: user.name || '', email: user.email || '', password: '', role: user.role || 'member', team_id: user.team_id || '', active: user.active ?? true,
     tabs: user.allowed_tabs || (isClient ? CLIENT_TABS : TABS).map(([k]) => k),
-    business_id: user.business_id || '', all_clients: user.all_clients !== false, business_ids: user.business_ids || [] });
+    business_id: user.business_id || '', all_clients: user.all_clients !== false, business_ids: user.business_ids || [], tabs_consultoria: user.tabs_consultoria || [] });
+  const toggleCons = (k) => setF({ ...f, tabs_consultoria: f.tabs_consultoria.includes(k) ? f.tabs_consultoria.filter((x) => x !== k) : [...f.tabs_consultoria, k] });
   const toggleBiz = (id) => setF({ ...f, business_ids: f.business_ids.includes(id) ? f.business_ids.filter((x) => x !== id) : [...f.business_ids, id] });
   const toggleTab = (k) => setF({ ...f, tabs: f.tabs.includes(k) ? f.tabs.filter((x) => x !== k) : [...f.tabs, k] });
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -88,7 +95,8 @@ function UserForm({ user, teams, businesses, onClose }) {
       const { tabs, ...rest } = f;
       const body = { ...rest, team_id: f.team_id || null, allowed_tabs: f.role === 'admin' ? null : tabs };
       if (f.role !== 'client') delete body.business_id;
-      if (f.role !== 'member') { delete body.all_clients; delete body.business_ids; }
+      if (f.role !== 'member') { delete body.all_clients; delete body.business_ids; delete body.tabs_consultoria; }
+      if (!todos.data) delete body.business_ids; // a lista completa ainda não carregou: não regrava os clientes
       if (editing && !body.password) delete body.password;
       if (editing) await api(`/users/${user.id}`, { method: 'PATCH', body }); else await api('/users', { method: 'POST', body });
       emitLocal(); toast(editing ? 'Usuário atualizado' : f.role === 'client' ? 'Acesso do cliente criado. Envie o e-mail e a senha ao cliente.' : 'Usuário criado. Envie o e-mail e a senha ao colaborador.', 'success'); onClose();
@@ -101,7 +109,7 @@ function UserForm({ user, teams, businesses, onClose }) {
       <Field label={editing ? 'Nova senha (deixe em branco para manter)' : 'Senha inicial (mín. 6 caracteres)'}><input type="text" value={f.password} onChange={set('password')} /></Field>
       {f.role === 'client' ? (<>
         <Field label="Cliente (só verá os dados deste cliente)">
-          <select value={f.business_id} onChange={set('business_id')}><option value="">Escolha…</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+          <select value={f.business_id} onChange={set('business_id')}><option value="">Escolha…</option>{businesses.map((b) => <option key={b.id} value={b.id}>{b.name}{b.tipo === 'consultoria' ? ' (Consultoria — aluno)' : ''}</option>)}</select>
         </Field>
         <div className="field">
           <span>Abas liberadas para o cliente (somente visualização)</span>
@@ -126,7 +134,7 @@ function UserForm({ user, teams, businesses, onClose }) {
             <button type="button" className={f.all_clients ? 'on' : ''} onClick={() => setF({ ...f, all_clients: true })}>Todos os clientes</button>
             <button type="button" className={!f.all_clients ? 'on' : ''} onClick={() => setF({ ...f, all_clients: false })}>Só os selecionados</button>
           </div>
-          {!f.all_clients && <div className="tabs-grid">{businesses.map((b) => <label key={b.id} className="check"><input type="checkbox" checked={f.business_ids.includes(b.id)} onChange={() => toggleBiz(b.id)} /> {b.name}</label>)}</div>}
+          {!f.all_clients && <div className="tabs-grid">{businesses.map((b) => <label key={b.id} className="check"><input type="checkbox" checked={f.business_ids.includes(b.id)} onChange={() => toggleBiz(b.id)} /> {b.name} {b.tipo === 'consultoria' && <span className="tipo-tag consultoria">Consultoria</span>}</label>)}</div>}
           <small className="muted">{f.all_clients ? 'Vê todos os clientes, inclusive os que forem cadastrados depois.' : 'Não vê nada dos outros clientes: anúncios, vendas, projetos, OKRs, rotina e resumo.'}</small>
         </div>
       )}
@@ -139,6 +147,11 @@ function UserForm({ user, teams, businesses, onClose }) {
             ))}
           </div>
           <small className="muted">Em todas as abas o colaborador vê apenas as próprias tarefas e tempos.</small>
+          <span style={{ marginTop: 12, display: 'block' }}>Abas na Consultoria</span>
+          <div className="tabs-grid">
+            {CONS_TABS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" checked={f.tabs_consultoria.includes(k)} onChange={() => toggleCons(k)} /> {l}</label>)}
+          </div>
+          <small className="muted">{f.tabs_consultoria.length ? 'Vê a versão Consultoria com estas abas (só os clientes de consultoria liberados acima).' : 'Sem nenhuma marcada, não tem acesso à versão Consultoria.'}</small>
         </div>
       ) : f.role === 'admin' ? <p className="muted small" style={{ margin: 0 }}>Administradores acessam todas as abas e dados.</p> : null}
       {editing && <label className="check"><input type="checkbox" checked={f.active} onChange={set('active')} /> Usuário ativo (pode acessar o sistema)</label>}
@@ -253,16 +266,24 @@ function ClientsAdmin({ users, businesses, onEdit }) {
   const ads = useData('/ads');
   const [team, setTeam] = useState(null);
   const [name, setName] = useState('');
+  const [tipoNovo, setTipoNovo] = useState('assessoria');
   const members = users.filter((u) => u.role === 'member' && u.active);
   const admins = users.filter((u) => u.role === 'admin' && u.active);
   const add = async () => {
     if (!name.trim()) return;
-    try { await api('/businesses', { method: 'POST', body: { name: name.trim(), color: PALETTE[businesses.length % PALETTE.length] } }); setName(''); emitLocal(); toast('Cliente cadastrado', 'success'); }
+    try { await api('/businesses', { method: 'POST', body: { name: name.trim(), color: PALETTE[businesses.length % PALETTE.length], tipo: tipoNovo } }); setName(''); emitLocal(); toast(tipoNovo === 'consultoria' ? 'Aluno de Consultoria cadastrado' : 'Cliente cadastrado', 'success'); }
     catch (e) { toast(e.message, 'error'); }
   };
   const archive = async (b) => {
     if (!confirm(`Tirar o cliente ${b.name}? Ele some das telas e os logins dele param de funcionar, mas nada é apagado (dá para restaurar em Canais dos clientes).`)) return;
     try { await api(`/businesses/${b.id}`, { method: 'DELETE' }); emitLocal(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const mudarTipo = async (b, tipo) => {
+    const msg = tipo === 'consultoria'
+      ? `Passar ${b.name} para Consultoria? Ele sai da Assessoria (agentes, envios, Drive, Ads) e passa a aparecer só na versão Consultoria. Nada é apagado: dá para voltar depois.`
+      : `Passar ${b.name} para Assessoria? Ele volta para o sistema completo. Nada é apagado.`;
+    if (!confirm(msg)) return;
+    try { await api(`/businesses/${b.id}`, { method: 'PATCH', body: { tipo } }); emitLocal(); toast(`${b.name} agora é ${tipo === 'consultoria' ? 'Consultoria' : 'Assessoria'}`, 'success'); } catch (e) { toast(e.message, 'error'); }
   };
   const d = ads.data;
   return (
@@ -270,11 +291,12 @@ function ClientsAdmin({ users, businesses, onEdit }) {
       <p className="muted small" style={{ marginTop: -6 }}>Cada cliente só enxerga os próprios dados. Aqui você define <b>quem da equipe vê cada cliente</b> e cria o <b>login do cliente</b> (somente visualização).</p>
       <div className="row gap-s mb">
         <input className="grow" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} placeholder="Nome do novo cliente" />
+        <select value={tipoNovo} onChange={(e) => setTipoNovo(e.target.value)} title="Tipo de produto"><option value="assessoria">Assessoria</option><option value="consultoria">Consultoria</option></select>
         <button className="btn primary" onClick={add}><Icon name="plus" /> Novo cliente</button>
       </div>
       <div className="table-scroll">
         <table className="simple cl-admin">
-          <thead><tr><th>Cliente</th><th>Canais</th><th>Anúncios</th><th>Equipe com acesso</th><th>Login do cliente</th><th /></tr></thead>
+          <thead><tr><th>Cliente</th><th>Tipo</th><th>Canais</th><th>Anúncios</th><th>Equipe com acesso</th><th>Login do cliente</th><th /></tr></thead>
           <tbody>
             {businesses.map((b) => {
               const chs = d ? [...new Set(d.accounts.filter((a) => a.business_id === b.id && a.active).map((a) => a.channel_id))].length : '…';
@@ -285,8 +307,9 @@ function ClientsAdmin({ users, businesses, onEdit }) {
               return (
                 <tr key={b.id}>
                   <td><span className="row gap-s"><i style={{ background: b.color, width: 10, height: 10, borderRadius: 3, display: 'inline-block' }} /><b>{b.name}</b></span></td>
-                  <td>{chs}</td>
-                  <td>{nAds}</td>
+                  <td><select value={b.tipo || 'assessoria'} onChange={(e) => mudarTipo(b, e.target.value)} style={{ fontSize: 12 }}><option value="assessoria">Assessoria</option><option value="consultoria">Consultoria</option></select></td>
+                  <td>{b.tipo === 'consultoria' ? '—' : chs}</td>
+                  <td>{b.tipo === 'consultoria' ? '—' : nAds}</td>
                   <td className="small">
                     <span title={[...admins, ...allM].map((u) => u.name).join(', ')}>{admins.length + allM.length} com acesso a todos</span>
                     {some.length > 0 && <div><b>+ {some.map((u) => u.name.split(' ')[0]).join(', ')}</b></div>}
@@ -294,7 +317,7 @@ function ClientsAdmin({ users, businesses, onEdit }) {
                   </td>
                   <td className="small">
                     {logins.map((u) => <div key={u.id} className={u.active ? '' : 'muted'}><button className="link small" onClick={() => onEdit(u)}>{u.email}</button>{u.active ? '' : ' (inativo)'}</div>)}
-                    <button className="link small" onClick={() => onEdit({ role: 'client', business_id: b.id })}>+ criar login</button>
+                    <button className="link small" onClick={() => onEdit({ role: 'client', business_id: b.id })}>{b.tipo === 'consultoria' ? '+ criar login do aluno' : '+ criar login'}</button>
                   </td>
                   <td><button className="icon-btn sm" title="Tirar cliente (arquivar)" onClick={() => archive(b)}><Icon name="trash" size={14} /></button></td>
                 </tr>

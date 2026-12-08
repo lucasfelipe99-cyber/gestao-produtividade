@@ -1,6 +1,7 @@
 // Gestão de Contas — Claude + App + Grok.
 // Princípio: IA só onde precisa pensar, código no resto. Claude e Grok não conversam direto: tudo passa pelo app,
 // cada chamada começa do zero com a ficha do item + o padrão (.md) daquela função, e o custo de cada etapa fica registrado.
+import { SO_ASSESSORIA } from './tipos.js';
 import { abcDaEmpresa, curvasPorCliente } from './curva.js';
 import crypto from 'node:crypto';
 import { pool, broadcast } from './db.js';
@@ -356,7 +357,7 @@ export function registerGestao(app, { requireTab }) {
 
 // agendador dos cupons (chamado pela automação a cada poucos minutos)
 export async function runCoupons() {
-  const list = await Q(`SELECT c.*, s.upload_enabled FROM gc_coupons c LEFT JOIN ai_settings s ON s.company_id=c.company_id WHERE c.active AND c.status='aprovado'`);
+  const list = await Q(`SELECT c.*, s.upload_enabled FROM gc_coupons c LEFT JOIN ai_settings s ON s.company_id=c.company_id WHERE c.active AND c.status='aprovado' AND ${SO_ASSESSORIA('c.business_id')}`);
   const now = new Date();
   const hhmm = now.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
   const today = now.toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });

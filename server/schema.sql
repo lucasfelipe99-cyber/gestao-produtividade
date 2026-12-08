@@ -1097,3 +1097,76 @@ ALTER TABLE eval_requests ADD COLUMN IF NOT EXISTS filtro JSONB;
 -- v60: fotos aprovadas/reprovadas uma a uma — o motivo e o ajuste pedido em cada foto reprovada
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS motivo TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS ajuste TEXT;
+
+-- v61: tipo de produto do cliente (assessoria = o sistema de sempre; consultoria = versão simplificada)
+--      e as abas da consultoria por colaborador (vazio = sem acesso à consultoria)
+ALTER TABLE businesses ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'assessoria';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='businesses_tipo_chk') THEN
+    ALTER TABLE businesses ADD CONSTRAINT businesses_tipo_chk CHECK (tipo IN ('assessoria','consultoria'));
+  END IF;
+END $$;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS tabs_consultoria TEXT[] NOT NULL DEFAULT '{}';
+
+-- v62: versão Consultoria — dados próprios, separados da Assessoria (agentes e Relatório de Vendas não enxergam estas tabelas)
+CREATE TABLE IF NOT EXISTS cons_ml_contas (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  ml_user_id BIGINT NOT NULL,
+  nickname TEXT,
+  access_token TEXT,           -- criptografado
+  refresh_token TEXT,          -- criptografado
+  expires_at TIMESTAMPTZ,
+  ativa BOOLEAN NOT NULL DEFAULT true,
+  status TEXT NOT NULL DEFAULT 'conectada',   -- conectada | lendo | erro | desconectada
+  erro TEXT,
+  ads_ok BOOLEAN,              -- null = ainda não testado; false = sem acesso à publicidade
+  ultima_leitura TIMESTAMPTZ,
+  conectada_por INT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (business_id, ml_user_id)
+);
+CREATE TABLE IF NOT EXISTS cons_dia (
+  conta_id INT NOT NULL REFERENCES cons_ml_contas(id) ON DELETE CASCADE,
+  business_id INT NOT NULL,
+  company_id INT NOT NULL,
+  dia DATE NOT NULL,
+  pedidos INT NOT NULL DEFAULT 0,
+  unidades INT NOT NULL DEFAULT 0,
+  faturamento NUMERIC(14,2) NOT NULL DEFAULT 0,     -- bruto: todos os pedidos do dia, inclusive os cancelados
+  cancelados INT NOT NULL DEFAULT 0,
+  cancelado_valor NUMERIC(14,2) NOT NULL DEFAULT 0,
+  visitas INT,
+  ads_invest NUMERIC(14,2),
+  ads_fat NUMERIC(14,2),
+  ads_unidades INT,
+  PRIMARY KEY (conta_id, dia)
+);
+CREATE INDEX IF NOT EXISTS cons_dia_biz ON cons_dia (business_id, dia);
+CREATE TABLE IF NOT EXISTS cons_anuncios (
+  conta_id INT NOT NULL REFERENCES cons_ml_contas(id) ON DELETE CASCADE,
+  business_id INT NOT NULL,
+  company_id INT NOT NULL,
+  ml_id TEXT NOT NULL,
+  titulo TEXT, sku TEXT, preco NUMERIC(14,2), status TEXT, sub_status TEXT,
+  estoque INT, vendidos_total INT, link TEXT, thumb TEXT,
+  visitas_30 INT, vendas_30 INT, faturamento_30 NUMERIC(14,2),
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (conta_id, ml_id)
+);
+CREATE INDEX IF NOT EXISTS cons_anuncios_biz ON cons_anuncios (business_id);
+CREATE TABLE IF NOT EXISTS cons_tarefas (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  titulo TEXT NOT NULL,
+  descricao TEXT,
+  prazo DATE,
+  feita_em TIMESTAMPTZ,
+  feita_por INT REFERENCES users(id) ON DELETE SET NULL,
+  criada_por INT REFERENCES users(id) ON DELETE SET NULL,
+  arquivada BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS cons_tarefas_biz ON cons_tarefas (business_id) WHERE NOT arquivada;

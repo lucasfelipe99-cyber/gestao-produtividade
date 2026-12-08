@@ -47,7 +47,7 @@ async function targetsOf(companyId) {
 
 // ---------- 1) o sistema acha o que precisa ser feito (sem token) ----------
 export async function scanCompany(companyId) {
-  const ads = await Q(`SELECT a.* FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived JOIN channels c ON c.id=a.channel_id AND NOT c.archived
+  const ads = await Q(`SELECT a.* FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived AND b.tipo='assessoria' JOIN channels c ON c.id=a.channel_id AND NOT c.archived
     WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado')`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));

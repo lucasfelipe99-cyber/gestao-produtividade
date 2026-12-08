@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmtClock, fmtDate, STATUS, emitLocal, canTab, getActiveClient, setActiveClient } from './lib.js';
+import { api, connectLive, disconnectLive, useData, onToast, toast, useTick, fmtClock, fmtDate, STATUS, emitLocal, canTab, getActiveClient, setActiveClient, getActiveMode, setActiveMode, onModo } from './lib.js';
 import { Icon, Avatar, Modal, Field } from './ui.jsx';
 import Login from './pages/Login.jsx';
 import Panel from './pages/Panel.jsx';
@@ -12,6 +12,7 @@ import Settings from './pages/Settings.jsx';
 import Projects, { ProjectDetail } from './pages/Projects.jsx';
 import { ProductsPage } from './pages/Skus.jsx';
 import TaskDrawer from './components/TaskDrawer.jsx';
+import { ConsResumo, ConsAnuncios, ConsTarefas, MinhaConta } from './pages/Consultoria.jsx';
 
 const Ctx = createContext(null);
 export const useApp = () => useContext(Ctx);
@@ -20,6 +21,7 @@ export default function App() {
   const [me, setMe] = useState(undefined);
   const loadMe = useCallback(() => api('/me').then(setMe).catch(() => setMe(null)), []);
   useEffect(() => { loadMe(); }, [loadMe]);
+  useEffect(() => onModo(() => loadMe()), [loadMe]); // trocou Assessoria/Consultoria/Todos: menu e abas mudam
   useEffect(() => { if (me) { connectLive(); return () => disconnectLive(); } }, [me?.id]); // eslint-disable-line
 
   if (me === undefined) return <div className="splash"><div className="spinner" /></div>;
@@ -68,7 +70,15 @@ function Shell({ me, onLogout }) {
   };
   const logout = async () => { await api('/auth/logout', { method: 'POST' }); onLogout(); };
   // menu enxuto: a planilha de anúncios é o ambiente principal
-  const ALL = [
+  const cons = me.modo === 'consultoria';
+  const ALL = cons ? [
+    // versão Consultoria: Resumo, Anúncios, Tarefas, Clientes (e Configurações para o administrador)
+    ['/resumo', 'dashboard', 'Resumo', 'resumo', <ConsResumo />],
+    ['/anuncios', 'list', 'Anúncios', 'anuncios', <ConsAnuncios />],
+    ['/tarefas', 'today', 'Tarefas', 'tarefas', <ConsTarefas />],
+    ...(readOnly ? [['/conta', 'key', 'Minha conta', 'conta', <MinhaConta />]] : [['/clientes', 'chat', 'Clientes', 'clientes', <Clients />]]),
+    ...(isAdmin ? [['/configuracoes', 'filter', 'Configurações', null, <Settings />]] : []),
+  ] : [
     ['/resumo', 'dashboard', 'Resumo', 'resumo', <Panel />],
     ['/anuncios', 'list', 'Anúncios', 'anuncios', <Ads />],
     ['/agentes', 'share', 'Agentes', 'contas', <Contas />, AGENTS],
@@ -114,9 +124,10 @@ function Shell({ me, onLogout }) {
         <main>
           <header className="topbar">
             <button className="icon-btn burger" onClick={() => setMenu(true)} aria-label="Menu"><Icon name="menu" /></button>
-            {!readOnly && <ClientPicker />}
+            {!readOnly && me.pode_consultoria && <ModePicker me={me} />}
+            {!readOnly && <ClientPicker key={me.modo} />}
             {!readOnly && <ActiveTimer />}
-            {readOnly && <span className="ro-badge">👁 Acesso de visualização — {me.business_name}</span>}
+            {readOnly && <span className="ro-badge">{me.modo === 'consultoria' ? `Área do aluno — ${me.business_name}` : `👁 Acesso de visualização — ${me.business_name}`}</span>}
             <div className="grow" />
             <DeviceBadge />
             <Alerts />
@@ -140,6 +151,17 @@ function Shell({ me, onLogout }) {
       </div>
       {openTask && <TaskDrawer id={openTask} onClose={() => setOpenTask(null)} />}
     </Ctx.Provider>
+  );
+}
+
+// versão no topo: Assessoria (o sistema completo), Consultoria (simplificada) ou Todos; depois escolhe o cliente
+function ModePicker({ me }) {
+  const cur = me.modo || getActiveMode();
+  const OPC = [['assessoria', 'Assessoria'], ['consultoria', 'Consultoria'], ['todos', 'Todos']];
+  return (
+    <div className="mode-picker" role="group" aria-label="Versão">
+      {OPC.map(([k, l]) => <button key={k} type="button" className={cur === k ? 'on' : ''} onClick={() => setActiveMode(k)}>{l}</button>)}
+    </div>
   );
 }
 
