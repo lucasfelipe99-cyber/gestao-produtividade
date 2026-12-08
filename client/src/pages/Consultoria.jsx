@@ -92,7 +92,7 @@ export function ConsResumo() {
                 </tr>
                 {aberto[l.business_id] && l.contas.map((c) => (
                   <tr key={c.id} className="pn-sub">
-                    <td style={{ paddingLeft: 34 }}><span className="chan" style={{ background: '#ffcb00', color: '#333' }}>Mercado Livre</span> {c.nickname || c.ml_user_id}{!c.ativa && <span className="muted small"> (desconectada)</span>}</td>
+                    <td style={{ paddingLeft: 34 }}><span className="chan" style={{ background: '#ffcb00', color: 'var(--tx-333333)' }}>Mercado Livre</span> {c.nickname || c.ml_user_id}{!c.ativa && <span className="muted small"> (desconectada)</span>}</td>
                     <Celulas c={c.atual} p={c.anterior} />
                   </tr>
                 ))}
@@ -127,7 +127,7 @@ function ContasML({ soDoAluno }) {
   const lista = data.contas.filter((c) => c.ativa || !soDoAluno);
   return (
     <Card title="Contas do Mercado Livre">
-      {!data.configurada && <p className="small" style={{ color: '#b26a00', marginTop: -6 }}>O app do Mercado Livre da Consultoria ainda não foi configurado no servidor. Assim que as chaves forem cadastradas, o botão Conectar passa a funcionar.</p>}
+      {!data.configurada && <p className="small" style={{ color: 'var(--tx-b26a00)', marginTop: -6 }}>O app do Mercado Livre da Consultoria ainda não foi configurado no servidor. Assim que as chaves forem cadastradas, o botão Conectar passa a funcionar.</p>}
       <table className="simple">
         <thead><tr>{!aluno && <th>Aluno</th>}<th>Conta</th><th>Situação</th><th>Última leitura</th><th>Ads</th><th /></tr></thead>
         <tbody>
@@ -135,7 +135,7 @@ function ContasML({ soDoAluno }) {
             <tr key={c.id} className={c.ativa ? '' : 'muted'}>
               {!aluno && <td>{c.cliente}</td>}
               <td><b>{c.nickname || c.ml_user_id}</b></td>
-              <td>{c.status === 'lendo' ? '⏳ lendo…' : c.status === 'erro' ? <span style={{ color: '#d83a52' }} title={c.erro}>⚠ erro</span> : c.ativa ? <span className="tag ok">conectada</span> : 'desconectada'}{c.erro && c.status !== 'erro' && <div className="small muted" title={c.erro}>com avisos</div>}</td>
+              <td>{c.status === 'lendo' ? '⏳ lendo…' : c.status === 'erro' ? <span style={{ color: 'var(--tx-d83a52)' }} title={c.erro}>⚠ erro</span> : c.ativa ? <span className="tag ok">conectada</span> : 'desconectada'}{c.erro && c.status !== 'erro' && <div className="small muted" title={c.erro}>com avisos</div>}</td>
               <td className="small">{c.ultima_leitura ? fmtDateTime(c.ultima_leitura) : '—'}</td>
               <td className="small">{c.ads_ok == null ? '—' : c.ads_ok ? 'sim' : <span className="muted" title="A conta não tem publicidade ou o app não tem acesso">sem acesso</span>}</td>
               <td className="row gap-s">{c.ativa && <button className="btn sm" onClick={() => atualizar(c)}>Atualizar agora</button>}{c.ativa && !aluno && <button className="btn sm" onClick={() => desconectar(c)}>Desconectar</button>}</td>
@@ -243,7 +243,7 @@ function TarefasAlunos({ equipe }) {
                 <input type="checkbox" checked={!!t.feita_em} onChange={() => marcar(t)} style={{ marginTop: 3 }} />
                 <span className="grow">
                   <b style={{ textDecoration: t.feita_em ? 'line-through' : 'none' }}>{t.titulo}</b>
-                  {t.prazo && <span className={'small ' + (atrasada(t) ? '' : 'muted')} style={atrasada(t) ? { color: '#d83a52' } : undefined}> · prazo {fmtDate(t.prazo.slice(0, 10))}</span>}
+                  {t.prazo && <span className={'small ' + (atrasada(t) ? '' : 'muted')} style={atrasada(t) ? { color: 'var(--tx-d83a52)' } : undefined}> · prazo {fmtDate(t.prazo.slice(0, 10))}</span>}
                   {t.descricao && <div className="small muted" style={{ whiteSpace: 'pre-wrap' }}>{t.descricao}</div>}
                   {t.feita_em && <div className="small muted">feita {fmtDateTime(t.feita_em)}{t.feita_por_nome ? ` por ${t.feita_por_nome}` : ''}</div>}
                 </span>

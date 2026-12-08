@@ -197,3 +197,6 @@ export const COMMON_CHANNELS = [
   ['Mercado Livre', '#ffcb00'], ['Shopee', '#ff642e'], ['Amazon', '#232f3e'], ['Magalu', '#0086ff'], ['Americanas', '#e60014'],
   ['Shein', '#222222'], ['TikTok Shop', '#fe2c55'], ['Loja própria', '#00c875'],
 ];
+
+// cor de texto que vem por parâmetro: no modo noturno usa a versão clara (tema-cores.css), senão a própria cor
+export const corTexto = (c) => (c ? `var(--tx-${String(c).replace('#', '').toLowerCase()}, ${c})` : 'var(--text)');

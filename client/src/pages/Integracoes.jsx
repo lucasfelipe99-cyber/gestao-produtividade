@@ -49,7 +49,7 @@ export default function Integracoes() {
                     <select value={a.rv_cliente || ''} disabled={busy === `l${a.id}`} onChange={(e) => link(a, e.target.value || null, null)}><option value="">— cliente —</option>{cat.clientes.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>
                     {a.rv_cliente && <select value={a.rv_conta || ''} disabled={busy === `l${a.id}`} onChange={(e) => link(a, a.rv_cliente, e.target.value || null)}><option value="">— conta —</option>{contas.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select>}
                   </div>)}</td>
-                <td className="small">{a.rv_sync_at ? <>{a.rv_sync_error ? <span style={{ color: '#c4273f' }}>{a.rv_sync_error}</span> : <b>{a.rv_count ?? 0}</b>}<div className="muted">{fmtDateTime(a.rv_sync_at)}</div></> : <span className="muted">ainda não leu</span>}</td>
+                <td className="small">{a.rv_sync_at ? <>{a.rv_sync_error ? <span style={{ color: 'var(--tx-c4273f)' }}>{a.rv_sync_error}</span> : <b>{a.rv_count ?? 0}</b>}<div className="muted">{fmtDateTime(a.rv_sync_at)}</div></> : <span className="muted">ainda não leu</span>}</td>
                 <td className="nowrap">{a.rv_conta && temApi && <><button className="btn sm" disabled={!!busy} onClick={() => sync(a)}>{busy === `s${a.id}` ? 'Lendo…' : 'Ler agora'}</button> {a.rv_count > 0 && <button className="btn sm" onClick={() => setVer(a)}>Ver</button>}</>}</td>
               </tr>
             );

@@ -51,7 +51,7 @@ export function GroupsView({ creating, setCreating }) {
   const sections = [];
   for (const b of businesses) { const items = groups.filter((g) => g.business_id === b.id); if (items.length) sections.push({ key: b.id, name: b.name, color: b.color, items }); }
   const none = groups.filter((g) => !g.business_id || !businesses.some((b) => b.id === g.business_id));
-  if (none.length) sections.push({ key: 0, name: 'Sem cliente', color: '#c4c4c4', items: none });
+  if (none.length) sections.push({ key: 0, name: 'Sem cliente', color: 'var(--tx-c4c4c4)', items: none });
 
   const form = creating && <GroupForm defaultBusiness={business} onClose={() => setCreating(false)} onSaved={(g) => { setStatus('open'); setSel(g.id); }} />;
   if (sel) {
@@ -363,7 +363,7 @@ function ListingsPanel({ i, call, colSpan, disabled }) {
     if (!ch) return;
     if (await call(`/group-items/${i.id}`, 'PATCH', { action: 'add_listing', channel_id: ch, value: val.trim() })) setVal('');
   };
-  const chanOf = (id) => channels.find((c) => c.id === id) || { name: '?', color: '#c4c4c4' };
+  const chanOf = (id) => channels.find((c) => c.id === id) || { name: '?', color: 'var(--tx-c4c4c4)' };
   const sorted = [...list].sort((a, b) => channels.findIndex((c) => c.id === a.channel_id) - channels.findIndex((c) => c.id === b.channel_id));
   const complete = list.filter(listingDone).length;
   return (

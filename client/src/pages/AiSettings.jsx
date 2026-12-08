@@ -34,7 +34,7 @@ function GoogleDrive({ isAdmin }) {
       {aviso && <p className="small" style={{ color: aviso === 'ok' ? '#00854d' : '#c4273f' }}>{aviso === 'ok' ? '✓ Google Drive conectado' : `Não conectou — ${aviso}`}</p>}
       {data.modo === 'conta_google' ? (
         <p>✓ Conectado como <b>{data.email || 'conta Google'}</b> <span className="small muted">desde {fmtDateTime(data.conectado_em)}</span>
-          {data.erro && <span className="small" style={{ color: '#c4273f' }}> · {data.erro}</span>}
+          {data.erro && <span className="small" style={{ color: 'var(--tx-c4273f)' }}> · {data.erro}</span>}
           {isAdmin && <> <a className="btn sm" href="/api/google/connect">Trocar conta</a> <button className="btn sm" onClick={sair}>Desconectar</button></>}</p>
       ) : null}
       {data.configurado && <RaizDrive data={data} isAdmin={isAdmin} />}
@@ -43,7 +43,7 @@ function GoogleDrive({ isAdmin }) {
           {data.modo === 'conta_servico' && <p className="small">Usando a conta de serviço <b>{data.email}</b> (precisa compartilhar cada pasta com ela).</p>}
           {data.oauth_disponivel
             ? (isAdmin ? <a className="btn primary" href="/api/google/connect">Conectar Google Drive</a> : <p className="small muted">Peça a um administrador para conectar.</p>)
-            : <p className="small" style={{ color: '#c4273f' }}>Para o botão funcionar, falta cadastrar <b>GOOGLE_OAUTH_CLIENT_ID</b> e <b>GOOGLE_OAUTH_CLIENT_SECRET</b> no Render. No Google Cloud, use este endereço de redirecionamento: <code>{data.redirect_uri}</code></p>}
+            : <p className="small" style={{ color: 'var(--tx-c4273f)' }}>Para o botão funcionar, falta cadastrar <b>GOOGLE_OAUTH_CLIENT_ID</b> e <b>GOOGLE_OAUTH_CLIENT_SECRET</b> no Render. No Google Cloud, use este endereço de redirecionamento: <code>{data.redirect_uri}</code></p>}
         </>
       )}
     </div>

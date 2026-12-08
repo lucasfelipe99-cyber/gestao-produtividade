@@ -307,7 +307,7 @@ function Panel() {
                   <td><Num v={a?.urg} bad /></td>
                   <td><Num v={a?.aPend} bad /></td>
                   <td><Num v={a?.noid} /></td>
-                  <td>{a?.gaps ? <Link to="/produtos" onClick={() => { try { localStorage.setItem('prod.biz', String(c.id)); } catch { /* */ } }}><b style={{ color: '#d83a52' }}>{a.gaps}</b></Link> : <span className="muted">0</span>}</td>
+                  <td>{a?.gaps ? <Link to="/produtos" onClick={() => { try { localStorage.setItem('prod.biz', String(c.id)); } catch { /* */ } }}><b style={{ color: 'var(--tx-d83a52)' }}>{a.gaps}</b></Link> : <span className="muted">0</span>}</td>
                   <td><Ratio done={rb[1]} total={rb[0]} /></td>
                   <td><Num v={tBiz('abertas')[c.id]} /> · <Num v={tBiz('atrasadas')[c.id]} bad /></td>
                   <td><Num v={PB.open[c.id]} /> · <Num v={PB.late[c.id]} bad /></td>

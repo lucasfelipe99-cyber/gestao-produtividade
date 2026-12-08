@@ -8,7 +8,7 @@ import StatusAnuncio from '../components/StatusAnuncio.jsx';
 // SKU que a plataforma informa e que é diferente do daqui (não é trocado sozinho)
 const nrm = (x) => String(x || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
 const skuDiferente = (r) => !!r.sku_api && !!nrm(r.sku_api) && nrm(r.sku_api) !== nrm(r.sku) && !['sku', 'semsku'].includes(nrm(r.sku_api));
-import { api, useData, toast, emitLocal, fmtDateTime } from '../lib.js';
+import { api, useData, toast, emitLocal, fmtDateTime, corTexto } from '../lib.js';
 import { Icon, Avatar, Modal, Field, Loading, Empty } from '../ui.jsx';
 import { useApp } from '../App.jsx';
 import { isNew } from './Skus.jsx';
@@ -145,7 +145,7 @@ export default function Ads() {
   const ctx = useMemo(() => {
     if (!data) return null;
     const bizName = (id) => businesses.find((b) => b.id === id)?.name || '—';
-    const ch = (id) => channels.find((c) => c.id === id) || { name: '—', color: '#c4c4c4' };
+    const ch = (id) => channels.find((c) => c.id === id) || { name: '—', color: 'var(--tx-c4c4c4)' };
     const acc = new Map((data.accounts || []).map((a) => [a.id, a]));
     const owner = (b, c) => data.owners.find((o) => o.business_id === b && o.channel_id === c)?.user_id || null;
     const adOwner = (b, c) => data.owners.find((o) => o.business_id === b && o.channel_id === c)?.ad_user_id || null;
@@ -432,7 +432,7 @@ export default function Ads() {
 }
 
 const Kp = ({ l, v, s, c, onClick, on }) => (
-  <div className={'kp' + (onClick ? ' click' : '') + (on ? ' on' : '')} onClick={onClick} style={{ '--kc': c || '#323338' }}>
+  <div className={'kp' + (onClick ? ' click' : '') + (on ? ' on' : '')} onClick={onClick} style={{ '--kc': corTexto(c) }}>
     <small>{l}</small><b>{v}</b>{s && <span>{s}</span>}
   </div>
 );

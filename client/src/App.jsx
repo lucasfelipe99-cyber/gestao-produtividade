@@ -187,6 +187,12 @@ function ClientPicker() {
   );
 }
 
+// modo noturno: liga no botão e fica guardado neste navegador (padrão: claro)
+function BotaoTema() {
+  const [t, setT] = useState(() => document.documentElement.dataset.tema || 'claro');
+  const trocar = () => { const n = t === 'escuro' ? 'claro' : 'escuro'; document.documentElement.dataset.tema = n; try { localStorage.setItem('tema', n); } catch { /* */ } setT(n); };
+  return <button className="icon-btn" title={t === 'escuro' ? 'Modo claro' : 'Modo noturno'} onClick={trocar}><Icon name={t === 'escuro' ? 'sol' : 'lua'} /></button>;
+}
 function UserMenu({ me, onLogout }) {
   const [pw, setPw] = useState(false);
   const [form, setForm] = useState({ current: '', next: '' });
@@ -199,6 +205,7 @@ function UserMenu({ me, onLogout }) {
       <div className="me">
         <Avatar name={me.name} id={me.id} />
         <div className="me-info"><b>{me.name}</b><small>{me.role === 'admin' ? 'Administrador' : me.role === 'client' ? 'Cliente' : 'Colaborador'}</small></div>
+        <BotaoTema />
         <button className="icon-btn" title="Alterar senha" onClick={() => setPw(true)}><Icon name="key" /></button>
         <button className="icon-btn" title="Sair" onClick={onLogout}><Icon name="logout" /></button>
       </div>

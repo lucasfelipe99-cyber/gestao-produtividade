@@ -118,7 +118,7 @@ function ClientWall({ tabs }) {
   const { data } = useData(`/client-posts?business=${sel}${onlyMeetings ? '&kind=meeting' : ''}${search.trim() ? '&q=' + encodeURIComponent(search.trim()) : ''}`);
   const stat = (id) => (summary.data || []).find((s) => (s.business_id ?? null) === id) || {};
   const total = (summary.data || []).reduce((a, s) => a + s.posts, 0);
-  const current = sel === 'all' ? null : sel === 'general' ? { name: 'Geral (todos os clientes)', color: '#676879' } : businesses.find((b) => String(b.id) === String(sel));
+  const current = sel === 'all' ? null : sel === 'general' ? { name: 'Geral (todos os clientes)', color: 'var(--tx-676879)' } : businesses.find((b) => String(b.id) === String(sel));
   const bizOf = (id) => businesses.find((b) => b.id === id);
 
   return (
@@ -164,7 +164,7 @@ function ClientWall({ tabs }) {
           <PostComposer key={sel} business={sel} businesses={businesses} />
           {!data ? <Loading /> : !data.length ? <Empty>Nenhum comentário ainda{current ? ` para ${current.name}` : ''}. Escreva o primeiro acima.</Empty> : (
             <ul className="updates">
-              {data.map((p) => <Post key={p.id} p={p} biz={sel === 'all' ? bizOf(p.business_id) || (p.business_id ? null : { name: 'Geral', color: '#676879' }) : null} businesses={businesses} />)}
+              {data.map((p) => <Post key={p.id} p={p} biz={sel === 'all' ? bizOf(p.business_id) || (p.business_id ? null : { name: 'Geral', color: 'var(--tx-676879)' }) : null} businesses={businesses} />)}
             </ul>
           )}
         </section>
@@ -415,7 +415,7 @@ function Transcricao({ businessId, businesses, onClose }) {
                   {equipe.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
                 </select>
                 {!t.para && (sg ? <button type="button" className="btn sm" onClick={() => setT(t.k, { para: sg.v })}>Citado: {t.citado || 'cliente'} → usar {sg.l}</button>
-                  : <span className="small" style={{ color: '#b26a00' }}>{t.citado ? `Citado "${t.citado}" — identifique quem é` : 'Ninguém foi citado — identifique quem faz'}</span>)}
+                  : <span className="small" style={{ color: 'var(--tx-b26a00)' }}>{t.citado ? `Citado "${t.citado}" — identifique quem é` : 'Ninguém foi citado — identifique quem faz'}</span>)}
                 <label className="small row gap-s">Prazo <input type="date" value={t.prazo} min={maisDias(1)} max={maisDias(7)} onChange={(e) => setT(t.k, { prazo: e.target.value })} /></label>
                 {t.para !== 'aluno' && <select value={t.prioridade} onChange={(e) => setT(t.k, { prioridade: e.target.value })}>{PRIO_OPC.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>}
               </div>}
