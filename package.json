@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server/index.js",
     "build": "npm --prefix client install --include=dev && npm --prefix client run build",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "test": "node --test --test-concurrency=1 test/regras.test.mjs"
   },
   "keywords": [],
   "author": "",

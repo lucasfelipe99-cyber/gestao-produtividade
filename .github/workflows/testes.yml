@@ -1,0 +1,24 @@
+# Testes automáticos das regras críticas: rodam no GitHub a cada push e a cada pull request.
+# Usam um Postgres de teste do próprio GitHub (nunca o de produção).
+name: Testes
+on: [push, pull_request]
+jobs:
+  regras:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci || npm install
+      - run: npm test
+        env:
+          TEST_PG_URL: postgres://postgres@localhost:5432
