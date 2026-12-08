@@ -27,6 +27,7 @@ import { loadScope, clientGuard, recordGuard, responseFilter, CLIENT_TABS, inSco
 import { aplicarModo, limparTipos, CONS_TABS, ALUNO_TABS, TIPOS, podeConsultoria } from './tipos.js';
 import { registerConsultoria, consTick } from './consultoria.js';
 import { registerReunioes } from './reunioes.js';
+import { registerFaltaSubir } from './faltasubir.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -2233,6 +2234,7 @@ registerGestao(app, { requireTab });
 registerAgents(app, { requireTab });
 registerConsultoria(app);
 registerReunioes(app, { requireTab });
+registerFaltaSubir(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./status.js').then((m) => setTimeout(() => m.statusInicial().catch((e) => console.error('[status anúncios]', e.message)), 60_000)).catch(() => {});
 import('./envio.js').then((m) => setTimeout(() => m.unificarEnvios().then((n) => n && console.log(`[envio] ${n} anúncio(s) com envios juntados numa versão só`)).catch((e) => console.error('[envio]', e.message)), 20_000)).catch(() => {});

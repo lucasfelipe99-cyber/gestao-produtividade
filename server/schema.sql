@@ -1209,3 +1209,18 @@ ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_status TEXT;
 ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_erro TEXT;
 ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS tamanho INT;
 ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS fora_do_banco_em TIMESTAMPTZ;
+
+-- v66: "Falta subir" — SKU vivo numa conta do cliente e sem anúncio em outra; "Não subir aqui" guarda o motivo (some da lista, não apaga nada)
+CREATE TABLE IF NOT EXISTS ads_nao_subir (
+  id SERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  account_id INT NOT NULL REFERENCES mkt_accounts(id) ON DELETE CASCADE,
+  sku_norm TEXT NOT NULL,
+  sku TEXT,
+  motivo TEXT,
+  por INT REFERENCES users(id) ON DELETE SET NULL,
+  em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ativo BOOLEAN NOT NULL DEFAULT true
+);
+CREATE INDEX IF NOT EXISTS ads_nao_subir_conta ON ads_nao_subir (account_id, sku_norm) WHERE ativo;

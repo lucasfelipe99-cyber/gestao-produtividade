@@ -23,7 +23,7 @@ const STAGE = {
   analisar: ['Grok achando a causa', 'orange'], revisao_grok: ['Grok revisando', 'orange'], na_fila: ['Na fila de envio', 'purple'], enviado: ['Enviado (teste)', 'blue'], aplicado: ['Contenção aprovada', 'green'], sugerida: ['Grok vai avaliar', 'orange'], descartado: ['Descartado', 'gray'],
 };
 const Stage = ({ s }) => { const [l, c] = STAGE[s] || [s, 'gray']; return <span className={`gc-st ${c}`}>{l}</span>; };
-const KIND = { ficha: 'Ficha do produto', atualizar: 'Nova versão da ficha', texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
+const KIND = { ficha: 'Ficha do produto', atualizar: 'Nova versão da ficha', texto: 'Título e descrição', subir: 'Subir (título/descrição aprovados)', criar: 'Criar anúncio', melhorar: 'Melhorar anúncio', lacuna: 'Falta neste canal', duplicar: 'Duplicar para outro canal', oportunidade: 'Oportunidade aprovada', fotos: 'Fotos da trilha', clip: 'Clip', promocao: 'Promoção/cupom', ads: 'Ads' };
 
 export default function Contas() {
   const [guia, setGuia] = useState(false);
@@ -213,10 +213,12 @@ function DecideBar({ it, onClose }) {
   return (<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
     <button className="btn primary" onClick={async () => { if (await decide(it.id, true)) onClose(); }}>Aprovar {label}</button></>);
 }
-const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações' };
+const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações', preco: 'Preço' };
+const brlPreco = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 function ParteValor({ k, v }) {
   if (v == null || v === '') return <span className="muted">—</span>;
-  if (k === 'titulo') return <b>{v} <span className="muted small">({String(v).length}/60)</span></b>;
+  if (k === 'titulo') return <b>{v} <span className="muted small">({String(v).length} caracteres)</span></b>;
+  if (k === 'preco') return <b>{brlPreco(v)}</b>;
   if (k === 'ficha' && typeof v === 'object') return <div className="small">{(Array.isArray(v) ? v.map((x) => [x.nome || x.id, x.valor]) : Object.entries(v)).map(([a, b]) => <div key={a}><b>{a}:</b> {String(b)}</div>)}</div>;
   if (typeof v === 'object') return <pre className="gc-json">{JSON.stringify(v, null, 1)}</pre>;
   return <div style={{ whiteSpace: 'pre-wrap' }}>{String(v)}</div>;
@@ -257,18 +259,27 @@ function AnuncioDetail({ it, onClose }) {
   const d = it.data || {};
   const sit = it.partes_sit || { propostas: [], aguardando: [] };
   const aguardando = it.stage === 'aguardando_aprovacao';
+  const [preco, setPreco] = useState('');
   const decidirParte = async (k, ok) => {
     let motivo = null;
     if (!ok) { motivo = window.prompt(`Por que reprovar ${PARTE_NOME[k]}? (o agente refaz só essa parte)`); if (motivo === null) return; }
-    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, parte: k } }); emitLocal(); toast(`${PARTE_NOME[k]} ${ok ? 'aprovado' : 'reprovado'}`, 'success'); }
+    try { await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok, motivo, parte: k, ...(k === 'preco' ? { valor: preco } : {}) } }); emitLocal(); toast(`${PARTE_NOME[k]} ${ok ? 'aprovado' : 'reprovado'}`, 'success'); }
     catch (e) { toast(e.message, 'error'); }
   };
+  const dup = d.duplicar;
   return (
     <Modal title={`${KIND[it.kind] || ''} · ${it.sku || ''} · ${it.business_name} · ${it.channel_name || ''}`} wide onClose={onClose} footer={<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>}>
       {(it.ad_code || linkDoAnuncio(it)) && <p className="small" style={{ marginTop: 0 }}>Anúncio na plataforma: <AdLink i={it} /></p>}
       <p><Stage s={it.stage} /> {d.alerta && <span className="tag danger">{d.alerta}</span>} {sit.propostas.length > 0 && <span className="small muted">{sit.propostas.length - sit.aguardando.length} de {sit.propostas.length} parte(s) decidida(s)</span>}</p>
       {it.tab === 'texto' && <ClaudeGrok it={it} />}
       {it.tab === 'texto' && it.sku && <FichaBase it={it} />}
+      {dup && (
+        <div className="gc-live small" style={{ marginBottom: 10 }}>
+          <b>Duplicar para {dup.marketplace} · {dup.conta}</b> — anúncio base: {dup.base.marketplace} · {dup.base.conta} · {dup.base.link ? <a href={dup.base.link} target="_blank" rel="noreferrer">{dup.base.ad_code}</a> : dup.base.ad_code}
+          <div className="muted">O agente adapta só título, descrição, ficha e categoria ao canal. Estoque, frete e fotos vêm do anúncio base{d.envio_extra?.estoque != null ? ` (estoque ${d.envio_extra.estoque}` : ' ('}{d.envio_extra?.frete_gratis != null ? `, frete ${d.envio_extra.frete_gratis ? 'grátis' : 'pago'}` : ''}, {(d.envio_extra?.fotos || []).length} foto(s)). O preço é você quem define.</div>
+          {d.base?.preco_base != null && <div className="muted">Preço do anúncio base: {brlPreco(d.base.preco_base)}</div>}
+        </div>
+      )}
       {it.kind === 'lacuna' && <p className="small">Está no ar em outro canal ({d.titulo_origem}) e não existe no {it.channel_name}. {d.grok?.motivo && <>Grok: {d.grok.motivo}</>}</p>}
       {(d.melhorias || []).length > 0 && <div className="gc-live small"><b>Pontos de melhoria:</b> {d.melhorias.map((m) => `${PARTE_NOME[m.item] || m.item}: ${m.o_que_melhorar}`).join(' · ')}</div>}
       {d.draft ? (<>
@@ -280,9 +291,10 @@ function AnuncioDetail({ it, onClose }) {
               <div className="gc-parte-h"><b>{PARTE_NOME[k] || k}</b>
                 {p?.s === 'aprovado' ? <span className="gc-st green">Aprovado · {p.by}</span> : p?.s === 'reprovado' ? <span className="gc-st gray">Reprovado · {p.motivo || 'sem motivo'}</span> : <span className="gc-st purple">Aguardando você</span>}
                 <span className="grow" />
-                {aguardando && !p && <><button className="btn sm" onClick={() => decidirParte(k, false)}>Reprovar</button> <button className="btn sm primary" onClick={() => decidirParte(k, true)}>Aprovar {PARTE_NOME[k]?.toLowerCase()}</button></>}
+                {aguardando && !p && k === 'preco' && <><span className="small">R$</span> <input className="sm" style={{ width: 110 }} inputMode="decimal" placeholder="0,00" value={preco} onChange={(e) => setPreco(e.target.value)} /> <button className="btn sm primary" disabled={!preco.trim()} onClick={() => decidirParte(k, true)}>Aprovar preço</button></>}
+                {aguardando && !p && k !== 'preco' && <><button className="btn sm" onClick={() => decidirParte(k, false)}>Reprovar</button> <button className="btn sm primary" onClick={() => decidirParte(k, true)}>Aprovar {PARTE_NOME[k]?.toLowerCase()}</button></>}
               </div>
-              <div className="gc-ro"><ParteValor k={k} v={p?.s === 'aprovado' ? p.valor : d.draft[k]} /></div>
+              <div className="gc-ro">{k === 'preco' && p?.s !== 'aprovado' ? <span className="muted">Defina o preço para este canal.</span> : <ParteValor k={k} v={p?.s === 'aprovado' ? p.valor : d.draft[k]} />}</div>
             </div>
           );
         })}
@@ -917,6 +929,7 @@ function Envios({ one }) {
   const { data } = useData('/agents/items?tab=envio', [], { live: ['gc', 'ads'] });
   const [v, setV] = useState('aprovar');
   const [canal, setCanal] = useState('');
+  const [pacote, setPacote] = useState(null);
   if (!data) return <Loading />;
   const doCliente = data.filter((i) => i.business_id === one.id && (!canal || String(i.channel_id) === canal));
   const canais = [...new Map(data.filter((i) => i.business_id === one.id).map((i) => [String(i.channel_id), i])).values()];
@@ -944,7 +957,7 @@ function Envios({ one }) {
     try { await api(`/agents/envios/${i.id}/restaurar-fotos`, { method: 'POST' }); emitLocal(); toast('Galeria anterior em Aguardando aprovação', 'success'); } catch (e) { toast(e.message, 'error'); }
   };
   const recusar = (id) => { const m = window.prompt('Por que recusar o envio? (nada sobe para a plataforma)', ''); if (m !== null) acao(id, 'recusar', { motivo: m }); };
-  const aptos = grupos.aprovar.filter((i) => i.data?.previa?.ok && !anuncioBloqueado(i.plat_status));
+  const aptos = grupos.aprovar.filter((i) => i.data?.previa?.ok && !i.data?.previa?.manual && !anuncioBloqueado(i.plat_status));
   const aprovarTodos = async () => { if (!aptos.length || !confirm(`Aprovar e subir ${aptos.length} anúncio(s) com prévia? (anúncios excluídos na plataforma ficam de fora)`)) return; for (const i of aptos) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${aptos.length} envio(s) na fila`, 'success'); };
   const hojeISO = new Date().toISOString().slice(0, 10);
   const espera = (i) => { const d = i.data || {}; return i.fila_envio ? 'fila' : d.trava_ate && d.trava_ate > hojeISO ? 'trava' : (d.erro_envio || d.erro_envio_em) ? 'tentar' : 'entrando'; };
@@ -960,6 +973,7 @@ function Envios({ one }) {
         {isAdmin && v === 'subindo' && grupos.subindo.some((i) => espera(i) === 'tentar') && <button className="btn sm" onClick={agora}>Tentar agora os que falharam</button>}
       </div>
       {v === 'subindo' && <FilaAoVivo one={one} canal={canal} />}
+      {pacote && <PacoteManual i={pacote} onClose={() => setPacote(null)} recusar={recusar} />}
       {!lista.length ? <Empty>{{ aprovar: 'Nenhum envio esperando sua aprovação.', subindo: 'Nada esperando para subir.', concluido: 'Nada enviado ainda.', falhou: 'Nenhum envio falhou.' }[v]}</Empty> : (
         <div className="card table-wrap">
           <table className="simple">
@@ -983,6 +997,7 @@ function Envios({ one }) {
                   </td>
                   <td className="small" style={{ verticalAlign: 'top' }}>
                     {v === 'aprovar' && <>{bloq ? <div style={{ color: '#c4273f' }}><b>{i.plat_status === 'excluido' ? 'Anúncio excluído na plataforma' : 'Anúncio não existe mais na conta'}</b>: não dá para subir alteração. <div style={{ marginTop: 4 }}><button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></div></div>
+                      : d.previa?.manual ? <><button className="btn sm primary" onClick={() => setPacote(i)}>Ver pacote e subir na mão</button></>
                       : d.previa ? <><button className="btn sm primary" onClick={() => acao(i.id, 'aprovar')}>Aprovar e subir</button> <button className="btn sm" onClick={() => recusar(i.id)}>Recusar</button></> : <span className="muted">espere a prévia</span>}
                       {d.trava_ate && <div className="gc-st orange" style={{ marginTop: 4 }}>Trava de 7 dias até {d.trava_ate.split('-').reverse().join('/')}</div>}</>}
                     {v === 'subindo' && <><span className="gc-st green">Aprovado</span><div className="muted">{d.aprovado_envio?.por} · {fmtDateTime(d.aprovado_envio?.em)}</div>
@@ -992,7 +1007,7 @@ function Envios({ one }) {
                         tentar: <><div style={{ color: '#c4273f' }}>Não subiu ({fmtDateTime(d.erro_envio_em)}): {d.erro_envio || 'sem motivo informado'}</div><div className="muted">Tenta de novo 1 h depois da falha ({Number(d.tentativas_envio) || 0} de 3).</div></>,
                         entrando: <span className="muted">Entra na fila em até 10 min</span>,
                       }[espera(i)]}</div></>}
-                    {v === 'concluido' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div>
+                    {v === 'concluido' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.manual ? `subido na mão · ${d.manual.por}${d.manual.codigo ? ` · ${d.manual.codigo}` : ''}` : d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div>
                       {d.galeria_anterior?.fotos?.length > 0 && <div style={{ marginTop: 4 }}><button className="btn sm" onClick={() => restaurar(i)}>Restaurar galeria anterior</button></div>}</>}
                     {v === 'falhou' && <Falha i={i} acao={acao} recusar={recusar} />}
                   </td>
@@ -1007,6 +1022,48 @@ function Envios({ one }) {
 }
 
 // fotos do envio: antes (no ar) → depois (a galeria aprovada, na ordem), com a origem de cada foto
+// anúncio novo (criar/duplicar): tudo o que precisa para subir na mão, pronto para copiar
+function PacoteManual({ i, onClose, recusar }) {
+  const { data: it } = useData(`/agents/items/${i.id}`, [i.id]);
+  const [codigo, setCodigo] = useState('');
+  const n = it?.data?.envio_partes?.anuncio_novo;
+  const copiar = (t) => { navigator.clipboard?.writeText(String(t ?? '')).then(() => toast('Copiado', 'success')).catch(() => {}); };
+  const fichaTxt = (f) => (Array.isArray(f) ? f.map((x) => `${x.nome || x.id}: ${x.valor}`) : Object.entries(f || {}).map(([a, b]) => `${a}: ${b}`)).join('\n');
+  const linha = (rot, val, txt) => (
+    <tr><th style={{ width: 150, verticalAlign: 'top' }}>{rot}</th><td style={{ whiteSpace: 'pre-wrap' }}>{val ?? <span className="muted">—</span>}</td>
+      <td style={{ width: 70, verticalAlign: 'top' }}>{(txt ?? val) != null && <button className="btn sm" onClick={() => copiar(txt ?? val)}>Copiar</button>}</td></tr>
+  );
+  const subi = async () => {
+    try { await api(`/agents/envios/${i.id}/subido-manual`, { method: 'POST', body: { codigo } }); emitLocal(); toast('Marcado como subido. Entra no catálogo na próxima leitura da plataforma.', 'success'); onClose(); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title={`Pacote para subir na mão · ${i.channel_name || ''} · ${i.sku || ''}`} wide onClose={onClose}
+      footer={<><button className="btn" onClick={() => { recusar(i.id); onClose(); }}>Recusar</button><span className="grow" />
+        <input className="sm" placeholder="Código do anúncio criado (opcional)" value={codigo} onChange={(e) => setCodigo(e.target.value)} style={{ width: 240 }} />
+        <button className="btn primary" disabled={!n} onClick={subi}>Subi na mão</button></>}>
+      {!it ? <Loading /> : !n ? <p className="muted">Este envio não tem anúncio novo.</p> : (<>
+        {n.conta && <p className="small" style={{ marginTop: 0 }}>Conta de destino: <b>{n.conta}</b>{n.duplicado_de && <> · duplicado de {n.duplicado_de.marketplace} ({n.duplicado_de.conta}, {n.duplicado_de.link ? <a href={n.duplicado_de.link} target="_blank" rel="noreferrer">{n.duplicado_de.ad_code}</a> : n.duplicado_de.ad_code})</>}</p>}
+        <table className="simple small"><tbody>
+          {linha('Título', n.titulo)}
+          {linha('Preço', n.preco != null ? Number(n.preco).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : null, n.preco != null ? String(n.preco).replace('.', ',') : null)}
+          {linha('Estoque', n.estoque)}
+          {linha('Frete', n.frete_gratis == null ? null : `${n.frete_gratis ? 'Grátis' : 'Pago'}${n.logistica ? ` · ${n.logistica}` : ''}`)}
+          {linha('Categoria', n.categoria == null ? null : typeof n.categoria === 'object' ? `${n.categoria.nome || ''} ${n.categoria.id ? `(${n.categoria.id})` : ''}` : String(n.categoria))}
+          {linha('Descrição', n.descricao)}
+          {linha('Ficha técnica', n.ficha ? fichaTxt(n.ficha) : null)}
+          {n.variacoes && linha('Variações', JSON.stringify(n.variacoes, null, 1))}
+        </tbody></table>
+        <div style={{ marginTop: 10 }}><b className="small">Fotos, na ordem ({(n.fotos || []).length})</b>
+          <div className="row gap-s wrap" style={{ marginTop: 4 }}>{(n.fotos || []).map((f, k) => {
+            const url = typeof f === 'number' ? `/api/gc/files/${f}` : f;
+            return <a key={k} href={url} target="_blank" rel="noreferrer" download={`${i.sku || 'foto'}-${k + 1}.jpg`} title={`Foto ${k + 1} — clique para abrir/baixar`}><img src={url} alt="" style={{ width: 84, height: 84, objectFit: 'cover', borderRadius: 4, border: '1px solid #e6e9ef' }} /></a>;
+          })}{!(n.fotos || []).length && <span className="muted small">sem fotos</span>}</div>
+        </div>
+      </>)}
+    </Modal>
+  );
+}
 function GaleriaEnvio({ i }) {
   const [ver, setVer] = useState(false);
   const { data } = useData(ver ? `/agents/envios/${i.id}/galeria` : null, [ver, i.id]);

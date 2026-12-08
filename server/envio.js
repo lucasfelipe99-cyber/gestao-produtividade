@@ -53,6 +53,15 @@ export async function prepararEnvio(itemId) {
   const it = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1 AND i.tab='envio' AND i.stage='na_fila'`, [itemId]))[0];
   if (!it) return null;
   const d = it.data || {};
+  // anúncio novo (criar/duplicar): a criação pela API ainda não existe — a prévia é o pacote para subir na mão
+  if (!it.ad_id && d.envio_partes?.anuncio_novo) {
+    const n = d.envio_partes.anuncio_novo;
+    const previa = { ok: true, manual: true, mudaria: [{ campo: 'Anúncio novo', de: null, para: n.titulo || it.title || it.sku }],
+      avisos: ['A criação de anúncio pela API ainda não existe: abra o pacote, suba na mão e marque "Subi na mão".'] };
+    await pool.query('UPDATE gc_items SET data = data || $2::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ previa })]);
+    broadcast(it.company_id, { type: 'gc' });
+    return previa;
+  }
   const dados = { ...(d.envio_partes || {}) };
   if (Array.isArray(dados.fotos)) dados.fotos = dados.fotos.map((f) => (typeof f === 'number' ? `gestao://foto/${f}` : f));
   const previa = await simularAnuncio(it, dados);

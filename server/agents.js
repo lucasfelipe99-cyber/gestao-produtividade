@@ -205,7 +205,9 @@ async function enviarAprovado(it, quem) {
   if (it.tab === 'texto' || it.tab === 'anuncio') {
     const partes = {};
     for (const [k, p] of Object.entries(d.partes || {})) if (p.s === 'aprovado') partes[k] = p.valor;
-    if (it.tab === 'anuncio' && !it.ad_id) return criarEnvio(base, { anuncio_novo: { ...(d.draft || {}), ...partes } }, 'Criar anúncio', quem, it.id);
+    // anúncio novo (inclui o duplicado de outro canal): leva também estoque, frete e fotos do anúncio base e a conta de destino
+    if (it.tab === 'anuncio' && !it.ad_id) return criarEnvio(base, { anuncio_novo: { ...(d.draft || {}), ...partes, ...(d.envio_extra || {}),
+      ...(d.duplicar ? { conta_id: d.duplicar.conta_id, conta: d.duplicar.conta, duplicado_de: d.duplicar.base } : {}) } }, it.kind === 'duplicar' ? 'Duplicar para outro canal' : 'Criar anúncio', quem, it.id);
     if (it.tab === 'texto' && it.ad_id && !partes.ficha) await pedirFichaPlataforma(it.company_id, { id: it.ad_id }, 'Sistema');
     return criarEnvio(base, partes, it.tab === 'texto' ? 'Título e descrição' : 'Criar anúncio', quem, it.id);
   }
@@ -227,7 +229,7 @@ async function enviarAprovado(it, quem) {
 }
 
 // decisão de um item (pelo gestor ou automática pela curva). u = { id, name, company_id, timezone }
-export async function decidir(it, u, { ok, motivo = null, parte = '', video, fotos = null } = {}) {
+export async function decidir(it, u, { ok, motivo = null, parte = '', video, fotos = null, valor = null } = {}) {
     const req = { body: { parte, video } };
     const s = await settings(u.company_id);
     const live = 'aprovado';
@@ -239,7 +241,15 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video, fot
       const props = partesPropostas(it);
       if (!props.includes(parte)) throw new HttpError(400, `Aprove cada parte separadamente (${props.map(nomeParte).join(', ') || 'nenhuma parte'})`);
       if (it.data?.partes?.[parte]) throw new HttpError(400, `${nomeParte(parte)} já foi decidido`);
-      const data = { ...it.data, partes: { ...(it.data.partes || {}), [parte]: { s: ok ? 'aprovado' : 'reprovado', valor: ok ? it.data.draft?.[parte] : undefined, motivo: ok ? null : motivo || null, by: u.name, at: new Date().toISOString() } } };
+      // preço (duplicar): quem define é o gestor, na aprovação
+      let valorAprovado = ok ? it.data.draft?.[parte] : undefined;
+      if (parte === 'preco') {
+        if (!ok) throw new HttpError(400, 'O preço não é reprovado: informe o valor e aprove');
+        const v = Number(String(valor ?? '').replace(/\./g, '').replace(',', '.'));
+        if (!(v > 0)) throw new HttpError(400, 'Informe o preço (R$) para aprovar');
+        valorAprovado = Math.round(v * 100) / 100;
+      }
+      const data = { ...it.data, partes: { ...(it.data.partes || {}), [parte]: { s: ok ? 'aprovado' : 'reprovado', valor: valorAprovado, motivo: ok ? null : motivo || null, by: u.name, at: new Date().toISOString() } } };
       const st = situacao({ ...it, data });
       set.data = data;
       what = ok ? `${nomeParte(parte)} aprovado pelo gestor` : `${nomeParte(parte)} reprovado: ${motivo || '—'}`;
@@ -680,7 +690,7 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/items/:id/decide', T, wrap(async (req, res) => {
     const u = req.user;
     const it = await loadVisible(u, int(req.params.id));
-    await decidir(it, u, { ok: !!req.body?.ok, motivo: txt(req.body?.motivo, 1000), parte: req.body?.parte, video: req.body?.video, fotos: Array.isArray(req.body?.fotos) ? req.body.fotos : null });
+    await decidir(it, u, { ok: !!req.body?.ok, motivo: txt(req.body?.motivo, 1000), parte: req.body?.parte, video: req.body?.video, fotos: Array.isArray(req.body?.fotos) ? req.body.fotos : null, valor: req.body?.valor ?? null });
     done(u); res.json({ ok: true });
   }));
 
@@ -721,6 +731,7 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/envios/:id/aprovar', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
     if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    if (it.data?.envio_partes?.anuncio_novo && !it.ad_id) throw new HttpError(409, 'Anúncio novo: a criação pela API ainda não existe. Use "Ver pacote" e "Subi na mão".');
     if (!it.data?.previa) throw new HttpError(409, 'Espere a prévia do que muda antes de aprovar');
     // galeria com poucas fotos: só sobe com confirmação (a plataforma troca a galeria inteira pela lista)
     const nFotos = Array.isArray(it.data?.envio_partes?.fotos) ? it.data.envio_partes.fotos.length : null;
@@ -756,6 +767,18 @@ export function registerAgents(app, { requireTab }) {
     const base = { company_id: it.company_id, business_id: it.business_id, channel_id: it.channel_id, ad_id: it.ad_id, sku: it.sku, title: it.title };
     const novo = await criarEnvio(base, { fotos }, 'Fotos (restaurar galeria anterior)', req.user.name, null);
     done(req.user); res.json({ ok: true, envio: novo });
+  }));
+  // anúncio novo subido na mão (com o pacote pronto): fecha o envio; o anúncio entra no catálogo na próxima leitura da plataforma
+  app.post('/api/agents/envios/:id/subido-manual', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio' || it.stage !== 'na_fila' || !it.data?.envio_partes?.anuncio_novo) throw new HttpError(409, 'Este envio não é um anúncio novo esperando subir');
+    const codigo = txt(req.body?.codigo, 60) || null;
+    const agora = new Date().toISOString();
+    await pool.query(`UPDATE gc_items SET stage='enviado', data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+      [it.id, JSON.stringify({ manual: { por: req.user.name, em: agora, codigo }, enviado_em: agora, real: true, envio: { ok: true, manual: true, mudaria: [{ campo: 'Anúncio novo', de: null, para: codigo || 'subido na mão' }] } }),
+        JSON.stringify([{ at: agora, by: req.user.name, what: `Subiu na mão${codigo ? ` (${codigo})` : ''}` }])]);
+    broadcast(it.company_id, { type: 'gc' }); broadcast(it.company_id, { type: 'ads' });
+    done(req.user); res.json({ ok: true });
   }));
   app.post('/api/agents/envios/:id/recusar', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));

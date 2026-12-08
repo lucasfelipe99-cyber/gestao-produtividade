@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import FaltaSubir from './FaltaSubir.jsx';
 import StatusAnuncio from '../components/StatusAnuncio.jsx';
 // SKU que a plataforma informa e que é diferente do daqui (não é trocado sozinho)
 const nrm = (x) => String(x || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
@@ -128,6 +129,7 @@ export default function Ads() {
   const [sel, setSel] = useState(() => new Set());
   const [hidden, setHidden] = useState(() => LS('ads.hidden', []));
   const [modal, setModal] = useState(null);
+  const [aba, setAba] = useState('lista');
   // a tela sempre abre com os grupos (a partir de Vendas do mês) recolhidos: visão fechada primeiro
   const [folded, setFolded] = useState(() => Object.keys(GROUPS));
   const fold = (g) => setFolded(folded.includes(g) ? folded.filter((x) => x !== g) : [...folded, g]);
@@ -278,10 +280,16 @@ export default function Ads() {
     </th>
   );
 
+  if (aba === 'falta') return (
+    <div className="ads-page">
+      <div className="ads-head"><h1>Anúncios</h1><div className="mini-seg" style={{ marginLeft: 12 }}><button className={aba === 'lista' ? 'on' : ''} onClick={() => setAba('lista')}>Anúncios</button><button className={aba === 'falta' ? 'on' : ''} onClick={() => setAba('falta')}>Falta subir</button></div><span className="grow" /></div>
+      <FaltaSubir />
+    </div>
+  );
   return (
     <div className="ads-page">
       <div className="ads-head">
-        <h1 className="grow">Anúncios</h1>
+        <h1>Anúncios</h1><div className="mini-seg" style={{ marginLeft: 12 }}><button className={aba === 'lista' ? 'on' : ''} onClick={() => setAba('lista')}>Anúncios</button><button className={aba === 'falta' ? 'on' : ''} onClick={() => setAba('falta')}>Falta subir</button></div><span className="grow" />
         <div className="ads-actions">
           <button className="btn primary" onClick={() => setModal({ t: 'new' })}><Icon name="plus" size={15} /> Anúncio</button>
           <MoreMenu isAdmin={isAdmin} onPick={(t) => setModal({ t })} />

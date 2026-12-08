@@ -177,3 +177,71 @@ describe('7. Arquivos fora do banco (Drive)', () => {
     assert.equal(f.tem, true, 'a foto saiu do banco sem o Drive confirmar');
   });
 });
+
+describe('8. Falta subir e duplicar para outro canal', () => {
+  let shopee, contaShopee;
+  before(async () => {
+    shopee = (await t.one(`INSERT INTO channels (company_id, name) VALUES ($1,'Shopee') RETURNING id`, [t.d.empresa])).id;
+    contaShopee = (await t.one(`INSERT INTO mkt_accounts (company_id, business_id, channel_id, name) VALUES ($1,$2,$3,'Loja Shopee') RETURNING id`, [t.d.empresa, t.d.alfa, shopee])).id;
+  });
+  const daConta = (lista, conta) => (lista || []).filter((r) => r.conta_id === conta).map((r) => r.sku);
+  it('SKU vivo no ML aparece como "precisa subir" na conta da Shopee; excluído não conta como vivo', async () => {
+    const r = await t.api('admin', '/ads/falta-subir');
+    assert.equal(r.status, 200);
+    assert.deepEqual(daConta(r.json, contaShopee), ['S1']);
+    assert.equal(r.json[0].bases[0].ad_id, t.d.adAlfa);
+  });
+  it('a comparação é por conta e não mistura clientes', async () => {
+    const r = await t.api('soAlfa', '/ads/falta-subir');
+    assert.ok(!(r.json || []).some((x) => x.business_id === t.d.beta), 'apareceu SKU da Beta para quem só vê a Alfa');
+    assert.ok(!(r.json || []).some((x) => x.sku === 'S2'), 'o S2 é da Beta: não pode faltar numa conta da Alfa');
+  });
+  it('"Não subir aqui" exige motivo, tira da lista e dá para desfazer', async () => {
+    assert.equal((await t.api('admin', '/ads/falta-subir/nao-subir', { method: 'POST', body: { conta_id: contaShopee, sku: 'S1' } })).status, 400);
+    assert.equal((await t.api('admin', '/ads/falta-subir/nao-subir', { method: 'POST', body: { conta_id: contaShopee, sku: 'S1', motivo: 'categoria proibida' } })).status, 200);
+    assert.deepEqual(daConta((await t.api('admin', '/ads/falta-subir')).json, contaShopee), []);
+    const ocultos = (await t.api('admin', '/ads/falta-subir?ocultos=1')).json;
+    assert.equal(ocultos[0].nao_subir.motivo, 'categoria proibida');
+    assert.equal((await t.api('admin', `/ads/falta-subir/nao-subir/${ocultos[0].nao_subir.id}/desfazer`, { method: 'POST' })).status, 200);
+    assert.deepEqual(daConta((await t.api('admin', '/ads/falta-subir')).json, contaShopee), ['S1']);
+  });
+  it('colaborador não marca "não subir" em conta de cliente que não vê', async () => {
+    const contaBeta = (await t.one('SELECT id FROM mkt_accounts WHERE business_id=$1', [t.d.beta])).id;
+    assert.equal((await t.api('soAlfa', '/ads/falta-subir/nao-subir', { method: 'POST', body: { conta_id: contaBeta, sku: 'S2', motivo: 'x' } })).status, 403);
+  });
+  it('duplicar cria o trabalho do agente sem preço; não duplica duas vezes', async () => {
+    const r = await t.api('admin', '/ads/falta-subir/duplicar', { method: 'POST', body: { conta_id: contaShopee, base_ad_id: t.d.adAlfa } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const it8 = await t.one('SELECT kind, stage, ad_id, channel_id, data FROM gc_items WHERE id=$1', [r.json.item_id]);
+    assert.equal(it8.kind, 'duplicar'); assert.equal(it8.stage, 'a_escrever'); assert.equal(it8.ad_id, null); assert.equal(it8.channel_id, shopee);
+    assert.equal(it8.data.duplicar.base.ad_id, t.d.adAlfa);
+    assert.ok(!('preco' in (it8.data.draft || {})), 'o preço não pode vir preenchido');
+    assert.equal((await t.api('admin', '/ads/falta-subir/duplicar', { method: 'POST', body: { conta_id: contaShopee, base_ad_id: t.d.adAlfa } })).status, 409);
+    const linha = (await t.api('admin', '/ads/falta-subir')).json.find((x) => x.conta_id === contaShopee);
+    assert.equal(linha.andamento.item_id, r.json.item_id);
+  });
+  it('o preço só é aprovado com valor informado pelo gestor', async () => {
+    const it8 = await t.one(`SELECT id FROM gc_items WHERE kind='duplicar' ORDER BY id DESC LIMIT 1`);
+    await t.db.query(`UPDATE gc_items SET stage='aguardando_aprovacao', data = data || '{"draft":{"titulo":"Produto S1 Shopee"}}'::jsonb WHERE id=$1`, [it8.id]);
+    const det = (await t.api('admin', `/agents/items/${it8.id}`)).json;
+    assert.ok(det.partes_sit.propostas.includes('preco'), 'o preço tem que aparecer para aprovar');
+    assert.equal((await t.api('admin', `/agents/items/${it8.id}/decide`, { method: 'POST', body: { ok: true, parte: 'preco' } })).status, 400);
+    assert.equal((await t.api('admin', `/agents/items/${it8.id}/decide`, { method: 'POST', body: { ok: true, parte: 'preco', valor: '1.289,90' } })).status, 200);
+    const d = (await t.one('SELECT data FROM gc_items WHERE id=$1', [it8.id])).data;
+    assert.equal(d.partes.preco.valor, 1289.9);
+  });
+  it('com tudo aprovado vira pacote para subir na mão: não sobe pela API, e "Subi na mão" conclui', async () => {
+    const it8 = await t.one(`SELECT id FROM gc_items WHERE kind='duplicar' ORDER BY id DESC LIMIT 1`);
+    assert.equal((await t.api('admin', `/agents/items/${it8.id}/decide`, { method: 'POST', body: { ok: true, parte: 'titulo' } })).status, 200);
+    let env = null;
+    for (let k = 0; k < 20 && !env?.data?.previa; k++) { await new Promise((r) => setTimeout(r, 300)); env = await t.one(`SELECT id, stage, data FROM gc_items WHERE tab='envio' AND data->>'origem_item'=$1`, [String(it8.id)]); }
+    assert.ok(env, 'não criou o envio');
+    const n = env.data.envio_partes.anuncio_novo;
+    assert.equal(n.preco, 1289.9); assert.equal(n.titulo, 'Produto S1 Shopee'); assert.equal(String(n.conta_id), String(contaShopee));
+    assert.equal(env.data.previa.manual, true);
+    assert.equal((await t.api('admin', `/agents/envios/${env.id}/aprovar`, { method: 'POST' })).status, 409);
+    assert.equal((await t.api('admin', `/agents/envios/${env.id}/subido-manual`, { method: 'POST', body: { codigo: '22334455' } })).status, 200);
+    const fim = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [env.id]);
+    assert.equal(fim.stage, 'enviado'); assert.equal(fim.data.manual.codigo, '22334455');
+  });
+});

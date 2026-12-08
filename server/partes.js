@@ -14,7 +14,10 @@ export function partesPropostas(it) {
   const pedidas = [...(d.faltam || []).map((x) => x.k), ...(d.melhorias || []).map((m) => m.item)].filter((k) => KEYS.includes(k));
   const base = it.kind !== 'criar' && pedidas.length ? [...new Set(pedidas)] : KEYS;
   const out = base.filter((k) => temValor(draft[k]) || d.partes?.[k]?.s === 'aprovado');
-  return out.length ? out : KEYS.filter((k) => temValor(draft[k]));
+  const r = out.length ? out : KEYS.filter((k) => temValor(draft[k]));
+  // duplicar para outro canal: o preço é sempre decidido pelo gestor na aprovação (o agente não propõe preço)
+  if (it.kind === 'duplicar' && r.length && !r.includes('preco')) r.push('preco');
+  return r;
 }
 
 // o agente entregou um rascunho novo: partes já aprovadas voltam ao valor aprovado; reprovadas voltam a aguardar
@@ -41,4 +44,4 @@ export function situacao(it) {
     reprovadas: props.filter((k) => partes[k]?.s === 'reprovado'),
   };
 }
-export const nomeParte = (k) => (PARTES.find((p) => p[0] === k) || [k, k])[1];
+export const nomeParte = (k) => (k === 'preco' ? 'Preço' : (PARTES.find((p) => p[0] === k) || [k, k])[1]);
