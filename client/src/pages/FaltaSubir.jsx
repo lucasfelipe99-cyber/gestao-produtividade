@@ -25,6 +25,12 @@ export default function FaltaSubir() {
     try { await api('/ads/falta-subir/nao-subir', { method: 'POST', body: { conta_id: r.conta_id, sku: r.sku, motivo } }); emitLocal(); toast('Saiu da lista (dá para desfazer em "Ver os marcados")', 'success'); }
     catch (e) { toast(e.message, 'error'); }
   };
+  const colarId = async (r) => {
+    const v = window.prompt(`ID ou link do anúncio de ${r.sku} em ${r.marketplace} (${r.conta}):`, '');
+    if (!v || !v.trim()) return;
+    try { await api(`/ads/${r.planejada.ad_id}`, { method: 'PATCH', body: { ad: v.trim() } }); emitLocal(); toast('Anúncio ligado: sai daqui e volta para a lista de Anúncios', 'success'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
   const desfazer = async (r) => {
     try { await api(`/ads/falta-subir/nao-subir/${r.nao_subir.id}/desfazer`, { method: 'POST' }); emitLocal(); toast('Voltou para a lista', 'success'); }
     catch (e) { toast(e.message, 'error'); }
@@ -32,7 +38,7 @@ export default function FaltaSubir() {
 
   return (
     <div>
-      <div className="gc-rules small">Produtos que estão <b>no ar</b> (ativos, pausados ou em revisão) em alguma conta do cliente e <b>não têm anúncio</b> nesta conta. <b>Duplicar</b> usa um anúncio que já existe como base: o agente adapta só o que muda no canal (título, categoria, atributos) e você aprova parte a parte, incluindo o <b>preço</b>. <b>Não subir aqui</b> tira da lista, com o motivo.</div>
+      <div className="gc-rules small">Produtos que estão <b>no ar</b> (ativos, pausados ou em revisão) em alguma conta do cliente e <b>não têm anúncio</b> nesta conta, e as linhas da planilha <b>sem código de anúncio</b>. <b>Duplicar</b> usa um anúncio que já existe como base: o agente adapta só o que muda no canal (título, categoria, atributos) e você aprova parte a parte, incluindo o <b>preço</b>. <b>Não subir aqui</b> tira da lista, com o motivo.</div>
       <div className="ads-filters" style={{ marginTop: 8 }}>
         <input className="search" placeholder="Buscar SKU, produto ou cliente…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
         <select value={f.canal} onChange={(e) => setF({ ...f, canal: e.target.value, conta: '' })}><option value="">Todos os marketplaces</option>{canais.map((c) => <option key={c}>{c}</option>)}</select>
@@ -49,14 +55,16 @@ export default function FaltaSubir() {
                 <td className="small">{r.cliente}</td>
                 <td><span className="chan" style={{ background: r.cor }}>{r.marketplace}</span></td>
                 <td className="small">{r.conta}</td>
-                <td className="mono small">{r.sku}<div className="muted ellip" style={{ maxWidth: 260, fontFamily: 'inherit' }}>{r.titulo}</div></td>
+                <td className="mono small">{r.sku}<div className="muted ellip" style={{ maxWidth: 260, fontFamily: 'inherit' }}>{r.titulo}</div>{r.planejada?.anotacao && <div className="gc-st orange" style={{ fontFamily: 'inherit' }}>Anotação: {r.planejada.anotacao}</div>}</td>
                 <td>{r.nao_subir ? <span className="gc-st gray" title={`${r.nao_subir.por || ''}`}>Não subir: {r.nao_subir.motivo}</span>
                   : r.andamento ? <span className="gc-st blue">Duplicando ({r.andamento.stage.replace(/_/g, ' ')})</span>
                   : <span className="gc-st red">PRECISA SUBIR</span>}</td>
-                <td className="small">{r.bases.map((b) => `${b.marketplace} (${b.conta})`).filter((x, k, a) => a.indexOf(x) === k).join(', ')}{r.fat30 > 0 && <div className="muted">{brl(r.fat30)} em 30 dias</div>}</td>
-                <td className="small" style={{ textAlign: 'right' }}>
+                <td className="small">{r.bases.length ? r.bases.map((b) => `${b.marketplace} (${b.conta})`).filter((x, k, a) => a.indexOf(x) === k).join(', ') : <span className="muted">em nenhuma outra conta</span>}{r.fat30 > 0 && <div className="muted">{brl(r.fat30)} em 30 dias</div>}</td>
+                <td className="small" style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                   {r.nao_subir ? <button className="btn sm" onClick={() => desfazer(r)}>Desfazer</button>
-                    : !r.andamento && <><button className="btn sm" onClick={() => naoSubir(r)}>Não subir aqui</button> <button className="btn sm primary" onClick={() => setDup(r)}>Duplicar</button></>}
+                    : !r.andamento && <>{r.planejada && <><button className="btn sm" title="Já está na plataforma: cole o ID ou o link do anúncio" onClick={() => colarId(r)}>Colar ID</button> </>}
+                      <button className="btn sm" onClick={() => naoSubir(r)}>Não subir aqui</button>{' '}
+                      <button className="btn sm primary" disabled={!r.bases.length} title={r.bases.length ? '' : 'Não há anúncio vivo deste SKU em outra conta para usar como base'} onClick={() => setDup(r)}>Duplicar</button></>}
                 </td>
               </tr>
             ))}</tbody>

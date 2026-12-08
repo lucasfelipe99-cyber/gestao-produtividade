@@ -1,5 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import FaltaSubir from './FaltaSubir.jsx';
+const VIVO_ST = ['ativo', 'pausado', 'inativo', 'em_revisao'];
+const codigoReal = (c) => !!c && !/\s/.test(String(c).trim()) && String(c).trim().length >= 4;
+export const adVivo = (r) => (r.plat_status ? VIVO_ST.includes(r.plat_status) : codigoReal(r.ad_code));
+const FORA = (r) => (r.plat_status === 'excluido' ? 'Excluído na plataforma' : r.plat_status === 'nao_encontrado' ? 'Não existe mais na conta' : r.ad_code ? `Anotação: ${r.ad_code}` : 'Sem código de anúncio');
 import StatusAnuncio from '../components/StatusAnuncio.jsx';
 // SKU que a plataforma informa e que é diferente do daqui (não é trocado sozinho)
 const nrm = (x) => String(x || '').replace(/[^A-Za-z0-9]/g, '').toLowerCase();
@@ -130,6 +134,7 @@ export default function Ads() {
   const [hidden, setHidden] = useState(() => LS('ads.hidden', []));
   const [modal, setModal] = useState(null);
   const [aba, setAba] = useState('lista');
+  const [foraAr, setForaAr] = useState(false);
   // a tela sempre abre com os grupos (a partir de Vendas do mês) recolhidos: visão fechada primeiro
   const [folded, setFolded] = useState(() => Object.keys(GROUPS));
   const fold = (g) => setFolded(folded.includes(g) ? folded.filter((x) => x !== g) : [...folded, g]);
@@ -169,7 +174,11 @@ export default function Ads() {
   if (!data || !ctx) return <Loading />;
   if (!data.ready) return <Empty>A base de anúncios ainda está sendo preparada. Atualize a página em alguns instantes.</Empty>;
 
-  const inBiz = ctx.rows.filter((r) => biz === 'all' || r.business_id === Number(biz));
+  // a lista mostra só o que está na plataforma (ativo, pausado, inativo, em revisão; sem leitura de status = tem código de anúncio).
+  // Excluídos, não encontrados e linhas sem código ficam em "Mostrar fora do ar" (nada é apagado)
+  const todosBiz = ctx.rows.filter((r) => biz === 'all' || r.business_id === Number(biz));
+  const foraN = todosBiz.filter((r) => !adVivo(r) && (!f.channel || r.channel_id === Number(f.channel)) && (!f.account || r.account_id === Number(f.account))).length;
+  const inBiz = todosBiz.filter((r) => adVivo(r) !== foraAr);
   const qn = f.q.trim().toLowerCase();
   const filtered = inBiz.filter((r) =>
     (!f.channel || r.channel_id === Number(f.channel))
@@ -331,6 +340,12 @@ export default function Ads() {
           <span className="muted small">A até {ctx.sd.settings?.a ?? 80}% do faturamento · B até {ctx.sd.settings?.b ?? 95}% · C o resto</span>
         </div>
       )}
+      {foraAr && (
+        <div className="gc-rules small" style={{ marginBottom: 8 }}>
+          <b>Fora do ar</b>: não contam na lista nem nos indicadores e continuam guardados com histórico e marcações. Se voltar a ficar ativo na plataforma, volta sozinho para a lista. Linhas sem código também aparecem em <b>Falta subir</b>.{' '}
+          {Object.entries(filtered.reduce((a, r) => { const k = FORA(r).startsWith('Anotação') ? 'Com anotação no lugar do código' : FORA(r); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${k}: ${n}`).join(' · ')}
+        </div>
+      )}
       <div className="ads-filters">
         <input className="search" placeholder="Buscar SKU, anúncio, produto ou observação…" value={f.q} onChange={(e) => setFilter('q', e.target.value)} />
         <select value={f.resp} onChange={(e) => setFilter('resp', e.target.value)}>
@@ -354,6 +369,7 @@ export default function Ads() {
         {Object.values(f).some(Boolean) && <button className="link small" onClick={() => setF({ channel: '', account: '', resp: '', cls: '', level: '', prio: '', q: '', pending: false, missing: '', curva: '' })}>Limpar filtros</button>}
         <span className="grow" />
         <ColumnsMenu hidden={hidden} setHidden={setHidden} />
+        {(foraN > 0 || foraAr) && <button className={'btn sm' + (foraAr ? ' primary' : '')} onClick={() => { setForaAr(!foraAr); setPage(0); }}>{foraAr ? 'Voltar para os anúncios no ar' : `Mostrar fora do ar (${foraN})`}</button>}
       </div>
 
       {sel.size > 0 && <BulkBar n={sel.size} people={people} isAdmin={isAdmin} total={sorted.length} onAll={() => setSel(new Set(sorted.map((r) => r.id)))} onClear={() => setSel(new Set())} bulk={bulk} onAvaliar={async () => {

@@ -244,4 +244,13 @@ describe('8. Falta subir e duplicar para outro canal', () => {
     const fim = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [env.id]);
     assert.equal(fim.stage, 'enviado'); assert.equal(fim.data.manual.codigo, '22334455');
   });
+  it('linha da planilha sem código (ou com anotação no lugar) vai para "Falta subir" daquela conta', async () => {
+    const ml = (await t.one('SELECT channel_id, id FROM mkt_accounts WHERE business_id=$1 ORDER BY id LIMIT 1', [t.d.alfa]));
+    await t.db.query(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, sku, title) VALUES ($1,$2,$3,$4,NULL,'S7','Planejado'), ($1,$2,$3,$4,'SEM ESTOQUE','S8','Anotado')`,
+      [t.d.empresa, t.d.alfa, ml.channel_id, ml.id]);
+    const l = (await t.api('admin', '/ads/falta-subir')).json.filter((r) => r.conta_id === ml.id);
+    const s7 = l.find((r) => r.sku === 'S7'), s8 = l.find((r) => r.sku === 'S8');
+    assert.ok(s7 && s8, 'linha sem código não apareceu');
+    assert.deepEqual(s7.bases, []); assert.equal(s8.planejada.anotacao, 'SEM ESTOQUE');
+  });
 });

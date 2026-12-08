@@ -48,7 +48,16 @@ export async function faltaSubir(u, { ocultos = false } = {}) {
     porSku.get(k).push({ ad_id: a.id, sku: a.sku, titulo: a.title, ad_code: a.ad_code, status: a.plat_status || 'sem leitura', link: a.link,
       conta_id: a.account_id, conta: c?.name, marketplace: c?.canal, fat30: vendas.get(a.id)?.fat || 0, qtd30: vendas.get(a.id)?.qtd || 0 });
   }
+  // linhas planejadas (sem código de anúncio, ou com anotação no lugar do código) também são "falta subir" naquela conta
+  const planejadas = new Map();
+  for (const a of ads) {
+    const s = skuNorm(a.sku);
+    if (!s || a.plat_status || codigoReal(a.ad_code) || !contaDe.has(a.account_id)) continue;
+    const k = `${a.account_id}|${s}`;
+    if (!planejadas.has(k)) planejadas.set(k, { ad_id: a.id, anotacao: String(a.ad_code || '').trim() || null, sku: a.sku, titulo: a.title, business_id: a.business_id });
+  }
   const linhas = [];
+  const feitas = new Set();
   for (const [k, bases] of porSku) {
     const bid = Number(k.split('|')[0]), s = k.slice(k.indexOf('|') + 1);
     bases.sort((x, y) => y.fat30 - x.fat30);
@@ -57,10 +66,25 @@ export async function faltaSubir(u, { ocultos = false } = {}) {
       const oc = ocultoDe.get(`${c.id}|${s}`);
       if (!!oc !== !!ocultos) continue;
       const and = andamento.get(`${c.id}|${s}`);
+      const pl = planejadas.get(`${c.id}|${s}`);
+      feitas.add(`${c.id}|${s}`);
       linhas.push({ business_id: bid, cliente: c.cliente, channel_id: c.channel_id, marketplace: c.canal, cor: c.color, conta_id: c.id, conta: c.name,
         sku: bases[0].sku, sku_norm: s, titulo: bases[0].titulo, fat30: bases.reduce((t, b) => t + b.fat30, 0), bases,
+        planejada: pl ? { ad_id: pl.ad_id, anotacao: pl.anotacao } : null,
         andamento: and ? { item_id: and.id, stage: and.stage } : null, nao_subir: oc ? { id: oc.id, motivo: oc.motivo, por: oc.por, em: oc.em } : null });
     }
+  }
+  // planejadas sem nenhum anúncio vivo do SKU em outra conta: não tem base para duplicar (cria do zero ou cola o ID quando subir)
+  for (const [k, pl] of planejadas) {
+    if (feitas.has(k) || temNaConta.has(k)) continue;
+    const c = contaDe.get(Number(k.split('|')[0]));
+    const s = k.slice(k.indexOf('|') + 1);
+    const oc = ocultoDe.get(k);
+    if (!!oc !== !!ocultos) continue;
+    const and = andamento.get(k);
+    linhas.push({ business_id: c.business_id, cliente: c.cliente, channel_id: c.channel_id, marketplace: c.canal, cor: c.color, conta_id: c.id, conta: c.name,
+      sku: pl.sku, sku_norm: s, titulo: pl.titulo, fat30: 0, bases: [], planejada: { ad_id: pl.ad_id, anotacao: pl.anotacao },
+      andamento: and ? { item_id: and.id, stage: and.stage } : null, nao_subir: oc ? { id: oc.id, motivo: oc.motivo, por: oc.por, em: oc.em } : null });
   }
   linhas.sort((a, b) => b.fat30 - a.fat30 || String(a.sku).localeCompare(String(b.sku)));
   return linhas;
