@@ -173,7 +173,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 
 ### Etapas do item (`stage`)
 - `roteiro` ou `capa`: **faça a capa** (se `capa` estiver em `faltam`) e entregue **só a capa**.
-- `outras`: a capa já foi aprovada. **Faça as outras fotos** de `faltam` e complete a galeria até 8 a 12 fotos (item 2.2). Entregue todas juntas.
+- `outras`: a capa já foi aprovada. **Faça as outras fotos** de `faltam`, complete a galeria até 8 a 12 fotos (item 2.2) e entregue todas juntas **com o plano da galeria completa** (veja "Galeria completa" abaixo).
   - **Se `data.refazer_fotos` vier preenchido**, o gestor revisou foto a foto: as boas já estão aprovadas e no Drive. Refaça **só** os slots da lista, cada um com o seu `motivo` e `ajuste` (`[{ slot, motivo, ajuste }]`), e mande todos esses slots juntos, com o mesmo `slot`. O sistema **recusa** entrega com slot fora da lista, ou faltando algum da lista.
 - Se `capa` não estiver em `faltam`, entregue todas as fotos de uma vez.
 
@@ -193,6 +193,45 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 ```
 - Em cada imagem, mande `slot` e **um** destes: `url` (https; o sistema baixa na hora) ou `base64` (com `mime`, ex.: `image/png`).
 - Na etapa da capa, o sistema **recusa** entrega sem a capa, ou com outras fotos junto.
+
+### Galeria completa (obrigatória na entrega das outras fotos de um anúncio que já existe)
+
+**Por quê:** a API da plataforma **troca a galeria inteira** pela lista enviada. Se você mandar só as fotos novas, as que já estão no anúncio são apagadas. Por isso, junto com as outras fotos, você manda o **plano da galeria final**, posição por posição.
+
+1. Leia a galeria atual em `GET /anuncios/:anuncio_id/plataforma` (campo `fotos`).
+2. Compare cada foto atual com o padrão (item 2.2) e decida:
+   - **manter**: a foto já está boa e cumpre uma função → entra na galeria com o `url_plataforma` dela;
+   - **trocar**: a função é necessária, mas a foto está fora do padrão → você gera uma nova (em `imagens`) e diz em `substitui` qual foto atual ela troca, com o `motivo`;
+   - **criar**: falta a função → você gera (em `imagens`);
+   - **tirar**: a foto sai (repetida, de outra variação, fora do padrão sem função) → vai em `remover`, com o `motivo`.
+3. **Toda foto que está no ar precisa ter destino**: `manter`, `substitui` de uma troca, ou `remover`. Se faltar alguma, o sistema recusa a entrega e diz qual.
+
+```json
+{
+  "cliente_id": 3,
+  "imagens": [
+    { "slot": "beneficios", "url": "https://imgen.x.ai/....jpg" },
+    { "slot": "medidas", "base64": "...", "mime": "image/png" }
+  ],
+  "galeria": [
+    { "posicao": 1, "funcao": "capa",        "acao": "trocar", "slot": "capa", "substitui": "https://http2.mlstatic.com/D_NQ_NP_111-O.jpg", "motivo": "fundo cinza" },
+    { "posicao": 2, "funcao": "ambientada",  "acao": "manter", "url_plataforma": "https://http2.mlstatic.com/D_NQ_NP_222-O.jpg" },
+    { "posicao": 3, "funcao": "beneficios",  "acao": "criar",  "slot": "beneficios" },
+    { "posicao": 4, "funcao": "medidas",     "acao": "trocar", "slot": "medidas", "substitui": "https://http2.mlstatic.com/D_NQ_NP_333-O.jpg", "motivo": "medidas erradas" }
+  ],
+  "remover": [
+    { "url_plataforma": "https://http2.mlstatic.com/D_NQ_NP_444-O.jpg", "motivo": "repetida da posição 2" }
+  ],
+  "avaliacao": { "nota": 88, "resumo": "..." },
+  "resumo": "Galeria com 4 fotos: 1 mantida, 2 trocadas, 1 criada, 1 removida."
+}
+```
+- A **ordem** da galeria é a de `posicao` (1 = capa). Máximo de 12. Menos de 6 fotos: o gestor precisa confirmar antes de subir.
+- A **capa já aprovada** entra no plano com `"slot": "capa"` (não precisa mandar a imagem de novo).
+- Cada imagem de `imagens` precisa estar no plano (pelo `slot`), e cada posição `trocar`/`criar` precisa da sua imagem.
+- O gestor vê a galeria final na ordem, com as tags **"Feito pelo agente"** e **"Já estava na plataforma"**, e a faixa **"Sai do anúncio"**. Ele aprova foto a foto.
+- Se ele **reprovar uma foto que já estava na plataforma**, ela vira uma troca: volta em `refazer_fotos` com o slot `plat_N` (N = posição), o motivo e o ajuste. Gere a nova foto e mande com esse mesmo `slot`.
+- Toda foto aprovada (inclusive as que já estavam) vai para o Drive, na pasta do SKU / `Fotos`, com o nome na ordem da galeria. Antes de subir, as que saem são guardadas em `Fotos/antes do envio`.
 
 ---
 

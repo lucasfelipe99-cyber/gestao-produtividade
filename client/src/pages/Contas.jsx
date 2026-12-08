@@ -296,8 +296,9 @@ function AnuncioDetail({ it, onClose }) {
 // revisão das fotos uma a uma: aprove as boas; a ruim volta para o agente com o motivo e o ajuste que você quer
 function RevisaoFotos({ it, onClose }) {
   const files = it.files || [];
-  const pend = files.filter((f) => f.status === 'gerada' && f.slot !== '1');
-  const aprovadas = files.filter((f) => f.status === 'aprovada');
+  const ord = (a, b) => (a.posicao ?? 99) - (b.posicao ?? 99) || a.id - b.id;
+  const pend = files.filter((f) => f.status === 'gerada' && f.slot !== '1').sort(ord);
+  const aprovadas = files.filter((f) => f.status === 'aprovada').sort(ord);
   const [dec, setDec] = useState({});
   const [enviando, setEnviando] = useState(false);
   const set = (id, v) => setDec({ ...dec, [id]: { ...(dec[id] || {}), ...v } });
@@ -311,21 +312,27 @@ function RevisaoFotos({ it, onClose }) {
       emitLocal(); toast(nRep ? `${pend.length - nRep} aprovada(s) · ${nRep} voltou(aram) para o agente refazer` : 'Todas as fotos aprovadas', 'success'); onClose();
     } catch (e) { toast(e.message, 'error'); } finally { setEnviando(false); }
   };
-  const nome = (f) => (f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`);
+  const nome = (f) => (f.funcao ? `${f.posicao ? `${f.posicao}ª · ` : ''}${f.funcao.charAt(0).toUpperCase()}${f.funcao.slice(1)}` : f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`);
+  const Origem = ({ f }) => (f.origem === 'plataforma' ? <span className="gc-st blue" title="Já estava no anúncio; o agente decidiu manter">Já estava na plataforma</span>
+    : <span className="gc-st purple" title={f.acao === 'trocar' ? 'Feita pelo agente para trocar uma foto que estava no anúncio' : 'Feita pelo agente'}>Feito pelo agente{f.acao === 'trocar' ? ' · troca' : ''}</span>);
+  const saem = it.data?.galeria?.remover || [];
+  const trocadas = (it.data?.galeria?.plano || []).filter((p) => p.substitui);
   return (
     <div style={{ margin: '10px 0' }}>
-      <div className="small" style={{ marginBottom: 8 }}><b>Revise foto por foto:</b> aprove as boas; na ruim, diga o motivo e o ajuste que quer — só ela volta para o agente. As aprovadas vão para o Drive do cliente; a galeria sobe para a plataforma quando estiver toda aprovada.</div>
+      <div className="small" style={{ marginBottom: 8 }}><b>Esta é a galeria final, na ordem.</b> Revise foto por foto — as novas (feitas pelo agente) e as que já estavam no anúncio. Aprove as boas; na ruim, diga o motivo e o ajuste que quer — só ela volta para o agente (uma foto da plataforma reprovada vira uma troca). Toda foto aprovada vai para o Drive do cliente; a galeria inteira sobe quando estiver toda aprovada.</div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 12 }}>
         {aprovadas.map((f) => (
           <div key={f.id} className="card" style={{ padding: 8, opacity: 0.85 }}>
             <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={nome(f)} style={{ width: '100%', borderRadius: 6 }} /></a>
             <div className="small"><span className="gc-st green">Aprovada</span> {nome(f)}</div>
+            <div className="small" style={{ marginTop: 2 }}><Origem f={f} /></div>
           </div>
         ))}
         {pend.map((f) => { const x = dec[f.id] || {}; return (
           <div key={f.id} className="card" style={{ padding: 8, outline: x.ok === true ? '2px solid #00c875' : x.ok === false ? '2px solid #e2445c' : 'none' }}>
             <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={nome(f)} style={{ width: '100%', borderRadius: 6 }} /></a>
             <div className="small" style={{ margin: '4px 0' }}><b>{nome(f)}</b> · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
+            <div className="small" style={{ marginBottom: 4 }}><Origem f={f} /></div>
             <div className="row gap"><button className={`btn sm ${x.ok === true ? 'primary' : ''}`} onClick={() => set(f.id, { ok: true })}>✓ Aprovar</button><button className={`btn sm ${x.ok === false ? 'danger' : ''}`} onClick={() => set(f.id, { ok: false })}>✗ Reprovar</button></div>
             {x.ok === false && <div style={{ marginTop: 6 }}>
               <textarea rows={2} placeholder="Motivo (o que está ruim)" value={x.motivo || ''} onChange={(e) => set(f.id, { motivo: e.target.value })} style={{ width: '100%' }} />
@@ -334,6 +341,17 @@ function RevisaoFotos({ it, onClose }) {
           </div>
         ); })}
       </div>
+      {(saem.length > 0 || trocadas.length > 0) && <div style={{ marginTop: 12 }}>
+        <div className="small"><b>Sai do anúncio</b> — o agente tirou {saem.length + trocadas.length} foto(s) que estão no ar hoje. Antes de subir, o sistema guarda uma cópia delas no Drive (Fotos/antes do envio).</div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 10, marginTop: 6 }}>
+          {[...saem.map((r) => ({ url: r.url, motivo: r.motivo || 'tirada da galeria' })), ...trocadas.map((p) => ({ url: p.substitui, motivo: `trocada pela ${p.posicao}ª (${p.funcao})${p.motivo ? ` — ${p.motivo}` : ''}` }))].map((r, n) => (
+            <div key={n} className="card" style={{ padding: 6, opacity: 0.8 }}>
+              <img src={r.url} alt="" style={{ width: '100%', borderRadius: 4, filter: 'grayscale(0.6)' }} />
+              <div className="small" style={{ color: '#c4273f' }}>{r.motivo}</div>
+            </div>
+          ))}
+        </div>
+      </div>}
       <div className="row gap" style={{ marginTop: 10, alignItems: 'center' }}>
         <button className="btn primary" disabled={!pronto || enviando} onClick={concluir}>Concluir revisão ({pend.length - nRep} aprovada(s) · {nRep} reprovada(s))</button>
         {!pronto && <span className="small muted">Decida todas as {pend.length} foto(s){nRep ? '; nas reprovadas, preencha o motivo e o ajuste' : ''}. Ou use “Aprovar”/“Reprovar” lá embaixo para todas de uma vez.</span>}
@@ -913,7 +931,18 @@ function Envios({ one }) {
     : String(a.sku || '').localeCompare(String(b.sku || '')) || String(a.ad_code || '').localeCompare(String(b.ad_code || '')));
   const agora = async () => { if (!confirm('Colocar agora na fila os aprovados que estão esperando nova tentativa? Cada canal sobe um anúncio por vez; anúncios na trava de 7 dias continuam esperando.')) return; try { const r = await api('/agents/envio-agora', { method: 'POST' }); emitLocal(); toast(`${r.na_fila} anúncio(s) entraram na fila`, 'success'); } catch (e) { toast(e.message, 'error'); } };
   const MSG = { aprovar: 'Aprovado: entrou na fila do canal (sobe um anúncio por vez)', recusar: 'Envio recusado: nada sobe', previa: 'Prévia atualizada', tentar: 'Voltou para a fila de envio' };
-  const acao = async (id, qual, body) => { try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(MSG[qual], 'success'); } catch (e) { toast(e.message, 'error'); } };
+  const acao = async (id, qual, body) => {
+    try { await api(`/agents/envios/${id}/${qual}`, { method: 'POST', body }); emitLocal(); toast(MSG[qual], 'success'); }
+    catch (e) {
+      // galeria com menos de 6 fotos: pergunta antes de subir assim
+      if (qual === 'aprovar' && /menos de \d+/.test(e.message) && confirm(`${e.message}\n\nSubir mesmo assim?`)) return acao(id, 'aprovar', { ...(body || {}), confirmar_poucas_fotos: true });
+      toast(e.message, 'error');
+    }
+  };
+  const restaurar = async (i) => {
+    if (!confirm('Voltar a galeria de fotos que estava no ar antes deste envio? Entra como um envio novo: você vê a prévia e aprova antes de subir.')) return;
+    try { await api(`/agents/envios/${i.id}/restaurar-fotos`, { method: 'POST' }); emitLocal(); toast('Galeria anterior em Aguardando aprovação', 'success'); } catch (e) { toast(e.message, 'error'); }
+  };
   const recusar = (id) => { const m = window.prompt('Por que recusar o envio? (nada sobe para a plataforma)', ''); if (m !== null) acao(id, 'recusar', { motivo: m }); };
   const aptos = grupos.aprovar.filter((i) => i.data?.previa?.ok && !anuncioBloqueado(i.plat_status));
   const aprovarTodos = async () => { if (!aptos.length || !confirm(`Aprovar e subir ${aptos.length} anúncio(s) com prévia? (anúncios excluídos na plataforma ficam de fora)`)) return; for (const i of aptos) await api(`/agents/envios/${i.id}/aprovar`, { method: 'POST' }).catch(() => {}); emitLocal(); toast(`${aptos.length} envio(s) na fila`, 'success'); };
@@ -943,7 +972,8 @@ function Envios({ one }) {
                 <tr key={i.id}>
                   <td className="small" style={{ verticalAlign: 'top', minWidth: 230 }}><span className="chan" style={{ background: i.channel_color }}>{i.channel_name}</span> <span className="mono">{i.sku || '—'}</span> <AdLink i={i} /><div className="ellip">{i.ad_title || i.title}</div>{d.curva && <div className="muted">curva {d.curva === 'S' ? 'sem curva' : d.curva}</div>}</td>
                   <td className="small" style={{ verticalAlign: 'top' }}>{partes.map((k) => <div key={k}><b>{NOME_PARTE[k] || k}</b> <span className="muted">· {d.partes_origem?.[k]?.origem || d.origem} · {fmtDateTime(d.partes_origem?.[k]?.em || i.created_at)}</span></div>)}
-                    {(d.n_versoes_anteriores ?? (d.versoes_anteriores || []).length) > 0 && <div className="muted">{d.n_versoes_anteriores ?? d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}</td>
+                    {(d.n_versoes_anteriores ?? (d.versoes_anteriores || []).length) > 0 && <div className="muted">{d.n_versoes_anteriores ?? d.versoes_anteriores.length} versão(ões) anterior(es) substituída(s)</div>}
+                    {partes.includes('fotos') && <GaleriaEnvio i={i} />}</td>
                   <td className="small" style={{ verticalAlign: 'top', maxWidth: 520 }}>
                     {!p ? <span className="muted">⏳ calculando a prévia…</span>
                       : p.ok === false && !(p.mudaria || []).length ? <><span style={{ color: '#c4273f' }}>{p.erro || d.erro_envio}</span>{v === 'aprovar' && <> <button className="btn sm" onClick={() => acao(i.id, 'previa')}>Refazer prévia</button></>}</>
@@ -962,7 +992,8 @@ function Envios({ one }) {
                         tentar: <><div style={{ color: '#c4273f' }}>Não subiu ({fmtDateTime(d.erro_envio_em)}): {d.erro_envio || 'sem motivo informado'}</div><div className="muted">Tenta de novo 1 h depois da falha ({Number(d.tentativas_envio) || 0} de 3).</div></>,
                         entrando: <span className="muted">Entra na fila em até 10 min</span>,
                       }[espera(i)]}</div></>}
-                    {v === 'concluido' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div></>}
+                    {v === 'concluido' && <>{fmtDateTime(d.enviado_em)}<div className="muted">{d.real ? 'enviado' : 'teste (nada mudou)'}{i.ad_id && d.real ? ' · travado 7 dias' : ''}</div>
+                      {d.galeria_anterior?.fotos?.length > 0 && <div style={{ marginTop: 4 }}><button className="btn sm" onClick={() => restaurar(i)}>Restaurar galeria anterior</button></div>}</>}
                     {v === 'falhou' && <Falha i={i} acao={acao} recusar={recusar} />}
                   </td>
                 </tr>
@@ -971,6 +1002,31 @@ function Envios({ one }) {
           </table>
         </div>
       )}
+    </div>
+  );
+}
+
+// fotos do envio: antes (no ar) → depois (a galeria aprovada, na ordem), com a origem de cada foto
+function GaleriaEnvio({ i }) {
+  const [ver, setVer] = useState(false);
+  const { data } = useData(ver ? `/agents/envios/${i.id}/galeria` : null, [ver, i.id]);
+  const n = i.data?.n_fotos_envio ?? (Array.isArray(i.data?.envio_partes?.fotos) ? i.data.envio_partes.fotos.length : 0);
+  const mini = { width: 54, height: 54, objectFit: 'cover', borderRadius: 4, border: '1px solid #e6e9ef' };
+  return (
+    <div style={{ marginTop: 4 }}>
+      <button className="link small" onClick={() => setVer(!ver)}>{ver ? 'Esconder as fotos' : `Ver as fotos: antes → depois (${n})`}</button>
+      {n < 6 && <span className="gc-st orange" style={{ marginLeft: 6 }}>só {n} foto(s)</span>}
+      {ver && (!data ? <div className="muted small">carregando…</div> : <div style={{ marginTop: 4 }}>
+        <div className="muted small">{data.antes_guardado ? 'Antes (guardado no envio)' : 'Antes (no ar agora)'} · {data.antes.length}</div>
+        <div className="row gap-s wrap">{data.antes.map((f, k) => <img key={k} src={f.url} alt="" title={f.ficou === false ? 'saiu (cópia no Drive)' : ''} style={{ ...mini, opacity: f.ficou === false ? 0.45 : 1 }} />)}{!data.antes.length && <span className="muted small">—</span>}</div>
+        <div className="muted small" style={{ marginTop: 6 }}>Depois · {data.depois.length}</div>
+        <div className="row gap-s wrap">{data.depois.map((f) => (
+          <span key={f.n} style={{ textAlign: 'center' }} title={`${f.n}ª ${f.funcao || ''} · ${f.origem === 'plataforma' ? 'já estava na plataforma' : 'feita pelo agente'}`}>
+            <img src={f.id ? `/api/gc/files/${f.id}` : f.url} alt="" style={{ ...mini, outline: `2px solid ${f.origem === 'plataforma' ? '#579bfc' : '#a25ddc'}` }} />
+            <div className="small muted">{f.n}ª</div>
+          </span>))}</div>
+        <div className="small muted">Contorno azul = já estava na plataforma · roxo = feita pelo agente</div>
+      </div>)}
     </div>
   );
 }

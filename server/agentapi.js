@@ -2,6 +2,7 @@
 // O administrador gera uma chave por agente e função; ela aparece uma única vez. O banco guarda só o hash (HMAC-SHA256),
 // então nem quem tem acesso ao banco consegue usar a chave. O agente só pega a fila da função dele e devolve o resultado:
 // nunca aprova nada — a aprovação continua sendo do gestor.
+import { aplicarPlano, marcaDaImagem } from './galeria.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -325,9 +326,16 @@ export function registerAgentApi(app) {
         if (faltam.length) throw new HttpError(400, `Faltou refazer: ${faltam.join(', ')} (mande todas as reprovadas juntas)`);
         data.refazer_fotos = null;
       }
+      // galeria completa (a API da plataforma troca a galeria inteira): na entrega das outras fotos de um anúncio que já existe,
+      // o agente manda o plano de TODAS as posições — o que fica, o que troca, o que cria e o que sai
+      if (!precisaCapa && !refazer.length && it.ad_id && !Array.isArray(b.galeria))
+        throw new HttpError(400, 'Mande a "galeria" completa: para cada posição, a "acao" (manter, trocar ou criar). A plataforma troca a galeria inteira pela lista enviada — sem o plano, as fotos que já estão no anúncio seriam apagadas. Veja o guia, item 5.');
+      if (precisaCapa && Array.isArray(b.galeria)) throw new HttpError(400, 'Na etapa da capa, mande só a capa (sem a "galeria"); o plano da galeria vem com as outras fotos');
       etapaFoto = precisaCapa ? 'aprovar_capa' : 'aprovar_fotos';
       if (Array.isArray(b.roteiro)) data.roteiro = { ...(it.data?.roteiro || {}), fotos: b.roteiro.slice(0, 12).map((f) => ({ slot: String(f.slot || ''), titulo: String(f.titulo || f.slot || '').slice(0, 120), prompt: String(f.prompt || '').slice(0, 2000) })) };
     }
+    // baixa/valida todas as imagens antes de gravar qualquer coisa (se uma falhar, nada muda)
+    const prontas = [];
     for (const [k, im] of imgs.entries()) {
       let buf, mime = im.mime || 'image/jpeg';
       if (im.url && /^https:\/\//.test(im.url)) {
@@ -338,7 +346,18 @@ export function registerAgentApi(app) {
         buf = Buffer.from(await r.arrayBuffer());
       } else buf = Buffer.from(String(im.base64 || im.b64_json || (typeof im === 'string' ? im : '')).replace(/^data:[^,]+,/, ''), 'base64');
       if (!buf.length || buf.length > 8 * 1024 * 1024) throw new HttpError(400, `Imagem ${k + 1} vazia ou acima de 8 MB`);
-      await pool.query('INSERT INTO gc_files (company_id, item_id, slot, mime, data) VALUES ($1,$2,$3,$4,$5)', [it.company_id, it.id, slotDe(im, k), mime, buf]);
+      prontas.push({ slot: slotDe(im, k), mime, buf });
+    }
+    let plano = null;
+    if (it.tab === 'foto' && Array.isArray(b.galeria)) {
+      await pool.query(`UPDATE gc_files SET status='descartada' WHERE item_id=$1 AND origem='plataforma' AND status='gerada'`, [it.id]); // plano anterior que não foi decidido
+      plano = await aplicarPlano(it, b, prontas.map((x) => x.slot));
+      data.galeria = plano;
+    }
+    for (const x of prontas) {
+      const m = it.tab === 'foto' ? await marcaDaImagem(it, plano || it.data?.galeria, x.slot) : {};
+      await pool.query('INSERT INTO gc_files (company_id, item_id, slot, mime, data, posicao, funcao, acao) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        [it.company_id, it.id, x.slot, x.mime, x.buf, m.posicao ?? null, m.funcao ?? null, m.acao ?? null]);
     }
     const revisar = it.tab === 'ficha' && !avaliada && await temRevisor(it.company_id);
     const stage = it.tab === 'foto' ? etapaFoto : revisar ? REVISAO : 'aguardando_aprovacao';

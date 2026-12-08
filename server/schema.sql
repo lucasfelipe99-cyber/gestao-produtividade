@@ -1188,3 +1188,11 @@ CREATE TABLE IF NOT EXISTS reunioes (
   lancada_em TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS reunioes_biz ON reunioes (business_id, created_at DESC);
+
+-- v64: galeria completa — o agente decide cada foto (manter / trocar / criar / tirar); toda foto aprovada vai para o Drive
+--      origem: agente | plataforma (já estava no anúncio) | antes_envio (cópia de segurança da foto que saiu)
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS origem TEXT NOT NULL DEFAULT 'agente';
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS url_origem TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS posicao INT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS funcao TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS acao TEXT;

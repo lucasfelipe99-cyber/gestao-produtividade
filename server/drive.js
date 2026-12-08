@@ -294,14 +294,22 @@ async function rodarFotos() {
     const itemId = filaFotos.shift();
     const it = await one('SELECT id, company_id, business_id, sku FROM gc_items WHERE id=$1', [itemId]).catch(() => null);
     if (!it) continue;
-    const arqs = (await pool.query(`SELECT id, slot, mime FROM gc_files WHERE item_id=$1 AND status='aprovada' AND coalesce(drive_status,'') <> 'salvo' ORDER BY (slot='1') DESC, id`, [itemId])).rows;
+    // aprovadas (feitas pelo agente ou que já estavam na plataforma) e as cópias das que saíram do anúncio ("antes do envio")
+    const arqs = (await pool.query(`SELECT id, slot, mime, status, posicao, funcao, created_at FROM gc_files WHERE item_id=$1 AND status IN ('aprovada','antes_envio') AND coalesce(drive_status,'') <> 'salvo'
+      ORDER BY (status='aprovada') DESC, posicao NULLS LAST, (slot='1') DESC, id`, [itemId])).rows;
     for (const f of arqs) {
       await pool.query(`UPDATE gc_files SET drive_status='salvando', drive_erro=NULL WHERE id=$1`, [f.id]);
       try {
-        const destino = await pastaDoTipo(it.company_id, it.business_id, it.sku, 'Fotos');
+        const fotos = await pastaDoTipo(it.company_id, it.business_id, it.sku, 'Fotos');
+        const antes = f.status === 'antes_envio';
+        const destino = antes ? await comTrava(`sub:${fotos}:antes`, () => subpasta(it.company_id, fotos, 'antes do envio')) : fotos;
         const buf = (await one('SELECT data FROM gc_files WHERE id=$1', [f.id])).data;
         const ext = /png/.test(f.mime) ? 'png' : /webp/.test(f.mime) ? 'webp' : 'jpg';
-        const nome = `${limpo(it.sku)} - ${f.slot === '1' ? '01 capa' : `${String(f.id).slice(-4)} ${limpo(f.slot).replace(/_/g, ' ')}`}.${ext}`;
+        const p2 = (n) => String(n).padStart(2, '0');
+        const dia = new Date(f.created_at || Date.now()).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
+        const nome = antes ? `${limpo(it.sku)} - ${dia} - era a ${p2(f.posicao || 0)}.${ext}`
+          : f.posicao ? `${limpo(it.sku)} - ${p2(f.posicao)} ${limpo(f.funcao || f.slot).replace(/_/g, ' ')}.${ext}`
+          : `${limpo(it.sku)} - ${f.slot === '1' ? '01 capa' : `${String(f.id).slice(-4)} ${limpo(f.slot).replace(/_/g, ' ')}`}.${ext}`;
         const r = await enviarBuffer(it.company_id, destino, nome, f.mime || 'image/jpeg', buf);
         await pool.query(`UPDATE gc_files SET drive_status='salvo', drive_link=$2 WHERE id=$1`, [f.id, r.webViewLink || `https://drive.google.com/file/d/${r.id}/view`]);
       } catch (e) {
@@ -315,7 +323,7 @@ async function rodarFotos() {
 }
 export async function retomarFotos() {
   await pool.query(`UPDATE gc_files SET drive_status=NULL, drive_erro=NULL WHERE drive_status='erro' AND drive_erro LIKE 'O Google Drive ainda não está conectado%'`);
-  for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status='aprovada' AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
+  for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status IN ('aprovada','antes_envio') AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
 }
 
 // ---- rotas: conectar / desconectar a conta Google da agência ----

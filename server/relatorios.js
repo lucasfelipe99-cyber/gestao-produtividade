@@ -163,7 +163,7 @@ export function registerFotoPublica(app) {
   app.get('/api/public/foto/:id', async (req, res) => {
     const id = parseInt(req.params.id, 10); const exp = parseInt(req.query.e, 10);
     if (!id || !exp || exp < Date.now() / 1000 || req.query.s !== assinarFoto(id, exp)) return res.status(403).send('Link inválido ou expirado');
-    const f = await one(`SELECT mime, data FROM gc_files WHERE id=$1 AND status='aprovada'`, [id]).catch(() => null);
+    const f = await one(`SELECT mime, data FROM gc_files WHERE id=$1 AND status IN ('aprovada','antes_envio')`, [id]).catch(() => null);
     if (!f) return res.status(404).send('Foto não encontrada');
     res.set('Content-Type', f.mime || 'image/jpeg').set('Cache-Control', 'private, max-age=3600').send(f.data);
   });
@@ -178,6 +178,15 @@ export async function enviarAnuncioDeVerdade(base, dados) {
   if (!COM_API.includes(acc.rv_canal)) return { ok: false, sem_api: true, erro: 'Este canal ainda não tem API de anúncios — subir fica manual' };
   if (!base.ad_code) return { ok: false, erro: 'Anúncio novo: a criação pela API ainda não está ligada (só alteração de anúncio existente)' };
   const d = { ...dados };
+  // antes de trocar a galeria: guarda as fotos que saem (Drive, Fotos/antes do envio) e a galeria antiga, para "Restaurar galeria anterior"
+  // (só na primeira tentativa: numa nova tentativa a galeria no ar pode já ter mudado)
+  if (Array.isArray(d.fotos) && base.envio_item_id && !base.data?.galeria_anterior) {
+    try {
+      const { guardarAntesDoEnvio } = await import('./galeria.js');
+      const ant = await guardarAntesDoEnvio({ id: base.envio_item_id, company_id: base.company_id, ad_id: base.ad_id }, d.fotos);
+      if (ant) await pool.query(`UPDATE gc_items SET data = data || $2::jsonb WHERE id=$1`, [base.envio_item_id, JSON.stringify({ galeria_anterior: ant })]);
+    } catch (e) { return { teste: false, ok: false, erro: `Não consegui guardar a galeria atual antes de trocar (nada foi enviado): ${e.message}`, mudaria: [] }; }
+  }
   if (Array.isArray(d.fotos)) {
     // fotos aprovadas: link do Drive (a plataforma baixa do Google); sem Drive, o link assinado do sistema
     const { linkFotoDoDrive } = await import('./drive.js');

@@ -202,7 +202,7 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
     let envio, real = false;
     if (s.upload_enabled) {
       const base = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [principal.id]))[0];
-      envio = await enviarAnuncioDeVerdade(base, partes);
+      envio = await enviarAnuncioDeVerdade({ ...base, envio_item_id: base.id }, partes);
       real = !!envio.ok;
       if (!envio.ok) { // não subiu (ou subiu em parte): continua na fila, com o motivo de cada campo à vista
         const falhas = (envio.mudaria || []).filter((m) => m.ok === false).map((m) => `${m.campo}: ${m.erro || 'recusado'}`);

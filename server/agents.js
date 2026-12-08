@@ -1,5 +1,6 @@
 // Agentes automáticos: o sistema acha o que precisa ser feito, o Claude produz, o Grok confere e decide,
 // e o gestor só aprova ou reprova. Separação por canal: cada colaborador vê só os canais em que é responsável.
+import { MIN_FOTOS } from './galeria.js';
 import { pool, broadcast } from './db.js';
 import { todayIn, addDays } from './dates.js';
 import { settings, hasKey, callClaude, callGrok, grokImage, checkRules, parseJSON } from './gestao.js';
@@ -209,7 +210,10 @@ async function enviarAprovado(it, quem) {
     return criarEnvio(base, partes, it.tab === 'texto' ? 'Título e descrição' : 'Criar anúncio', quem, it.id);
   }
   if (it.tab === 'foto') {
-    const fotos = (await Q(`SELECT id FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id])).map((f) => f.id);
+    // a galeria final completa, na ordem aprovada (a plataforma troca a galeria inteira pela lista)
+    const { fotosParaEnvio } = await import('./galeria.js');
+    const { fotos } = await fotosParaEnvio(it);
+    if (!fotos.length) return null;
     return criarEnvio(base, { fotos }, 'Fotos', quem, it.id);
   }
   if (it.tab === 'clip') return null; // os vídeos aprovados vão para o Drive do cliente (pasta do SKU), não para a fila de envio
@@ -558,7 +562,7 @@ export function registerAgents(app, { requireTab }) {
         i.locked_until, i.note, i.attempts, i.live_at, i.created_at, i.updated_at, ${completo ? 'i.data, i.history' : `${LEVES_SQL} AS data, jsonb_array_length(coalesce(i.history, '[]'::jsonb)) AS n_hist,
         jsonb_build_object('n_revisoes', jsonb_array_length(coalesce(i.data->'revisoes', '[]'::jsonb)), 'n_versoes_anteriores', jsonb_array_length(coalesce(i.data->'versoes_anteriores', '[]'::jsonb))) AS contagens`},
         b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title, a.plat_status, a.plat_status_raw, a.plat_status_at,
-        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro, 'motivo', f.motivo, 'ajuste', f.ajuste) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
+        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro, 'motivo', f.motivo, 'ajuste', f.ajuste, 'origem', f.origem, 'posicao', f.posicao, 'funcao', f.funcao, 'acao', f.acao, 'url_origem', f.url_origem) ORDER BY f.posicao NULLS LAST, f.id) FROM gc_files f WHERE f.item_id=i.id AND f.status NOT IN ('descartada','antes_envio')) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND ${id ? 'i.id=$2' : `i.tab=$2 AND i.stage <> 'descartado'`} ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, id || tab]);
   // tira do JSON da lista o que só o detalhe usa (o valor de cada parte e o texto completo do rascunho/envio)
@@ -566,7 +570,10 @@ export function registerAgents(app, { requireTab }) {
     const d = { ...(r.data || {}), ...(r.contagens || {}) };
     if (d.draft && typeof d.draft === 'object') d.draft = { titulo: d.draft.titulo ?? null };
     if (d.partes && typeof d.partes === 'object') d.partes = Object.fromEntries(Object.entries(d.partes).map(([k, p]) => [k, { s: p?.s, por: p?.por, em: p?.em }]));
-    if (d.envio_partes && typeof d.envio_partes === 'object') d.envio_partes = Object.fromEntries(Object.keys(d.envio_partes).map((k) => [k, true]));
+    if (d.envio_partes && typeof d.envio_partes === 'object') {
+      if (Array.isArray(d.envio_partes.fotos)) d.n_fotos_envio = d.envio_partes.fotos.length; // a lista leve guarda só quantas fotos sobem
+      d.envio_partes = Object.fromEntries(Object.keys(d.envio_partes).map((k) => [k, true]));
+    }
     if (d.envio && typeof d.envio === 'object') { const { aplicado, ...e } = d.envio; d.envio = e; }
     if (r.tab !== 'envio') delete d.ultima_tentativa; else if (d.ultima_tentativa && typeof d.ultima_tentativa === 'object') { const { aplicado, ...e } = d.ultima_tentativa; d.ultima_tentativa = e; }
     if (d.ficha && typeof d.ficha === 'object' && r.tab !== 'envio') { d.n_campos_ficha = Array.isArray(d.ficha) ? d.ficha.length : Object.keys(d.ficha).length; delete d.ficha; }
@@ -715,10 +722,40 @@ export function registerAgents(app, { requireTab }) {
     const it = await loadVisible(req.user, int(req.params.id));
     if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
     if (!it.data?.previa) throw new HttpError(409, 'Espere a prévia do que muda antes de aprovar');
+    // galeria com poucas fotos: só sobe com confirmação (a plataforma troca a galeria inteira pela lista)
+    const nFotos = Array.isArray(it.data?.envio_partes?.fotos) ? it.data.envio_partes.fotos.length : null;
+    if (nFotos != null && nFotos < MIN_FOTOS && !req.body?.confirmar_poucas_fotos)
+      return res.status(409).json({ error: `A galeria vai ficar com ${nFotos} foto(s) — menos de ${MIN_FOTOS}. Confirme para subir assim.`, codigo: 'poucas_fotos', fotos: nFotos });
     let ok;
     try { ok = await aprovarEnvio(it.id, req.user.name); } catch (e) { throw new HttpError(e.status || 500, e.message); }
     if (!ok) throw new HttpError(409, 'Este envio não está na fila');
     done(req.user); res.json({ ok: true });
+  }));
+  // fotos do envio: antes (o que está no ar) e depois (a galeria aprovada, na ordem), com a origem de cada uma
+  app.get('/api/agents/envios/:id/galeria', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    const ids = (it.data?.envio_partes?.fotos || []);
+    const rows = ids.filter((x) => typeof x === 'number').length ? await Q(`SELECT id, origem, posicao, funcao, acao, drive_status, drive_link FROM gc_files WHERE id = ANY($1::int[])`, [ids.filter((x) => typeof x === 'number')]) : [];
+    const ad = it.ad_id ? (await Q('SELECT account_id, ad_code FROM ads WHERE id=$1', [it.ad_id]))[0] : null;
+    const { galeriaGuardada } = await import('./galeria.js');
+    const antesDoEnvio = it.data?.galeria_anterior?.fotos || null;
+    res.json({
+      antes: antesDoEnvio ? antesDoEnvio.map((f) => ({ url: f.url, foto: f.foto, ficou: f.ficou })) : (await galeriaGuardada(ad)).map((url) => ({ url })),
+      antes_guardado: !!antesDoEnvio,
+      depois: ids.map((x, n) => (typeof x === 'number' ? { n: n + 1, ...(rows.find((r) => r.id === x) || { id: x }) } : { n: n + 1, url: x, origem: 'plataforma' })),
+    });
+  }));
+  // volta a galeria que estava no ar antes deste envio (entra como um envio novo: prévia + sua aprovação)
+  app.post('/api/agents/envios/:id/restaurar-fotos', T, wrap(async (req, res) => {
+    const it = await loadVisible(req.user, int(req.params.id));
+    if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
+    const ant = it.data?.galeria_anterior?.fotos;
+    if (!ant?.length) throw new HttpError(409, 'Este envio não tem a galeria anterior guardada');
+    const fotos = ant.map((f) => f.foto || f.url);
+    const base = { company_id: it.company_id, business_id: it.business_id, channel_id: it.channel_id, ad_id: it.ad_id, sku: it.sku, title: it.title };
+    const novo = await criarEnvio(base, { fotos }, 'Fotos (restaurar galeria anterior)', req.user.name, null);
+    done(req.user); res.json({ ok: true, envio: novo });
   }));
   app.post('/api/agents/envios/:id/recusar', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
