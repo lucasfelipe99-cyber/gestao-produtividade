@@ -310,9 +310,13 @@ export function registerGestao(app, { requireTab }) {
 
   // imagens geradas
   app.get('/api/gc/files/:id', T, wrap(async (req, res) => {
-    const f = await one('SELECT f.mime, f.data, i.business_id, i.channel_id FROM gc_files f JOIN gc_items i ON i.id=f.item_id WHERE f.id=$1 AND f.company_id=$2', [int(req.params.id), req.user.company_id]);
+    const f = await one('SELECT f.company_id, f.mime, f.data, f.drive_id, f.drive_link, i.business_id, i.channel_id FROM gc_files f JOIN gc_items i ON i.id=f.item_id WHERE f.id=$1 AND f.company_id=$2', [int(req.params.id), req.user.company_id]);
     if (!f || !seesPair(await channelPairs(req.user), req.user, f.business_id, f.channel_id)) throw new HttpError(404, 'Arquivo não encontrado');
-    res.set('Content-Type', f.mime); res.set('Cache-Control', 'private, max-age=86400'); res.send(f.data);
+    // fora do banco: vem do Drive
+    const { conteudoDaFoto } = await import('./drive.js');
+    const buf = await conteudoDaFoto(f).catch((e) => { throw new HttpError(502, `Não consegui buscar a foto no Drive: ${e.message}`); });
+    if (!buf) throw new HttpError(404, 'Arquivo não encontrado');
+    res.set('Content-Type', f.mime); res.set('Cache-Control', 'private, max-age=86400'); res.send(buf);
   }));
   app.patch('/api/gc/files/:id', T, wrap(async (req, res) => {
     const u = req.user;

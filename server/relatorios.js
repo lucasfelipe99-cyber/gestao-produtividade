@@ -163,9 +163,12 @@ export function registerFotoPublica(app) {
   app.get('/api/public/foto/:id', async (req, res) => {
     const id = parseInt(req.params.id, 10); const exp = parseInt(req.query.e, 10);
     if (!id || !exp || exp < Date.now() / 1000 || req.query.s !== assinarFoto(id, exp)) return res.status(403).send('Link inválido ou expirado');
-    const f = await one(`SELECT mime, data FROM gc_files WHERE id=$1 AND status IN ('aprovada','antes_envio')`, [id]).catch(() => null);
+    const f = await one(`SELECT company_id, mime, data, drive_id, drive_link FROM gc_files WHERE id=$1 AND status IN ('aprovada','antes_envio')`, [id]).catch(() => null);
     if (!f) return res.status(404).send('Foto não encontrada');
-    res.set('Content-Type', f.mime || 'image/jpeg').set('Cache-Control', 'private, max-age=3600').send(f.data);
+    const { conteudoDaFoto } = await import('./drive.js');
+    const buf = await conteudoDaFoto(f).catch(() => null);
+    if (!buf) return res.status(502).send('Foto não disponível agora');
+    res.set('Content-Type', f.mime || 'image/jpeg').set('Cache-Control', 'private, max-age=3600').send(buf);
   });
 }
 

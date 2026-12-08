@@ -1196,3 +1196,16 @@ ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS url_origem TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS posicao INT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS funcao TEXT;
 ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS acao TEXT;
+
+-- v65: arquivos fora do banco — depois que o Drive confirma (existe e tem o mesmo tamanho), o banco fica só com o id do Drive
+--      (fotos aprovadas, reprovadas em Fotos/reprovadas, cópias "antes do envio"; PDFs das reuniões em Cliente/Reuniões)
+ALTER TABLE gc_files ALTER COLUMN data DROP NOT NULL;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS drive_id TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS tamanho INT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS fora_do_banco_em TIMESTAMPTZ;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_id TEXT;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_link TEXT;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_status TEXT;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS drive_erro TEXT;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS tamanho INT;
+ALTER TABLE reunioes ADD COLUMN IF NOT EXISTS fora_do_banco_em TIMESTAMPTZ;

@@ -149,3 +149,31 @@ describe('6. O banco sobe de novo sem perder nada', () => {
     assert.deepEqual(depois, antes);
   });
 });
+
+describe('7. Arquivos fora do banco (Drive)', () => {
+  it('nome do PDF da reunião: cliente sem espaço nem acento + dia_mês', async () => {
+    process.env.DATABASE_URL = t.url;
+    const { nomeReuniao } = await import('../server/drive.js');
+    assert.equal(nomeReuniao('Click Piscinas', '2026-09-10'), 'clickpiscinas-10_09');
+    assert.equal(nomeReuniao('Gigante das Baterias', '2026-12-01'), 'gigantedasbaterias-01_12');
+    assert.equal(nomeReuniao('Ação & Cia', '2026-03-05'), 'acaocia-05_03');
+  });
+  it('foto ainda no banco continua abrindo na tela', async () => {
+    const r = await t.api('admin', `/gc/files/${t.d.itens.capa}`);
+    assert.equal(r.status, 200);
+  });
+  it('foto fora do banco sem Drive responde erro claro, sem derrubar o servidor', async () => {
+    const f = await t.one(`INSERT INTO gc_files (company_id, item_id, slot, mime, data, status, drive_status, drive_id) VALUES ($1,$2,'x','image/png',NULL,'aprovada','salvo','id-que-nao-existe') RETURNING id`, [t.d.empresa, t.d.itens.foto]);
+    const r = await t.api('admin', `/gc/files/${f.id}`);
+    assert.ok([404, 502].includes(r.status), `veio ${r.status}`);
+    assert.equal((await fetch(t.url ? `http://127.0.0.1:${process.env.TEST_PORT || 4599}/healthz` : '')).status, 200);
+  });
+  it('sem o Drive confirmar, nada sai do banco', async () => {
+    process.env.DATABASE_URL = t.url;
+    const { limparBanco } = await import('../server/drive.js');
+    await t.db.query(`UPDATE gc_files SET drive_status='salvo', drive_link='https://drive.google.com/file/d/abcdefghijklmno/view' WHERE id=$1`, [t.d.itens.capa]);
+    await limparBanco().catch(() => 0);
+    const f = await t.one('SELECT data IS NOT NULL AS tem FROM gc_files WHERE id=$1', [t.d.itens.capa]);
+    assert.equal(f.tem, true, 'a foto saiu do banco sem o Drive confirmar');
+  });
+});

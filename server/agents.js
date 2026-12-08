@@ -255,7 +255,7 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video, fot
         await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot='1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
         set.stage = ok ? 'outras' : 'capa'; what = ok ? 'Capa aprovada — o Grok segue com as outras fotos' : `Capa reprovada: ${motivo || '—'} — o Grok gera só a capa de novo`;
         avisarAgente(it.company_id, 'fotos', { [ok ? 'capa_aprovada' : 'capa_reprovada']: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
-        if (ok) setTimeout(() => enfileirarFotos(it.id), 500);
+        setTimeout(() => enfileirarFotos(it.id), 500); // aprovada → Fotos; reprovada → Fotos/reprovadas
         if (!ok) set.data = { ...it.data, motivo_reprova: `Capa reprovada: ${motivo || 'sem motivo'}. Refaça só a capa.`, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
       } else if (it.stage === 'aprovar_fotos' && Array.isArray(fotos)) {
         // revisão foto a foto: as boas ficam aprovadas (e vão para o Drive); só as reprovadas voltam para o agente, com motivo e ajuste
@@ -272,7 +272,7 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video, fot
           if (!bom) reprov.push({ slot: f.slot, motivo: mot, ajuste: aj });
         }
         const aprovadas = (await Q(`SELECT slot FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id])).map((r) => r.slot);
-        if (pend.length > reprov.length) setTimeout(() => enfileirarFotos(it.id), 500);
+        setTimeout(() => enfileirarFotos(it.id), 500); // aprovadas → Fotos; reprovadas → Fotos/reprovadas
         if (reprov.length) {
           const nome = (sl) => (sl === '1' ? 'capa' : `foto ${sl.replace(/_/g, ' ')}`);
           set.stage = 'outras';
@@ -288,7 +288,7 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video, fot
         await pool.query(`UPDATE gc_files SET status=$2, motivo=$3 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada', ok ? null : (motivo || null)]);
         set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
         if (!ok) avisarAgente(it.company_id, 'fotos', { fotos_reprovadas: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
-        else setTimeout(() => enfileirarFotos(it.id), 500);
+        setTimeout(() => enfileirarFotos(it.id), 500);
         // já tem fotos aprovadas (rodada de refazer): só as pendentes voltam; as aprovadas ficam
         const refazer = !ok && jaAprov ? pendSlots.map((sl) => ({ slot: sl, motivo: motivo || 'sem motivo', ajuste: motivo || 'refazer' })) : null;
         set.data = { ...it.data, refazer_fotos: refazer, motivo_reprova: ok ? null : refazer ? `Refazer só: ${pendSlots.map((sl) => `foto ${sl.replace(/_/g, ' ')}`).join(', ')} — ${motivo || 'sem motivo'}. Não mexa nas aprovadas.` : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };

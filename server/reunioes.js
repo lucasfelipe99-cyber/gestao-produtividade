@@ -89,14 +89,20 @@ Data em que o arquivo foi enviado: ${new Date().toLocaleDateString('pt-BR', { ti
     if (postId && !(await one('SELECT 1 AS x FROM client_posts WHERE id=$1 AND company_id=$2 AND business_id=$3', [postId, req.user.company_id, r.business_id]))) throw new HttpError(400, 'Registro da reunião inválido');
     await pool.query(`UPDATE reunioes SET status='lancada', post_id=COALESCE($2, post_id), lancadas=$3, lancada_em=now() WHERE id=$1`,
       [r.id, postId, JSON.stringify(req.body?.lancadas || null)]);
+    // o PDF vai para o Drive (pasta do cliente / Reuniões, "cliente-DD_MM") e, conferido, sai do banco
+    import('./drive.js').then((m) => m.salvarReuniaoNoDrive(r.id)).catch((e) => console.error('[reuniões drive]', e.message));
     res.json({ ok: true });
   }));
 
   // a transcrição original
   app.get('/api/reunioes/:id/arquivo', T, wrap(async (req, res) => {
-    const r = await one('SELECT business_id, arquivo_nome, arquivo_mime, arquivo FROM reunioes WHERE id=$1 AND company_id=$2', [Number(req.params.id), req.user.company_id]);
-    if (!r || !r.arquivo) throw new HttpError(404, 'Arquivo não encontrado');
+    const r = await one('SELECT company_id, business_id, arquivo_nome, arquivo_mime, arquivo, drive_id FROM reunioes WHERE id=$1 AND company_id=$2', [Number(req.params.id), req.user.company_id]);
+    if (!r || (!r.arquivo && !r.drive_id)) throw new HttpError(404, 'Arquivo não encontrado');
     if (!inScope(req.user, r.business_id)) throw new HttpError(403, 'Você não tem acesso a este cliente.');
+    if (!r.arquivo) { // já está só no Drive
+      const { baixarDoDrive } = await import('./drive.js');
+      r.arquivo = await baixarDoDrive(r.company_id, r.drive_id).catch((e) => { throw new HttpError(502, `Não consegui buscar o arquivo no Drive: ${e.message}`); });
+    }
     res.setHeader('Content-Type', r.arquivo_mime || 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(r.arquivo_nome || 'transcricao.pdf')}"`);
     res.send(r.arquivo);

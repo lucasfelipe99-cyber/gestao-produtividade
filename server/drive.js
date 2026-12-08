@@ -295,23 +295,27 @@ async function rodarFotos() {
     const it = await one('SELECT id, company_id, business_id, sku FROM gc_items WHERE id=$1', [itemId]).catch(() => null);
     if (!it) continue;
     // aprovadas (feitas pelo agente ou que já estavam na plataforma) e as cópias das que saíram do anúncio ("antes do envio")
-    const arqs = (await pool.query(`SELECT id, slot, mime, status, posicao, funcao, created_at FROM gc_files WHERE item_id=$1 AND status IN ('aprovada','antes_envio') AND coalesce(drive_status,'') <> 'salvo'
+    const arqs = (await pool.query(`SELECT id, slot, mime, status, posicao, funcao, motivo, created_at FROM gc_files WHERE item_id=$1 AND status IN ('aprovada','antes_envio','reprovada')
+        AND coalesce(drive_status,'') <> 'salvo' AND data IS NOT NULL
       ORDER BY (status='aprovada') DESC, posicao NULLS LAST, (slot='1') DESC, id`, [itemId])).rows;
     for (const f of arqs) {
       await pool.query(`UPDATE gc_files SET drive_status='salvando', drive_erro=NULL WHERE id=$1`, [f.id]);
       try {
         const fotos = await pastaDoTipo(it.company_id, it.business_id, it.sku, 'Fotos');
-        const antes = f.status === 'antes_envio';
-        const destino = antes ? await comTrava(`sub:${fotos}:antes`, () => subpasta(it.company_id, fotos, 'antes do envio')) : fotos;
+        const antes = f.status === 'antes_envio', reprov = f.status === 'reprovada';
+        const destino = antes ? await comTrava(`sub:${fotos}:antes`, () => subpasta(it.company_id, fotos, 'antes do envio'))
+          : reprov ? await comTrava(`sub:${fotos}:reprovadas`, () => subpasta(it.company_id, fotos, 'reprovadas')) : fotos;
         const buf = (await one('SELECT data FROM gc_files WHERE id=$1', [f.id])).data;
         const ext = /png/.test(f.mime) ? 'png' : /webp/.test(f.mime) ? 'webp' : 'jpg';
         const p2 = (n) => String(n).padStart(2, '0');
         const dia = new Date(f.created_at || Date.now()).toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' });
         const nome = antes ? `${limpo(it.sku)} - ${dia} - era a ${p2(f.posicao || 0)}.${ext}`
+          : reprov ? `${limpo(it.sku)} - ${dia} - ${limpo(f.funcao || f.slot).replace(/_/g, ' ')} - ${String(f.id)}${f.motivo ? ` - ${limpo(f.motivo).slice(0, 40)}` : ''}.${ext}`
           : f.posicao ? `${limpo(it.sku)} - ${p2(f.posicao)} ${limpo(f.funcao || f.slot).replace(/_/g, ' ')}.${ext}`
           : `${limpo(it.sku)} - ${f.slot === '1' ? '01 capa' : `${String(f.id).slice(-4)} ${limpo(f.slot).replace(/_/g, ' ')}`}.${ext}`;
         const r = await enviarBuffer(it.company_id, destino, nome, f.mime || 'image/jpeg', buf);
-        await pool.query(`UPDATE gc_files SET drive_status='salvo', drive_link=$2 WHERE id=$1`, [f.id, r.webViewLink || `https://drive.google.com/file/d/${r.id}/view`]);
+        await pool.query(`UPDATE gc_files SET drive_status='salvo', drive_link=$2, drive_id=$3, tamanho=$4 WHERE id=$1`, [f.id, r.webViewLink || `https://drive.google.com/file/d/${r.id}/view`, r.id, buf.length]);
+        await tirarDoBanco(it.company_id, f.id).catch((e) => console.warn('[drive] a foto', f.id, 'fica no banco por enquanto:', e.message));
       } catch (e) {
         if (e.semDrive) { await pool.query(`UPDATE gc_files SET drive_status=NULL WHERE id=$1`, [f.id]); filaFotos.length = 0; break; }
         await pool.query(`UPDATE gc_files SET drive_status='erro', drive_erro=$2 WHERE id=$1`, [f.id, String(e.message).slice(0, 400)]);
@@ -323,7 +327,91 @@ async function rodarFotos() {
 }
 export async function retomarFotos() {
   await pool.query(`UPDATE gc_files SET drive_status=NULL, drive_erro=NULL WHERE drive_status='erro' AND drive_erro LIKE 'O Google Drive ainda não está conectado%'`);
-  for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status IN ('aprovada','antes_envio') AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
+  for (const r of (await pool.query(`SELECT DISTINCT item_id FROM gc_files WHERE status IN ('aprovada','antes_envio','reprovada') AND data IS NOT NULL AND (drive_status IS NULL OR drive_status='salvando')`)).rows) enfileirarFotos(r.item_id);
+  limparBanco().catch((e) => console.error('[drive] limpeza do banco', e.message));
+  retomarReunioes().catch((e) => console.error('[drive] reuniões', e.message));
+}
+
+// ---- arquivos fora do banco ----
+// Só sai do banco depois que o Drive confirma: o arquivo existe, não está na lixeira e tem o mesmo tamanho.
+// O banco fica com o id do Drive; quem precisa da imagem (telas, envio) busca no Drive.
+export async function conferirNoDrive(companyId, fileId, tamanho) {
+  if (!fileId) return false;
+  const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,size,trashed&supportsAllDrives=true`);
+  if (!r.ok) return false;
+  const j = await r.json().catch(() => ({}));
+  return !!j.id && !j.trashed && Number(j.size) === Number(tamanho);
+}
+async function tirarDoBanco(companyId, fotoId) {
+  const f = await one('SELECT id, drive_id, drive_link, octet_length(data) AS bytes FROM gc_files WHERE id=$1 AND data IS NOT NULL', [fotoId]);
+  if (!f) return false;
+  const id = f.drive_id || idDoLinkDrive(f.drive_link);
+  if (!(await conferirNoDrive(companyId, id, f.bytes))) return false;
+  await pool.query(`UPDATE gc_files SET data=NULL, drive_id=$2, tamanho=$3, fora_do_banco_em=now() WHERE id=$1 AND data IS NOT NULL`, [f.id, id, f.bytes]);
+  return true;
+}
+// as que já estavam no Drive antes desta mudança: confere uma a uma e tira do banco (aos poucos)
+let limpando = false;
+export async function limparBanco(lote = 200) {
+  if (limpando) return 0;
+  limpando = true;
+  let n = 0;
+  try {
+    const rows = (await pool.query(`SELECT f.id, f.company_id FROM gc_files f WHERE f.data IS NOT NULL AND f.drive_status='salvo' AND f.status IN ('aprovada','antes_envio','reprovada') ORDER BY f.id LIMIT $1`, [lote])).rows;
+    for (const r of rows) { try { if (await tirarDoBanco(r.company_id, r.id)) n++; } catch (e) { if (e.semDrive) break; } }
+    if (n) console.log(`[drive] ${n} foto(s) conferida(s) no Drive e tirada(s) do banco`);
+  } finally { limpando = false; }
+  return n;
+}
+// a imagem de volta, do Drive (com um pequeno cache em memória para as telas)
+const cacheArq = new Map();
+export async function baixarDoDrive(companyId, fileId) {
+  if (cacheArq.has(fileId)) { const v = cacheArq.get(fileId); cacheArq.delete(fileId); cacheArq.set(fileId, v); return v; }
+  const r = await gapi(companyId, `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`);
+  if (!r.ok) throw new Error(`O Drive não devolveu o arquivo (${r.status})`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  cacheArq.set(fileId, buf);
+  let total = 0; for (const v of cacheArq.values()) total += v.length;
+  for (const k of cacheArq.keys()) { if (total <= 60 * 1024 * 1024 && cacheArq.size <= 300) break; total -= cacheArq.get(k).length; cacheArq.delete(k); }
+  return buf;
+}
+// o conteúdo de uma foto: do banco, ou do Drive quando já saiu do banco
+export async function conteudoDaFoto(f) {
+  if (f.data) return f.data;
+  const id = f.drive_id || idDoLinkDrive(f.drive_link);
+  if (!id) return null;
+  return baixarDoDrive(f.company_id, id);
+}
+
+// ---- PDFs das reuniões → pasta do cliente / Reuniões, nome "cliente-DD_MM.pdf" ----
+export const nomeReuniao = (cliente, dataISO) => {
+  const slug = String(cliente || 'cliente').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const [, m, d] = String(dataISO || '').split('-');
+  return `${slug || 'cliente'}-${d && m ? `${d}_${m}` : 'sem_data'}`;
+};
+export async function salvarReuniaoNoDrive(reuniaoId) {
+  const r = await one(`SELECT r.id, r.company_id, r.business_id, r.arquivo_mime, r.arquivo, b.name AS cliente, to_char(p.meeting_date,'YYYY-MM-DD') AS dia
+    FROM reunioes r JOIN businesses b ON b.id=r.business_id LEFT JOIN client_posts p ON p.id=r.post_id WHERE r.id=$1 AND r.arquivo IS NOT NULL`, [reuniaoId]);
+  if (!r) return null;
+  await pool.query(`UPDATE reunioes SET drive_status='salvando', drive_erro=NULL WHERE id=$1`, [r.id]);
+  try {
+    const pasta = await comTrava(`reun:${r.business_id}`, async () => subpasta(r.company_id, await pastaDoCliente(r.company_id, r.business_id), 'Reuniões'));
+    const ext = /pdf/.test(r.arquivo_mime || '') ? 'pdf' : 'txt';
+    const f = await enviarBuffer(r.company_id, pasta, `${nomeReuniao(r.cliente, r.dia)}.${ext}`, r.arquivo_mime || 'application/pdf', r.arquivo);
+    const link = f.webViewLink || `https://drive.google.com/file/d/${f.id}/view`;
+    await pool.query(`UPDATE reunioes SET drive_status='salvo', drive_id=$2, drive_link=$3, tamanho=$4 WHERE id=$1`, [r.id, f.id, link, r.arquivo.length]);
+    if (await conferirNoDrive(r.company_id, f.id, r.arquivo.length)) await pool.query(`UPDATE reunioes SET arquivo=NULL, fora_do_banco_em=now() WHERE id=$1`, [r.id]);
+    return link;
+  } catch (e) {
+    await pool.query(`UPDATE reunioes SET drive_status=$2, drive_erro=$3 WHERE id=$1`, [r.id, e.semDrive ? null : 'erro', String(e.message).slice(0, 400)]);
+    return null;
+  }
+}
+async function retomarReunioes() {
+  for (const r of (await pool.query(`SELECT id FROM reunioes WHERE status='lancada' AND arquivo IS NOT NULL AND coalesce(drive_status,'') <> 'salvo' ORDER BY id LIMIT 50`)).rows) await salvarReuniaoNoDrive(r.id);
+  // já salvas mas ainda no banco (a conferência falhou antes): tenta de novo
+  for (const r of (await pool.query(`SELECT id, company_id, drive_id, octet_length(arquivo) AS bytes FROM reunioes WHERE arquivo IS NOT NULL AND drive_status='salvo' LIMIT 50`)).rows)
+    if (await conferirNoDrive(r.company_id, r.drive_id, r.bytes)) await pool.query(`UPDATE reunioes SET arquivo=NULL, fora_do_banco_em=now() WHERE id=$1`, [r.id]);
 }
 
 // ---- rotas: conectar / desconectar a conta Google da agência ----

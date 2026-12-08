@@ -2165,6 +2165,7 @@ setInterval(() => agentsTick(), 15 * 60 * 1000);
 setInterval(() => consTick().catch((e) => console.error('[consultoria]', e.message)), 15 * 60 * 1000); // Consultoria: leitura diária das contas do Mercado Livre (de madrugada)
 setInterval(() => envioDiarioTick().catch((e) => console.error('[envio diário]', e.message)), 10 * 60 * 1000); // aprovado sobe na hora; isto sobe os que estavam na trava de 7 dias
 setInterval(() => autoAprovarTodos().catch((e) => console.error('[aprovação automática]', e.message)), 5 * 60 * 1000); // curvas B- para baixo: sem aprovação do gestor
+setInterval(() => import('./drive.js').then((m) => m.retomarFotos()).catch((e) => console.error('[drive]', e.message)), 60 * 60 * 1000); // fotos e PDFs: salva no Drive, confere e tira do banco
 setInterval(() => rvTick().catch((e) => console.error('[relatorios]', e.message)), 10 * 60 * 1000); // anúncios das plataformas: toda madrugada // agentes: acham o trabalho e produzem; o gestor só aprova
 
 // ---------- alertas ----------
