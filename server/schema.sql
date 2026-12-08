@@ -1093,3 +1093,7 @@ ALTER TABLE ads ADD COLUMN IF NOT EXISTS origem TEXT;
 
 -- v59: pedido de avaliação com filtro (marketplace, curva, status, pular avaliados recentes) — guardado para mostrar "o quê"
 ALTER TABLE eval_requests ADD COLUMN IF NOT EXISTS filtro JSONB;
+
+-- v60: fotos aprovadas/reprovadas uma a uma — o motivo e o ajuste pedido em cada foto reprovada
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS motivo TEXT;
+ALTER TABLE gc_files ADD COLUMN IF NOT EXISTS ajuste TEXT;

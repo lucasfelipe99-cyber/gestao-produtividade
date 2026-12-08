@@ -293,6 +293,54 @@ function AnuncioDetail({ it, onClose }) {
     </Modal>
   );
 }
+// revisão das fotos uma a uma: aprove as boas; a ruim volta para o agente com o motivo e o ajuste que você quer
+function RevisaoFotos({ it, onClose }) {
+  const files = it.files || [];
+  const pend = files.filter((f) => f.status === 'gerada' && f.slot !== '1');
+  const aprovadas = files.filter((f) => f.status === 'aprovada');
+  const [dec, setDec] = useState({});
+  const [enviando, setEnviando] = useState(false);
+  const set = (id, v) => setDec({ ...dec, [id]: { ...(dec[id] || {}), ...v } });
+  const decididas = pend.filter((f) => dec[f.id]?.ok === true || (dec[f.id]?.ok === false && dec[f.id]?.motivo?.trim() && dec[f.id]?.ajuste?.trim()));
+  const nRep = pend.filter((f) => dec[f.id]?.ok === false).length;
+  const pronto = pend.length > 0 && decididas.length === pend.length;
+  const concluir = async () => {
+    setEnviando(true);
+    try {
+      await api(`/agents/items/${it.id}/decide`, { method: 'POST', body: { ok: true, fotos: pend.map((f) => ({ id: f.id, ok: dec[f.id].ok, motivo: dec[f.id].motivo, ajuste: dec[f.id].ajuste })) } });
+      emitLocal(); toast(nRep ? `${pend.length - nRep} aprovada(s) · ${nRep} voltou(aram) para o agente refazer` : 'Todas as fotos aprovadas', 'success'); onClose();
+    } catch (e) { toast(e.message, 'error'); } finally { setEnviando(false); }
+  };
+  const nome = (f) => (f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`);
+  return (
+    <div style={{ margin: '10px 0' }}>
+      <div className="small" style={{ marginBottom: 8 }}><b>Revise foto por foto:</b> aprove as boas; na ruim, diga o motivo e o ajuste que quer — só ela volta para o agente. As aprovadas vão para o Drive do cliente; a galeria sobe para a plataforma quando estiver toda aprovada.</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 12 }}>
+        {aprovadas.map((f) => (
+          <div key={f.id} className="card" style={{ padding: 8, opacity: 0.85 }}>
+            <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={nome(f)} style={{ width: '100%', borderRadius: 6 }} /></a>
+            <div className="small"><span className="gc-st green">Aprovada</span> {nome(f)}</div>
+          </div>
+        ))}
+        {pend.map((f) => { const x = dec[f.id] || {}; return (
+          <div key={f.id} className="card" style={{ padding: 8, outline: x.ok === true ? '2px solid #00c875' : x.ok === false ? '2px solid #e2445c' : 'none' }}>
+            <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={nome(f)} style={{ width: '100%', borderRadius: 6 }} /></a>
+            <div className="small" style={{ margin: '4px 0' }}><b>{nome(f)}</b> · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
+            <div className="row gap"><button className={`btn sm ${x.ok === true ? 'primary' : ''}`} onClick={() => set(f.id, { ok: true })}>✓ Aprovar</button><button className={`btn sm ${x.ok === false ? 'danger' : ''}`} onClick={() => set(f.id, { ok: false })}>✗ Reprovar</button></div>
+            {x.ok === false && <div style={{ marginTop: 6 }}>
+              <textarea rows={2} placeholder="Motivo (o que está ruim)" value={x.motivo || ''} onChange={(e) => set(f.id, { motivo: e.target.value })} style={{ width: '100%' }} />
+              <textarea rows={2} placeholder="Ajuste que você quer" value={x.ajuste || ''} onChange={(e) => set(f.id, { ajuste: e.target.value })} style={{ width: '100%', marginTop: 4 }} />
+            </div>}
+          </div>
+        ); })}
+      </div>
+      <div className="row gap" style={{ marginTop: 10, alignItems: 'center' }}>
+        <button className="btn primary" disabled={!pronto || enviando} onClick={concluir}>Concluir revisão ({pend.length - nRep} aprovada(s) · {nRep} reprovada(s))</button>
+        {!pronto && <span className="small muted">Decida todas as {pend.length} foto(s){nRep ? '; nas reprovadas, preencha o motivo e o ajuste' : ''}. Ou use “Aprovar”/“Reprovar” lá embaixo para todas de uma vez.</span>}
+      </div>
+    </div>
+  );
+}
 function FotoDetail({ it, onClose }) {
   const d = it.data || {};
   return (
@@ -302,10 +350,13 @@ function FotoDetail({ it, onClose }) {
       <ClaudeGrok it={it} />
       {it.sku && <FichaBase it={it} />}
       {d.roteiro && <div className="small gc-live"><b>Roteiro:</b> {(d.roteiro.argumentos || []).join(' · ')}<ol>{(d.roteiro.fotos || []).map((f) => <li key={f.slot}><b>{f.titulo}</b> — {f.prompt}</li>)}</ol></div>}
-      <div className="gc-photos">
+      {it.stage === 'aprovar_fotos' && <RevisaoFotos it={it} onClose={onClose} />}
+      {it.stage !== 'aprovar_fotos' && d.refazer_fotos?.length > 0 && <div className="small" style={{ color: '#b26a00', margin: '6px 0' }}>Voltou para o agente refazer só: {d.refazer_fotos.map((r) => `${r.slot === '1' ? 'capa' : `foto ${String(r.slot).replace(/_/g, ' ')}`} (${r.motivo} → ${r.ajuste})`).join('; ')}</div>}
+      <div className="gc-photos" style={it.stage === 'aprovar_fotos' ? { display: 'none' } : undefined}>
         {(it.files || []).map((f) => (
           <div key={f.id} className={'gc-photo ' + f.status}>
             <a href={`/api/gc/files/${f.id}`} target="_blank" rel="noreferrer"><img src={`/api/gc/files/${f.id}`} alt={`Foto ${f.slot}`} /></a>
+            {f.status === 'reprovada' && f.motivo && <div className="small" style={{ color: '#c4273f' }}>✗ {f.motivo} → {f.ajuste}</div>}
             <div className="small">{f.drive_status === 'salvo' ? <a href={f.drive_link} target="_blank" rel="noreferrer" title="Salva no Drive do cliente">📁</a> : f.drive_status === 'salvando' ? '⏳ ' : f.drive_status === 'erro' ? <span title={f.drive_erro} style={{ color: '#c4273f' }}>⚠ </span> : null}{f.slot === '1' ? 'Capa' : `Foto ${f.slot.replace(/_/g, ' ')}`} · {f.status} · <a href={`/api/gc/files/${f.id}`} download={`${it.sku || 'foto'}-${f.slot}.jpg`}>baixar</a></div>
           </div>
         ))}

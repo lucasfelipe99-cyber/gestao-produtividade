@@ -223,7 +223,7 @@ async function enviarAprovado(it, quem) {
 }
 
 // decisão de um item (pelo gestor ou automática pela curva). u = { id, name, company_id, timezone }
-export async function decidir(it, u, { ok, motivo = null, parte = '', video } = {}) {
+export async function decidir(it, u, { ok, motivo = null, parte = '', video, fotos = null } = {}) {
     const req = { body: { parte, video } };
     const s = await settings(u.company_id);
     const live = 'aprovado';
@@ -253,12 +253,41 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video } = 
         avisarAgente(it.company_id, 'fotos', { [ok ? 'capa_aprovada' : 'capa_reprovada']: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
         if (ok) setTimeout(() => enfileirarFotos(it.id), 500);
         if (!ok) set.data = { ...it.data, motivo_reprova: `Capa reprovada: ${motivo || 'sem motivo'}. Refaça só a capa.`, roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f, i) => (i === 0 ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${motivo || ''}` } : f)) } };
+      } else if (it.stage === 'aprovar_fotos' && Array.isArray(fotos)) {
+        // revisão foto a foto: as boas ficam aprovadas (e vão para o Drive); só as reprovadas voltam para o agente, com motivo e ajuste
+        const pend = await Q(`SELECT id, slot FROM gc_files WHERE item_id=$1 AND status='gerada' AND slot<>'1'`, [it.id]);
+        const dec = new Map(fotos.map((f) => [Number(f.id), f]));
+        const falta = pend.filter((f) => !dec.has(f.id));
+        if (falta.length) throw new HttpError(400, `Decida todas as fotos (falta${falta.length > 1 ? 'm' : ''} ${falta.length})`);
+        const reprov = [];
+        for (const f of pend) {
+          const x = dec.get(f.id); const bom = !!x.ok;
+          const mot = String(x.motivo || '').trim().slice(0, 500), aj = String(x.ajuste || '').trim().slice(0, 500);
+          if (!bom && (!mot || !aj)) throw new HttpError(400, `Na foto ${f.slot.replace(/_/g, ' ')} reprovada, diga o motivo e o ajuste que você quer`);
+          await pool.query('UPDATE gc_files SET status=$2, motivo=$3, ajuste=$4 WHERE id=$1', [f.id, bom ? 'aprovada' : 'reprovada', bom ? null : mot, bom ? null : aj]);
+          if (!bom) reprov.push({ slot: f.slot, motivo: mot, ajuste: aj });
+        }
+        const aprovadas = (await Q(`SELECT slot FROM gc_files WHERE item_id=$1 AND status='aprovada' ORDER BY slot`, [it.id])).map((r) => r.slot);
+        if (pend.length > reprov.length) setTimeout(() => enfileirarFotos(it.id), 500);
+        if (reprov.length) {
+          const nome = (sl) => (sl === '1' ? 'capa' : `foto ${sl.replace(/_/g, ' ')}`);
+          set.stage = 'outras';
+          set.data = { ...it.data, refazer_fotos: reprov,
+            motivo_reprova: `Refazer só: ${reprov.map((r) => `${nome(r.slot)} (motivo: ${r.motivo}; ajuste: ${r.ajuste})`).join('; ')}. Não mexa nas aprovadas: ${aprovadas.map(nome).join(', ') || '—'}.`,
+            roteiro: { ...(it.data.roteiro || {}), fotos: (it.data.roteiro?.fotos || []).map((f) => { const r = reprov.find((x) => String(x.slot) === String(f.slot)); return r ? { ...f, prompt: `${f.prompt}. Ajuste pedido: ${r.ajuste}` } : f; }) } };
+          what = `Fotos revisadas uma a uma: ${pend.length - reprov.length} aprovada(s), ${reprov.length} reprovada(s) — ${reprov.map((r) => `${nome(r.slot)}: ${r.motivo}`).join('; ')} — só essas voltam para o agente`;
+          avisarAgente(it.company_id, 'fotos', { fotos_reprovadas: reprov.length, slots: reprov.map((r) => r.slot), cliente_id: it.business_id, item: it.id }).catch(() => {});
+        } else { set.stage = live; set.data = { ...it.data, refazer_fotos: null, motivo_reprova: null }; what = `Fotos aprovadas pelo gestor (${pend.length} revisada(s) uma a uma)`; }
       } else if (it.stage === 'aprovar_fotos') {
-        await pool.query(`UPDATE gc_files SET status=$2 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada']);
+        const pendSlots = (await Q(`SELECT slot FROM gc_files WHERE item_id=$1 AND slot<>'1' AND status='gerada' ORDER BY slot`, [it.id])).map((r) => r.slot);
+        const jaAprov = (await Q(`SELECT slot FROM gc_files WHERE item_id=$1 AND slot<>'1' AND status='aprovada'`, [it.id])).length;
+        await pool.query(`UPDATE gc_files SET status=$2, motivo=$3 WHERE item_id=$1 AND slot<>'1' AND status='gerada'`, [it.id, ok ? 'aprovada' : 'reprovada', ok ? null : (motivo || null)]);
         set.stage = ok ? live : 'outras'; what = ok ? 'Fotos aprovadas pelo gestor' : `Fotos reprovadas: ${motivo || '—'} — o Grok gera de novo`;
         if (!ok) avisarAgente(it.company_id, 'fotos', { fotos_reprovadas: 1, cliente_id: it.business_id, item: it.id }).catch(() => {});
         else setTimeout(() => enfileirarFotos(it.id), 500);
-        set.data = { ...it.data, motivo_reprova: ok ? null : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
+        // já tem fotos aprovadas (rodada de refazer): só as pendentes voltam; as aprovadas ficam
+        const refazer = !ok && jaAprov ? pendSlots.map((sl) => ({ slot: sl, motivo: motivo || 'sem motivo', ajuste: motivo || 'refazer' })) : null;
+        set.data = { ...it.data, refazer_fotos: refazer, motivo_reprova: ok ? null : refazer ? `Refazer só: ${pendSlots.map((sl) => `foto ${sl.replace(/_/g, ' ')}`).join(', ')} — ${motivo || 'sem motivo'}. Não mexa nas aprovadas.` : `Fotos reprovadas: ${motivo || 'sem motivo'}. A capa já está aprovada: refaça só as outras.` };
       } else throw new HttpError(400, 'Este item não está aguardando aprovação');
     } else if (it.tab === 'clip') {
       // um vídeo por vez: aprovado → o agente baixa e ajusta, o sistema salva no Drive do cliente; recusado → o agente acha outro
@@ -529,7 +558,7 @@ export function registerAgents(app, { requireTab }) {
         i.locked_until, i.note, i.attempts, i.live_at, i.created_at, i.updated_at, ${completo ? 'i.data, i.history' : `${LEVES_SQL} AS data, jsonb_array_length(coalesce(i.history, '[]'::jsonb)) AS n_hist,
         jsonb_build_object('n_revisoes', jsonb_array_length(coalesce(i.data->'revisoes', '[]'::jsonb)), 'n_versoes_anteriores', jsonb_array_length(coalesce(i.data->'versoes_anteriores', '[]'::jsonb))) AS contagens`},
         b.name AS business_name, b.color AS business_color, c.name AS channel_name, c.color AS channel_color, a.ad_code, a.link AS ad_link, a.title AS ad_title, a.plat_status, a.plat_status_raw, a.plat_status_at,
-        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
+        d.name AS decided_name, ${TEM_FICHA_SQL('i')} AS tem_ficha, (SELECT json_agg(json_build_object('id', f.id, 'slot', f.slot, 'status', f.status, 'drive_status', f.drive_status, 'drive_link', f.drive_link, 'drive_erro', f.drive_erro, 'motivo', f.motivo, 'ajuste', f.ajuste) ORDER BY f.id) FROM gc_files f WHERE f.item_id=i.id) AS files
       FROM gc_items i JOIN businesses b ON b.id=i.business_id AND NOT b.archived LEFT JOIN channels c ON c.id=i.channel_id LEFT JOIN ads a ON a.id=i.ad_id LEFT JOIN users d ON d.id=i.decided_by
       WHERE i.company_id=$1 AND ${id ? 'i.id=$2' : `i.tab=$2 AND i.stage <> 'descartado'`} ORDER BY i.updated_at DESC LIMIT 3000`, [u.company_id, id || tab]);
   // tira do JSON da lista o que só o detalhe usa (o valor de cada parte e o texto completo do rascunho/envio)
@@ -644,7 +673,7 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/items/:id/decide', T, wrap(async (req, res) => {
     const u = req.user;
     const it = await loadVisible(u, int(req.params.id));
-    await decidir(it, u, { ok: !!req.body?.ok, motivo: txt(req.body?.motivo, 1000), parte: req.body?.parte, video: req.body?.video });
+    await decidir(it, u, { ok: !!req.body?.ok, motivo: txt(req.body?.motivo, 1000), parte: req.body?.parte, video: req.body?.video, fotos: Array.isArray(req.body?.fotos) ? req.body.fotos : null });
     done(u); res.json({ ok: true });
   }));
 

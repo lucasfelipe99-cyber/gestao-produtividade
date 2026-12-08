@@ -316,6 +316,15 @@ export function registerAgentApi(app) {
       const precisaCapa = (it.data?.faltam || []).some((x) => x.k === 'capa') && it.stage !== 'outras';
       if (precisaCapa && !slots.includes('1')) throw new HttpError(400, 'Primeiro a capa: mande só a foto de slot "capa" (o gestor aprova a capa antes das outras)');
       if (precisaCapa && slots.length > 1) throw new HttpError(400, 'Primeiro só a capa: as outras fotos vêm depois que o gestor aprovar a capa');
+      // revisão foto a foto: só as reprovadas voltam — o agente manda só elas (as aprovadas ficam como estão)
+      const refazer = (it.data?.refazer_fotos || []).map((r) => String(r.slot));
+      if (!precisaCapa && refazer.length) {
+        const fora = slots.filter((sl) => !refazer.includes(sl));
+        if (fora.length) throw new HttpError(400, `Refaça só as fotos reprovadas (slots ${refazer.join(', ')}); as outras já foram aprovadas. Não mande: ${fora.join(', ')}`);
+        const faltam = refazer.filter((sl) => !slots.includes(sl));
+        if (faltam.length) throw new HttpError(400, `Faltou refazer: ${faltam.join(', ')} (mande todas as reprovadas juntas)`);
+        data.refazer_fotos = null;
+      }
       etapaFoto = precisaCapa ? 'aprovar_capa' : 'aprovar_fotos';
       if (Array.isArray(b.roteiro)) data.roteiro = { ...(it.data?.roteiro || {}), fotos: b.roteiro.slice(0, 12).map((f) => ({ slot: String(f.slot || ''), titulo: String(f.titulo || f.slot || '').slice(0, 120), prompt: String(f.prompt || '').slice(0, 2000) })) };
     }

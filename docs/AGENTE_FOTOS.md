@@ -174,6 +174,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 ### Etapas do item (`stage`)
 - `roteiro` ou `capa`: **faça a capa** (se `capa` estiver em `faltam`) e entregue **só a capa**.
 - `outras`: a capa já foi aprovada. **Faça as outras fotos** de `faltam` e complete a galeria até 8 a 12 fotos (item 2.2). Entregue todas juntas.
+  - **Se `data.refazer_fotos` vier preenchido**, o gestor revisou foto a foto: as boas já estão aprovadas e no Drive. Refaça **só** os slots da lista, cada um com o seu `motivo` e `ajuste` (`[{ slot, motivo, ajuste }]`), e mande todos esses slots juntos, com o mesmo `slot`. O sistema **recusa** entrega com slot fora da lista, ou faltando algum da lista.
 - Se `capa` não estiver em `faltam`, entregue todas as fotos de uma vez.
 
 ### Entrega
@@ -207,7 +208,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
    5. Entregue (a capa primeiro).
 4. Terminou o cliente: descarte o contexto dele e passe para o próximo.
 
-**Avisos (webhook):** o sistema avisa quando chega item novo, quando a capa é aprovada (`capa_aprovada`, é hora de fazer as outras), quando a capa é reprovada (`capa_reprovada`) e quando as outras fotos são reprovadas (`fotos_reprovadas`). Em todos os casos, rode a rotina.
+**Avisos (webhook):** o sistema avisa quando chega item novo, quando a capa é aprovada (`capa_aprovada`, é hora de fazer as outras), quando a capa é reprovada (`capa_reprovada`) e quando as outras fotos são reprovadas (`fotos_reprovadas`, com `slots` = só as que voltaram). Em todos os casos, rode a rotina.
 
 ---
 
@@ -216,7 +217,8 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`. Use o cabeça
 - **O gestor vê** cada foto, o roteiro e a sua avaliação em Agentes → Fotos. Ele aprova **a capa** e depois **as outras fotos**.
 - Curvas **A+, A- e B+** (de cada marketplace e conta) esperam o gestor; **B- para baixo e sem curva** são aprovadas automaticamente.
 - **Capa reprovada:** volta com o `motivo_reprova`. Refaça só a capa.
-- **Outras reprovadas:** volta com o motivo. A capa continua aprovada; refaça só as outras.
+- **Outras reprovadas:** o gestor decide **foto a foto**. As aprovadas ficam (vão para o Drive) e só as reprovadas voltam, em `refazer_fotos`, cada uma com o motivo e o ajuste pedido. Refaça só essas. Se ele reprovar todas de uma vez, refaça todas as outras (a capa continua aprovada).
+- **A galeria sobe para a plataforma** só quando todas as fotos estiverem aprovadas.
 - **Aprovadas:** o sistema salva cada foto no **Drive do cliente**, sempre na mesma organização: pasta raiz → pasta do cliente → pasta do SKU → `Fotos`. Ele cria o que faltar e nunca faz duas pastas para o mesmo cliente ou SKU. As fotos também entram na **fila de envio** do anúncio, e o sistema sobe depois que o gestor aprova o envio (vendo a prévia do que muda). Depois disso o anúncio fica **7 dias sem nova alteração**. Hoje o envio está em modo teste.
 - O gestor pode clicar em **Tentar novamente** para você refazer o item do zero. O que ele já aprovou continua valendo.
 
