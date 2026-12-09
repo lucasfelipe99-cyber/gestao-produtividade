@@ -41,7 +41,10 @@ async function pendentesDoPedido(e, lim = 500) {
 }
 async function progresso(e) {
   const { sql, p } = reqScope(e);
-  const r = await one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${p.length + 1} AND v.undone_at IS NULL))::int AS feitos
+  const n = p.length + 1;
+  const r = await one(`SELECT count(*)::int AS total, count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ad_evaluations v WHERE v.ad_id=a.id AND v.created_at >= $${n} AND v.undone_at IS NULL))::int AS feitos,
+    (SELECT count(*)::int FROM demand_suggestions d WHERE d.ad_id = ANY(array_agg(a.id)) AND d.created_at >= $${n}) AS melhorias,
+    (SELECT count(*)::int FROM demand_suggestions d WHERE d.ad_id = ANY(array_agg(a.id)) AND d.created_at >= $${n} AND d.status='aguardando') AS melhorias_aguardando
     FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived WHERE ${sql}`, [...p, e.created_at]);
   return r;
 }
@@ -585,7 +588,11 @@ export function registerAgentKeys(app, { adminOnly }) {
   app.post('/api/eval-requests/contar', adminOnly, wrap(async (req, res) => {
     const bid = parseInt(req.body?.business_id, 10) || null;
     if (!bid || !(await one('SELECT 1 FROM businesses WHERE id=$1 AND company_id=$2', [bid, req.user.company_id]))) throw new HttpError(400, 'Escolha um cliente no seletor lá em cima');
-    res.json({ total: (await selecionar(req.user, bid, normFiltro(req.body?.filtro))).length });
+    const f = normFiltro(req.body?.filtro);
+    const total = (await selecionar(req.user, bid, f)).length;
+    // quantos o filtro pega antes de pular os avaliados há pouco (o resumo mostra: no filtro, pulados, vão para a fila)
+    const no_filtro = f.pular_dias ? (await selecionar(req.user, bid, { ...f, pular_dias: 0 })).length : total;
+    res.json({ total, no_filtro, pulados: no_filtro - total });
   }));
   // um pedido é sempre de UM cliente: anúncios de vários clientes viram um pedido por cliente
   app.post('/api/eval-requests', adminOnly, wrap(async (req, res) => {

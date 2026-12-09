@@ -42,7 +42,7 @@ export default function Contas() {
       {s && (
         <div className="gc-status small">
           {!s.has_claude || !s.has_grok ? <span className="gc-warn-i">Falta a chave {[!s.has_claude && 'do Claude', !s.has_grok && 'do Grok'].filter(Boolean).join(' e ')} — <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
-            : !s.enabled ? <span className="gc-warn-i">Agentes desligados — ligue em <Link to="/configuracoes?aba=ia">Configurações → IA e chaves</Link></span>
+            : !s.enabled ? <span className="av-alerta"><b>Agentes desligados</b><span className="grow">O sistema não cria trabalho novo sozinho. O que você pedir à mão continua indo para o agente.</span><Link className="btn sm" to="/configuracoes?aba=ia">Ligar em Configurações</Link></span>
               : <span>🟢 Agentes ligados{s.last_run_at ? ` · última rodada ${fmtDateTime(s.last_run_at)}: ${s.last_run_result || ''}` : ' · primeira rodada em até 15 min'}</span>}
           {!s.upload_enabled && <span className="muted"> · Modo piloto: nada sobe nos marketplaces</span>}
           {s.my_channels === 0 && <span className="gc-warn-i"> · Você ainda não é responsável por nenhum canal (Configurações → Canais dos clientes)</span>}
@@ -55,7 +55,6 @@ export default function Contas() {
           <p className="muted small" style={{ margin: '4px 0 0' }}>Os agentes trabalham um cliente de cada vez, e a tela mostra só o cliente escolhido, para nunca misturar anúncios, fotos, vídeos e pedidos de clientes diferentes.</p>
         </div>
       ) : (<div key={one.id}>
-        <div className="gc-cli-now small">Cliente: <b style={{ color: one.color || undefined }}>{one.name}</b></div>
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer o título, a descrição e a <b>ficha técnica da plataforma</b> de cada anúncio (a partir da ficha do produto), avalia o que o Claude entregou e, se achar erro, pede a correção. Só chega para você o que ele já conferiu, com a nota. Só é gerado para SKU que já tem a ficha do produto aprovada.</div><AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} /></>}
         {aba === 'ficha' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer a ficha, avalia como analista o que o Claude entregou e, se achar erro, pede a correção ao Claude. Só quando estiver certa ela chega para você, com a nota e o parecer do Grok.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
@@ -757,8 +756,8 @@ function Avaliacoes({ one }) {
   return (
     <div>
       <PedirAvaliacao one={one} />
-      <div className="row gap" style={{ alignItems: 'baseline' }}><h3>Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
-      <p className="small muted" style={{ marginTop: -4 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
+      <div className="av-secao"><h3 className="grow">Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
+      <p className="small muted" style={{ marginTop: 0 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
       {!lista.length ? <Empty>Nenhum anúncio vistoriado ainda.</Empty> : lista.map((e) => {
         const mudou = new Set((e.changes || []).map((c) => c.k));
         return (
@@ -800,6 +799,14 @@ const CURVAS_FILTRO = [['A+', 'A+'], ['A-', 'A-'], ['B+', 'B+'], ['B-', 'B-'], [
 const STATUS_FILTRO = [['ativo', 'Ativos'], ['pausado', 'Pausados'], ['em_revisao', 'Em revisão'], ['inativo', 'Inativos']];
 const descreveFiltro = (f, chName) => [f.canais?.length ? f.canais.map(chName).join(', ') : 'todos os marketplaces', f.curvas?.length ? `curva ${f.curvas.map((c) => (c === 'S' ? 'sem curva' : c)).join(', ')}` : 'todas as curvas',
   (f.status || []).map((x) => STATUS_FILTRO.find((y) => y[0] === x)?.[1].toLowerCase() || x).join(' e '), f.pular_dias ? `sem os avaliados nos últimos ${f.pular_dias} dias` : null].filter(Boolean).join(' · ');
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+const Chip = ({ on, onClick, children }) => <button type="button" className={'av-chip' + (on ? ' on' : '')} onClick={onClick}>{on && '✓ '}{children}</button>;
+const etiquetasPedido = (e, chName) => {
+  const f = e.filtro;
+  if (!f) return [e.ad_ids?.length ? plural(e.ad_ids.length, 'anúncio escolhido', 'anúncios escolhidos') : 'Todos os anúncios'];
+  return [f.canais?.length ? f.canais.map(chName).join(', ') : 'Todos os marketplaces', f.curvas?.length ? `Curva ${f.curvas.map((c) => (c === 'S' ? 'sem curva' : c)).join(', ')}` : 'Todas as curvas',
+    (f.status || []).map((x) => STATUS_FILTRO.find((y) => y[0] === x)?.[1] || x).join(', '), f.pular_dias ? `Sem os avaliados em ${f.pular_dias} dias` : null].filter(Boolean);
+};
 function PedirAvaliacao({ one }) {
   const { isAdmin, channels } = useApp();
   const reqs = useData('/eval-requests', [], { live: ['gc', 'ads'] });
@@ -816,69 +823,89 @@ function PedirAvaliacao({ one }) {
   useEffect(() => {
     if (f.modo !== 'filtro' || !bid || !isAdmin) return undefined;
     setConta(null);
-    const t = setTimeout(() => { api('/eval-requests/contar', { method: 'POST', body: { business_id: bid, filtro } }).then((r) => setConta(r.total)).catch(() => setConta(0)); }, 300);
+    const t = setTimeout(() => { api('/eval-requests/contar', { method: 'POST', body: { business_id: bid, filtro } }).then((r) => setConta(r)).catch(() => setConta({ total: 0, no_filtro: 0, pulados: 0 })); }, 300);
     return () => clearTimeout(t);
   }, [chave, f.modo]); // eslint-disable-line react-hooks/exhaustive-deps
-  const total = f.modo === 'escolher' ? f.sel.length : conta;
+  const total = f.modo === 'escolher' ? f.sel.length : conta?.total ?? null;
   const alterna = (k, v) => setF({ ...f, [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] });
   const pedir = async () => {
     if (!total) return toast('Nenhum anúncio com essa escolha', 'error');
-    if (!confirm(f.modo === 'filtro' ? `Pedir ao agente para avaliar ${total} anúncio(s)?\n${descreveFiltro(filtro, chName)}\nQuem fatura mais é avaliado primeiro.` : `Pedir ao agente para avaliar ${total} anúncio(s)?`)) return;
-    try { const r = await api('/eval-requests', { method: 'POST', body: f.modo === 'filtro' ? { business_id: bid, filtro } : { business_id: bid, ad_ids: f.sel } }); toast(`Pedido feito: ${r.total} anúncio(s) na fila do agente`, 'success'); setF({ ...f, sel: [], q: '' }); emitLocal(); }
+    if (!confirm(f.modo === 'filtro' ? `Pedir ao agente para avaliar ${plural(total, 'anúncio', 'anúncios')}?\n${descreveFiltro(filtro, chName)}\nQuem fatura mais é avaliado primeiro.` : `Pedir ao agente para avaliar ${plural(total, 'anúncio', 'anúncios')}?`)) return;
+    try { const r = await api('/eval-requests', { method: 'POST', body: f.modo === 'filtro' ? { business_id: bid, filtro } : { business_id: bid, ad_ids: f.sel } }); toast(`Pedido feito: ${plural(r.total, 'anúncio', 'anúncios')} na fila do agente`, 'success'); setF({ ...f, sel: [], q: '' }); emitLocal(); }
     catch (e) { toast(e.message, 'error'); }
   };
   const d = reqs.data;
   return (
     <div>
       {isAdmin && (
-        <div className="card pad">
-          <h3 style={{ marginTop: 0 }}>Pedir avaliação</h3>
-          <p className="small muted" style={{ marginTop: 0 }}>O agente só avalia o que você pedir aqui (ou nos selecionados da página Anúncios). Dentro do pedido, quem fatura mais é avaliado primeiro.</p>
-          <div className="row gap wrap">
-            <div className="mini-seg"><button className={f.modo === 'filtro' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'filtro' })}>Filtrar</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
-            <button className="btn primary" onClick={pedir} disabled={total == null}>{total == null ? 'Contando…' : `Avaliar ${total} anúncio(s)`}</button>
+        <div className="card av-card">
+          <div className="av-topo">
+            <h3 className="grow">Pedir avaliação</h3>
+            <div className="mini-seg"><button className={f.modo === 'filtro' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'filtro' })}>Por filtro</button><button className={f.modo === 'escolher' ? 'on' : ''} onClick={() => setF({ ...f, modo: 'escolher' })}>Escolher anúncios</button></div>
           </div>
-          {f.modo === 'filtro' && (
-            <div className="small" style={{ marginTop: 10, display: 'grid', gridTemplateColumns: '110px 1fr', gap: '8px 12px', alignItems: 'center' }}>
-              <b>Marketplace</b>
-              <div className="mini-seg"><button className={!f.canais.length ? 'on' : ''} onClick={() => setF({ ...f, canais: [] })}>Todos</button>{canaisDoCliente.map((c) => <button key={c} className={f.canais.includes(c) ? 'on' : ''} onClick={() => alterna('canais', c)}>{chName(c)}</button>)}</div>
-              <b>Curva</b>
-              <div className="mini-seg"><button className={!f.curvas.length ? 'on' : ''} onClick={() => setF({ ...f, curvas: [] })}>Todas</button>{CURVAS_FILTRO.map(([k, l]) => <button key={k} className={f.curvas.includes(k) ? 'on' : ''} onClick={() => alterna('curvas', k)}>{l}</button>)}</div>
-              <b>Status</b>
-              <div className="mini-seg">{STATUS_FILTRO.map(([k, l]) => <button key={k} className={f.status.includes(k) ? 'on' : ''} onClick={() => (f.status.length > 1 || !f.status.includes(k)) && alterna('status', k)}>{l}</button>)}</div>
-              <b>Já avaliados</b>
-              <label className="check"><input type="checkbox" checked={f.pular} onChange={(e) => setF({ ...f, pular: e.target.checked })} /> pular os avaliados nos últimos <input type="number" min="1" max="365" value={f.pular_dias} onChange={(e) => setF({ ...f, pular_dias: Math.max(1, parseInt(e.target.value, 10) || 15) })} style={{ width: 56 }} disabled={!f.pular} /> dias</label>
-              <span />
-              <span className="muted">A curva é de cada conta de cada marketplace (faturamento dos últimos 30 dias). Excluídos na plataforma nunca entram; anúncio sem status lido (canal sem API) entra.</span>
+          <p className="small muted av-sub">O agente só avalia o que você pede aqui (ou os selecionados na página Anúncios). Quem fatura mais é avaliado primeiro.</p>
+          {f.modo === 'filtro' && (<>
+            <div className="av-ln"><span className="av-lb">Marketplace</span><div className="av-chips">
+              <Chip on={!f.canais.length} onClick={() => setF({ ...f, canais: [] })}>Todos</Chip>
+              {canaisDoCliente.map((c) => <Chip key={c} on={f.canais.includes(c)} onClick={() => alterna('canais', c)}>{chName(c)}</Chip>)}
+            </div></div>
+            <div className="av-ln"><span className="av-lb">Curva</span><div>
+              <div className="av-chips"><Chip on={!f.curvas.length} onClick={() => setF({ ...f, curvas: [] })}>Todas</Chip>{CURVAS_FILTRO.map(([k, l]) => <Chip key={k} on={f.curvas.includes(k)} onClick={() => alterna('curvas', k)}>{l}</Chip>)}</div>
+              <div className="av-dica">Curva de cada conta de cada marketplace, pelo faturamento dos últimos 30 dias</div>
+            </div></div>
+            <div className="av-ln"><span className="av-lb">Status</span><div>
+              <div className="av-chips">{STATUS_FILTRO.map(([k, l]) => <Chip key={k} on={f.status.includes(k)} onClick={() => (f.status.length > 1 || !f.status.includes(k)) && alterna('status', k)}>{l}</Chip>)}</div>
+              <div className="av-dica">Excluídos na plataforma nunca entram; anúncio de canal sem leitura de status entra</div>
+            </div></div>
+            <div className="av-ln"><span className="av-lb">Já avaliados</span>
+              <label className="check small"><input type="checkbox" checked={f.pular} onChange={(e) => setF({ ...f, pular: e.target.checked })} /> Pular os avaliados nos últimos <input type="number" min="1" max="365" value={f.pular_dias} onChange={(e) => setF({ ...f, pular_dias: Math.max(1, parseInt(e.target.value, 10) || 15) })} style={{ width: 56 }} disabled={!f.pular} /> dias</label>
             </div>
-          )}
+          </>)}
           {f.modo === 'escolher' && (
-            <div style={{ marginTop: 8 }}>
+            <div style={{ marginTop: 4 }}>
               <input placeholder="Buscar por SKU, ID ou título…" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} style={{ width: 360 }} />
               {achados.length > 0 && <div className="gc-ro small" style={{ marginTop: 6 }}>{achados.map((a) => (
                 <label key={a.id} className="check" style={{ display: 'flex' }}><input type="checkbox" checked={f.sel.includes(a.id)} onChange={() => setF({ ...f, sel: f.sel.includes(a.id) ? f.sel.filter((x) => x !== a.id) : [...f.sel, a.id] })} />
                   <span className="mono">{a.sku || '—'}</span>&nbsp;<span className="muted">{chName(a.channel_id)} · </span><AdLink i={a} novo="sem ID" />&nbsp;{a.title}</label>
               ))}</div>}
-              {f.sel.length > 0 && <p className="small">{f.sel.length} escolhido(s) · <button className="link small" onClick={() => setF({ ...f, sel: [] })}>limpar</button></p>}
+              {f.sel.length > 0 && <p className="small">{plural(f.sel.length, 'anúncio escolhido', 'anúncios escolhidos')} · <button className="link small" onClick={() => setF({ ...f, sel: [] })}>limpar</button></p>}
             </div>
           )}
+          <div className="av-rodape">
+            <div className="av-nums">
+              {f.modo === 'filtro' ? (conta == null ? <span className="muted small">Contando…</span> : <>
+                <div><b>{conta.no_filtro}</b><span>no filtro</span></div>
+                {conta.pulados > 0 && <div className="av-menos"><b>−{conta.pulados}</b><span>avaliados há menos de {f.pular_dias} dias</span></div>}
+                <div className="av-vai"><b>{conta.total}</b><span>vão para a fila</span></div>
+              </>) : <div className="av-vai"><b>{f.sel.length}</b><span>{f.sel.length === 1 ? 'escolhido' : 'escolhidos'}</span></div>}
+            </div>
+            <button className="btn primary" onClick={pedir} disabled={total == null}>{total == null ? 'Contando…' : `Avaliar ${plural(total, 'anúncio', 'anúncios')}`}</button>
+          </div>
         </div>
       )}
       {d && d.pedidos.filter((e) => e.business_id === bid).length > 0 && (
-        <div className="card table-wrap">
-          <table className="simple">
-            <thead><tr><th>Pedido</th><th>O quê</th><th>Andamento</th><th>Situação</th><th /></tr></thead>
-            <tbody>{d.pedidos.filter((e) => e.business_id === bid).map((e) => (
-              <tr key={e.id}>
-                <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.requested_name}</div></td>
-                <td className="small">{e.filtro ? descreveFiltro(e.filtro, chName) : e.ad_ids?.length ? `${e.ad_ids.length} anúncio(s) escolhido(s)` : 'todos os anúncios'}</td>
-                <td className="small" style={{ minWidth: 160 }}><div className="progress" style={{ height: 6, background: 'var(--bg-eef0f4)', borderRadius: 4 }}><div style={{ width: `${e.total ? Math.round((e.feitos / e.total) * 100) : 0}%`, height: 6, background: '#00c875', borderRadius: 4 }} /></div>{e.feitos} de {e.total}</td>
-                <td><span className={`gc-st ${REQ_ST[e.status]?.[1] || 'gray'}`}>{REQ_ST[e.status]?.[0] || e.status}</span></td>
-                <td>{isAdmin && ['pendente', 'em_andamento'].includes(e.status) && <button className="btn sm" onClick={async () => { await api(`/eval-requests/${e.id}/cancel`, { method: 'POST' }); emitLocal(); }}>Cancelar</button>}</td>
-              </tr>
-            ))}</tbody>
+        <div className="card av-card">
+          <h3 style={{ margin: '0 0 6px' }}>Pedidos</h3>
+          <table className="simple av-hist">
+            <thead><tr><th style={{ width: 120 }}>Quando</th><th>O quê</th><th style={{ width: 230 }}>Resultado</th><th style={{ width: 90 }} /></tr></thead>
+            <tbody>{d.pedidos.filter((e) => e.business_id === bid).map((e) => {
+              const andando = ['pendente', 'em_andamento'].includes(e.status);
+              return (
+                <tr key={e.id}>
+                  <td className="small nowrap">{fmtDateTime(e.created_at)}<div className="muted">{e.requested_name}</div></td>
+                  <td><div className="av-tags">{etiquetasPedido(e, chName).map((t) => <span key={t}>{t}</span>)}</div></td>
+                  <td className="small">
+                    {e.status === 'concluido' ? <span className="gc-st green">{plural(e.feitos, 'avaliado', 'avaliados')}</span>
+                      : e.status === 'cancelado' ? <span className="gc-st gray">Cancelado · {e.feitos} de {e.total}</span>
+                        : <><span className={`gc-st ${REQ_ST[e.status]?.[1] || 'gray'}`}>{REQ_ST[e.status]?.[0]} · {e.feitos} de {e.total}</span><div className="av-barra"><i style={{ width: `${e.total ? Math.round((e.feitos / e.total) * 100) : 0}%` }} /></div></>}
+                    {e.melhorias > 0 && <div className="muted" style={{ marginTop: 3 }}>{plural(e.melhorias, 'pedido de melhoria', 'pedidos de melhoria')}{e.melhorias_aguardando > 0 && <> · <b className="av-espera">{e.melhorias_aguardando} esperando você</b></>}</div>}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>{isAdmin && andando && <button className="btn sm" onClick={async () => { await api(`/eval-requests/${e.id}/cancel`, { method: 'POST' }); emitLocal(); }}>Cancelar</button>}</td>
+                </tr>
+              );
+            })}</tbody>
           </table>
-          <p className="small muted" style={{ margin: '6px 12px' }}>{d.agente_ultimo_contato ? `O agente falou com o sistema pela última vez em ${fmtDateTime(d.agente_ultimo_contato)}.` : 'O agente ainda não se conectou — gere a chave dele em Configurações → IA e chaves.'}</p>
+          <p className="small muted" style={{ margin: '8px 0 0' }}>{d.agente_ultimo_contato ? `Última conexão do agente: ${fmtDateTime(d.agente_ultimo_contato)}` : 'O agente ainda não se conectou — gere a chave dele em Configurações → IA e chaves.'}</p>
         </div>
       )}
     </div>
