@@ -672,11 +672,11 @@ export function registerAgentKeys(app, { adminOnly }) {
     const u = req.user;
     // só a última vistoria de cada anúncio, com o checklist atual e tudo o que foi pedido nela
     const rows = await Q(`SELECT * FROM (SELECT DISTINCT ON (e.ad_id) e.id, e.ad_id, e.agent_name, e.changes, e.skipped, e.created_at, e.undone_at,
-        a.sku, a.ad_code, a.title, a.link, a.checks, a.business_id, a.channel_id, b.name AS business_name, c.name AS channel_name, c.color AS channel_color,
+        a.sku, a.ad_code, a.title, a.link, a.checks, a.business_id, a.channel_id, a.account_id, m.name AS account_name, b.name AS business_name, c.name AS channel_name, c.color AS channel_color,
         (SELECT count(*) FROM ad_evaluations x WHERE x.ad_id=e.ad_id)::int AS vistorias,
         (SELECT coalesce(json_agg(json_build_object('id', d.id, 'item', d.item, 'o_que_melhorar', d.o_que_melhorar, 'prioridade', d.prioridade, 'destino', d.destino, 'status', d.status, 'motivo', d.motivo) ORDER BY d.id), '[]')
            FROM demand_suggestions d WHERE d.evaluation_id=e.id) AS pedidos
-      FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id AND NOT a.archived JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id
+      FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id AND NOT a.archived JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
       WHERE e.company_id=$1 ORDER BY e.ad_id, e.id DESC) t ORDER BY created_at DESC LIMIT 400`, [u.company_id]);
     const pairs = await channelPairs(u);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id)).map((r) => ({ ...r, pedidos: r.pedidos.map((d) => ({ ...d, destino_nome: DESTINO_NOME[d.destino] || d.destino })) })));

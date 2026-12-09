@@ -749,47 +749,104 @@ function Avaliacoes({ one }) {
   const { isAdmin } = useApp();
   const { data } = useData('/ad-evaluations', [], { live: ['gc', 'ads'] });
   const [q, setQ] = useState('');
+  const [plat, setPlat] = useState('');
+  const [conta, setConta] = useState('');
+  const [sit, setSit] = useState('');
+  const [aberto, setAberto] = useState(() => new Set());
   if (!data) return <Loading />;
-  const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${r.desfeitos} item(ns) voltaram ao que eram`, 'success'); } catch (er) { toast(er.message, 'error'); } };
+  const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${plural(r.desfeitos, 'item voltou', 'itens voltaram')} ao que era`, 'success'); } catch (er) { toast(er.message, 'error'); } };
   const decide = async (ids, ok) => { try { await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok } }); emitLocal(); } catch (er) { toast(er.message, 'error'); } };
-  const lista = data.filter((e) => e.business_id === one.id).filter((e) => !q.trim() || `${e.sku} ${e.ad_code} ${e.title} ${e.business_name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const abre = (id) => setAberto((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const doCli = data.filter((e) => e.business_id === one.id);
+  const busca = q.trim().toLowerCase();
+  const passa = (e, { semPlat, semSit } = {}) => (semPlat || ((!plat || e.channel_id === Number(plat)) && (!conta || e.account_id === Number(conta))))
+    && (semSit || !sit || situacaoVistoria(e)[sit]) && (!busca || `${e.sku} ${e.ad_code} ${e.title}`.toLowerCase().includes(busca));
+  const canais = [...new Map(doCli.map((e) => [e.channel_id, { id: e.channel_id, nome: e.channel_name }])).values()].sort((x, y) => x.nome.localeCompare(y.nome));
+  const contas = [...new Map(doCli.filter((e) => !plat || e.channel_id === Number(plat)).map((e) => [e.account_id, { id: e.account_id, nome: e.account_name, canal: e.channel_id }])).values()];
+  const contasPorCanal = canais.some((c) => doCli.filter((e) => e.channel_id === c.id).reduce((s, e) => s.add(e.account_id), new Set()).size > 1);
+  const lista = doCli.filter((e) => passa(e));
+  const nPlat = (id) => doCli.filter((e) => (!id || e.channel_id === id) && passa(e, { semPlat: true })).length;
+  const nSit = (k) => doCli.filter((e) => (!k || situacaoVistoria(e)[k]) && passa(e, { semSit: true })).length;
   return (
     <div>
       <PedirAvaliacao one={one} />
-      <div className="av-secao"><h3 className="grow">Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
-      <p className="small muted" style={{ marginTop: 0 }}>Um quadro por anúncio, só com a vistoria mais recente: como ficou o checklist (o que o agente marcou nesta vistoria vem destacado) e tudo o que ele pediu. Ele nunca troca o que uma pessoa marcou.</p>
-      {!lista.length ? <Empty>Nenhum anúncio vistoriado ainda.</Empty> : lista.map((e) => {
-        const mudou = new Set((e.changes || []).map((c) => c.k));
-        return (
-          <div key={e.id} className="card pad gc-vist" style={e.undone_at ? { opacity: 0.55 } : null}>
-            <div className="gc-vist-h">
-              <span className="chan" style={{ background: e.channel_color }}>{e.channel_name}</span>
-              <b>{e.business_name}</b> · <span className="mono">{e.sku || '—'}</span> {e.ad_code && <AdLink i={e} />}
-              <span className="ellip">{e.title}</span>
-              <span className="grow" />
-              <span className="small muted nowrap">vistoria de {fmtDateTime(e.created_at)}{e.vistorias > 1 ? ` · ${e.vistorias}ª` : ''}</span>
-              {e.undone_at ? <span className="small muted">desfeita</span> : isAdmin && mudou.size > 0 && <button className="btn sm" onClick={() => undo(e)}>Desfazer</button>}
+      <div className="card av-card">
+        <div className="av-topo"><h3 className="grow">Última vistoria de cada anúncio</h3><input placeholder="Buscar SKU, ID ou título…" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} /></div>
+        <p className="small muted av-sub">O agente nunca troca o que uma pessoa marcou.</p>
+        {canais.length > 1 && (
+          <div className="av-ln"><span className="av-lb">Plataforma</span><div className="av-chips">
+            <Chip on={!plat} onClick={() => { setPlat(''); setConta(''); }}>Todos · {nPlat(0)}</Chip>
+            {canais.map((c) => <Chip key={c.id} on={plat === String(c.id)} onClick={() => { setPlat(String(c.id)); setConta(''); }}>{c.nome} · {nPlat(c.id)}</Chip>)}
+            {contasPorCanal && <select className="sm" value={conta} onChange={(e) => setConta(e.target.value)} style={{ marginLeft: 6 }}><option value="">Todas as contas</option>{contas.map((c) => <option key={c.id} value={c.id}>{canais.find((x) => x.id === c.canal)?.nome} · {c.nome}</option>)}</select>}
+          </div></div>
+        )}
+        <div className="av-ln"><span className="av-lb">Situação</span><div className="av-chips">
+          {[['', 'Todos'], ['espera', 'Esperando você'], ['problema', 'Com problemas'], ['aprovado', 'Tudo aprovado']].map(([k, l]) => <Chip key={k} on={sit === k} onClick={() => setSit(k)}>{l} · {nSit(k)}</Chip>)}
+        </div></div>
+        {!lista.length ? <Empty>{doCli.length ? 'Nenhuma vistoria com esse filtro.' : 'Nenhum anúncio vistoriado ainda.'}</Empty> : <div className="vt-lista">{lista.map((e) => (
+          <VistoriaLinha key={e.id} e={e} aberto={aberto.has(e.id)} onAbrir={() => abre(e.id)} decide={decide} undo={isAdmin ? undo : null} />
+        ))}</div>}
+      </div>
+    </div>
+  );
+}
+
+// situação de uma vistoria (para os filtros): esperando você, com problemas, tudo aprovado
+const situacaoVistoria = (e) => {
+  const ped = e.pedidos || [];
+  const espera = ped.some((d) => d.status === 'aguardando');
+  const problema = ped.some((d) => d.status !== 'recusada') || CK_ORDEM.some((k) => e.checks?.[k]?.s === 'm');
+  return { espera, problema, aprovado: ped.length > 0 && !espera };
+};
+function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
+  const mudou = new Set((e.changes || []).map((c) => c.k));
+  const st = (k) => e.checks?.[k]?.s || null;
+  const contam = CK_ORDEM.filter((k) => st(k) !== 'na');
+  const ok = contam.filter((k) => st(k) === 'ok').length;
+  const ped = e.pedidos || [];
+  const esperando = ped.filter((d) => d.status === 'aguardando');
+  const aprovados = ped.filter((d) => d.status === 'aprovada').length;
+  const recusados = ped.filter((d) => d.status === 'recusada').length;
+  const problemas = CK_ORDEM.filter((k) => st(k) === 'm' || (!st(k) && ped.some((d) => d.item === k)));
+  const semPedido = CK_ORDEM.filter((k) => !st(k) && !ped.some((d) => d.item === k));
+  const extras = ped.filter((d) => !problemas.includes(d.item));
+  const linhaPedido = (d) => (
+    <div key={d.id} className="vt-ped">
+      <span className="vt-txt">{d.o_que_melhorar}{d.prioridade === 'alta' && <span className="tag danger" style={{ marginLeft: 6 }}>Alta</span>}</span>
+      <span className="muted small nowrap">{d.destino_nome}</span>
+      <span className="nowrap" style={{ textAlign: 'right' }}>{d.status === 'aguardando' ? <><button className="btn sm" onClick={() => decide([d.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([d.id], true)}>Aprovar</button></>
+        : <span className={'small ' + (d.status === 'aprovada' ? 'vt-okt' : 'muted')}>{DS_ST[d.status]?.[0] || d.status}</span>}</span>
+    </div>
+  );
+  return (
+    <div className={'vt-linha' + (e.undone_at ? ' desfeita' : '')}>
+      <div className="vt-cab" onClick={onAbrir}>
+        <span className={'vt-seta' + (aberto ? ' on' : '')}>›</span>
+        <div className="vt-id">
+          <div className="vt-tit">{e.title || e.sku || '—'}</div>
+          <div className="small muted">{e.channel_name}{e.account_name ? ` · ${e.account_name}` : ''} · <span className="mono">{e.sku || 'sem SKU'}</span>{e.ad_code && <> · <span onClick={(x) => x.stopPropagation()}><AdLink i={e} /></span></>} · vistoria {fmtDateTime(e.created_at)}{e.vistorias > 1 ? ` (${e.vistorias}ª)` : ''}{e.undone_at ? ' · desfeita' : ''}</div>
+          {!aberto && problemas.length > 0 && <div className="vt-probs">{problemas.slice(0, 6).map((k) => <span key={k} className={'vt-pb ' + (st(k) === 'm' ? 'm' : 'p')}>{CK_LABEL[k]}</span>)}{problemas.length > 6 && <span className="vt-pb p">+{problemas.length - 6}</span>}</div>}
+        </div>
+        <div className="vt-dir">
+          <div className="vt-bar" title={`${ok} de ${contam.length} itens do checklist ok`}>{CK_ORDEM.map((k) => <i key={k} className={st(k) || 'pend'} title={`${CK_LABEL[k]}: ${st(k) === 'ok' ? 'ok' : st(k) === 'm' ? 'precisa melhorar' : st(k) === 'na' ? 'não se aplica' : 'pendente'}${mudou.has(k) ? ' (marcado nesta vistoria)' : ''}`} />)}<b>{ok}/{contam.length}</b></div>
+          {esperando.length > 0 ? <div className="vt-res"><span className="vt-espera">{esperando.length} esperando você</span>{esperando.length > 1 && <button className="btn sm" onClick={(x) => { x.stopPropagation(); decide(esperando.map((d) => d.id), true); }}>Aprovar todos</button>}</div>
+            : ped.length ? <div className="vt-res"><span className="vt-ok">{plural(aprovados, 'pedido aprovado', 'pedidos aprovados')}{recusados ? ` · ${recusados} recusado${recusados > 1 ? 's' : ''}` : ''}</span></div>
+              : <div className="vt-res small muted">Sem pedidos</div>}
+        </div>
+      </div>
+      {aberto && (
+        <div className="vt-corpo">
+          {problemas.map((k) => (
+            <div key={k} className="vt-prob">
+              <span><span className={'vt-pb ' + (st(k) === 'm' ? 'm' : 'p')}>{CK_LABEL[k]}{st(k) === 'm' ? ' · M' : ''}</span>{mudou.has(k) && <div className="small muted" style={{ marginTop: 2 }}>marcado agora</div>}</span>
+              <div>{ped.filter((d) => d.item === k).map(linhaPedido)}{!ped.some((d) => d.item === k) && <span className="small muted">Sem pedido do agente</span>}</div>
             </div>
-            <div className="gc-chips">{CK_ORDEM.map((k) => { const st = e.checks?.[k]?.s; return (
-              <span key={k} className={'gc-chip ' + (st || 'pend') + (mudou.has(k) ? ' novo' : '')} title={mudou.has(k) ? 'Marcado nesta vistoria' : e.checks?.[k]?.name ? `Marcado por ${e.checks[k].name}` : 'Pendente'}>{CK_LABEL[k]} <b>{st === 'ok' ? '✓' : st === 'm' ? 'M' : st === 'na' ? 'N/A' : '—'}</b></span>
-            ); })}</div>
-            {e.pedidos.length > 0 && (
-              <table className="simple gc-ped">
-                <tbody>{e.pedidos.map((d) => (
-                  <tr key={d.id}>
-                    <td className="small" style={{ width: 120 }}><b>{CK_LABEL[d.item] || d.item}</b></td>
-                    <td className="small">{d.o_que_melhorar}</td>
-                    <td className="small nowrap">{d.destino_nome}</td>
-                    <td className="nowrap"><span className={'tag ' + (d.prioridade === 'alta' ? 'danger' : '')}>{PRIO[d.prioridade]?.[0] || d.prioridade}</span></td>
-                    <td className="nowrap small">{d.status === 'aguardando' ? <><button className="btn sm" onClick={() => decide([d.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([d.id], true)}>Aprovar</button></> : <span className={'gc-st ' + DS_ST[d.status][1]}>{DS_ST[d.status][0]}</span>}</td>
-                  </tr>
-                ))}</tbody>
-              </table>
-            )}
-            {e.pedidos.some((d) => d.status === 'aguardando') && e.pedidos.filter((d) => d.status === 'aguardando').length > 1 && <p className="small" style={{ margin: '6px 0 0' }}><button className="link small" onClick={() => decide(e.pedidos.filter((d) => d.status === 'aguardando').map((d) => d.id), true)}>Aprovar todos os pedidos deste anúncio</button></p>}
-          </div>
-        );
-      })}
+          ))}
+          {extras.length > 0 && <div className="vt-prob"><span><span className="vt-pb p">Outros</span></span><div>{extras.map(linhaPedido)}</div></div>}
+          <div className="small muted vt-pe">{semPedido.length > 0 && <>Pendentes sem pedido: {semPedido.map((k) => CK_LABEL[k]).join(', ')}</>}
+            {undo && !e.undone_at && mudou.size > 0 && <>{semPedido.length > 0 && ' · '}<button className="link small" onClick={() => undo(e)}>Desfazer esta vistoria</button></>}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1442,3 +1442,34 @@ html[data-tema='escuro'] { --sel-bg: #1d2f52; --sel-bd: #3d5f99; --sel-tx: #9cc3
 .av-secao { display: flex; align-items: center; gap: 12px; margin: 22px 0 4px; }
 .gc-status:has(.av-alerta) { background: none; border: none; padding: 0; }
 .av-card h3 { margin: 0; }
+
+/* Agente 1 · Última vistoria (lista compacta) */
+.vt-lista { margin-top: 8px; }
+.vt-linha { border-top: 1px solid var(--border); }
+.vt-linha.desfeita { opacity: .55; }
+.vt-cab { display: flex; gap: 12px; align-items: flex-start; padding: 12px 4px; cursor: pointer; }
+.vt-cab:hover { background: var(--bg); }
+.vt-seta { font-size: 18px; line-height: 18px; color: var(--muted); transition: transform .12s; width: 12px; }
+.vt-seta.on { transform: rotate(90deg); }
+.vt-id { flex: 1; min-width: 0; }
+.vt-tit { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vt-probs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.vt-pb { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.vt-pb.m { background: var(--warn-bg); color: var(--warn-tx); }
+.vt-pb.p { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+.vt-dir { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; flex-shrink: 0; }
+.vt-bar { display: flex; align-items: center; gap: 2px; }
+.vt-bar i { width: 7px; height: 7px; border-radius: 2px; background: var(--border); }
+.vt-bar i.ok { background: #00c875; } .vt-bar i.m { background: #fdab3d; } .vt-bar i.na { background: transparent; border: 1px solid var(--border); width: 5px; height: 5px; }
+.vt-bar b { font-size: 13px; margin-left: 8px; }
+.vt-res { display: flex; align-items: center; gap: 8px; }
+.vt-espera, .vt-ok { font-size: 12px; padding: 2px 9px; border-radius: 999px; font-weight: 500; }
+.vt-espera { background: var(--sel-bg); color: var(--sel-tx); }
+.vt-ok { background: var(--ok-bg); color: var(--ok-tx); }
+.vt-okt { color: var(--ok-tx); }
+:root { --ok-bg: #dcf7ea; --ok-tx: #037f4c; } html[data-tema='escuro'] { --ok-bg: #173b2c; --ok-tx: #6fd7a6; }
+.vt-corpo { padding: 0 4px 12px 28px; }
+.vt-prob { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px dashed var(--border); font-size: 13px; align-items: start; }
+.vt-ped { display: grid; grid-template-columns: minmax(0, 1fr) 150px 170px; gap: 10px; align-items: center; }
+.vt-ped + .vt-ped { margin-top: 6px; }
+.vt-pe { padding-top: 8px; border-top: 1px dashed var(--border); }
