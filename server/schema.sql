@@ -1224,3 +1224,6 @@ CREATE TABLE IF NOT EXISTS ads_nao_subir (
   ativo BOOLEAN NOT NULL DEFAULT true
 );
 CREATE INDEX IF NOT EXISTS ads_nao_subir_conta ON ads_nao_subir (account_id, sku_norm) WHERE ativo;
+
+-- v67: aprovação automática por curva (B- para baixo e sem curva). Desligada: tudo passa pelo gestor, em qualquer curva
+ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS auto_aprovar_curva BOOLEAN NOT NULL DEFAULT false;

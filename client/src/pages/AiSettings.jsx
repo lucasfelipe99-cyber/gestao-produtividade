@@ -57,7 +57,7 @@ export default function AiSettings() {
   const [f, setF] = useState(null);
   const [testing, setTesting] = useState(false);
   if (!data) return <Loading />;
-  const v = f || { claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, monthly_limit_usd: data.monthly_limit_usd ?? '', agents_enabled: data.agents_enabled, daily_items: data.daily_items };
+  const v = f || { claude_model: data.claude_model, grok_model: data.grok_model, grok_image_model: data.grok_image_model, prices: data.prices, upload_enabled: data.upload_enabled, auto_aprovar_curva: data.auto_aprovar_curva, monthly_limit_usd: data.monthly_limit_usd ?? '', agents_enabled: data.agents_enabled, daily_items: data.daily_items };
   const set = (k, x) => setF({ ...v, [k]: x });
   const save = async () => {
     const body = { ...v };
@@ -123,6 +123,8 @@ export default function AiSettings() {
           <label className="small">Limite de gasto por mês (US$) <input type="number" style={{ width: 90 }} value={v.monthly_limit_usd} disabled={!isAdmin} onChange={(e) => set('monthly_limit_usd', e.target.value)} placeholder="sem limite" /></label>
           <label className="check small"><input type="checkbox" checked={!!v.upload_enabled} disabled={!isAdmin} onChange={(e) => set('upload_enabled', e.target.checked)} /> Subida nos marketplaces ligada</label>
           <span className="muted small">{v.upload_enabled ? '' : 'Piloto: nada mexe em anúncio real (como pede o plano).'}</span>
+          <label className="check small" style={{ marginTop: 8 }}><input type="checkbox" checked={!!v.auto_aprovar_curva} disabled={!isAdmin} onChange={(e) => set('auto_aprovar_curva', e.target.checked)} /> Aprovação automática por curva (B- para baixo e sem curva)</label>
+          <span className="muted small">{v.auto_aprovar_curva ? 'Curvas A+, A- e B+ esperam você; o resto segue sozinho. Anúncio novo e envio para a plataforma sempre esperam você.' : 'Desligada: tudo passa pela sua aprovação, em qualquer curva.'}</span>
         </div>
         {isAdmin && <div className="row gap" style={{ marginTop: 12 }}><button className="btn primary" onClick={save}>Salvar</button><button className="btn" disabled={testing} onClick={test}>{testing ? 'Testando…' : 'Testar conexão'}</button></div>}
       </div>

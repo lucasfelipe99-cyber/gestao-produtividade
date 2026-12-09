@@ -496,6 +496,8 @@ let autoBusy = false;
 export const anuncioNovo = (it) => it.tab === 'anuncio' && !it.ad_id;
 export async function autoAprovar(companyId) {
   if (autoBusy) return 0;
+  // chave em Configurações → IA e chaves: desligada (padrão), nada é aprovado sozinho, em nenhuma curva
+  if (!(await settings(companyId)).auto_aprovar_curva) return 0;
   autoBusy = true;
   let n = 0;
   try {
@@ -593,22 +595,23 @@ export function registerAgents(app, { requireTab }) {
     const { contagens, ...resto } = r;
     return { ...resto, data: d, enxuto: true };
   };
-  const extras = (r, cv) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)) || anuncioNovo(r), anuncio_novo: anuncioNovo(r), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
+  const extras = (r, cv, auto = false) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: !auto || precisaAprovar(curvaDoItem(cv, r)) || anuncioNovo(r), anuncio_novo: anuncioNovo(r), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
     ...(r.tab === 'envio' ? { fila_envio: situacaoFilaEnvio(r.id) } : {}) });
   app.get('/api/agents/items', T, wrap(async (req, res) => {
     const u = req.user;
     const pairs = await channelPairs(u);
     const cv = await curvaDosItens(u.company_id);
+    const auto = !!(await settings(u.company_id)).auto_aprovar_curva;
     const rows = await itensDosAgentes(u, { tab: String(req.query.tab || '') });
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
-      .map((r) => enxugar({ ...r, ...extras(r, cv) })));
+      .map((r) => enxugar({ ...r, ...extras(r, cv, auto) })));
   }));
   app.get('/api/agents/items/:id', T, wrap(async (req, res) => {
     const u = req.user;
     const r = (await itensDosAgentes(u, { id: int(req.params.id), completo: true }))[0];
     const pairs = await channelPairs(u);
     if (!r || !(seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))) throw new HttpError(404, 'Item não encontrado');
-    res.json({ ...r, ...extras(r, await curvaDosItens(u.company_id)) });
+    res.json({ ...r, ...extras(r, await curvaDosItens(u.company_id), !!(await settings(u.company_id)).auto_aprovar_curva) });
   }));
 
   const loadVisible = async (u, id) => {
@@ -728,7 +731,7 @@ export function registerAgents(app, { requireTab }) {
     const vis = rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id));
     const count = {};
     for (const r of vis) { const c = (count[r.tab] = count[r.tab] || { aprovar: 0, producao: 0, feitos: 0 }); if (['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'].includes(r.stage)) c.aprovar++; else if (FINAL.includes(r.stage)) c.feitos++; else c.producao++; }
-    res.json({ enabled: !!s.agents_enabled, has_claude: hasKey(s, 'claude'), has_grok: hasKey(s, 'grok'), upload_enabled: !!s.upload_enabled, last_scan_at: s.last_scan_at, last_run_at: s.last_run_at, last_run_result: s.last_run_result, count, my_channels: pairs ? pairs.size : null });
+    res.json({ auto_aprovar_curva: !!s.auto_aprovar_curva, enabled: !!s.agents_enabled, has_claude: hasKey(s, 'claude'), has_grok: hasKey(s, 'grok'), upload_enabled: !!s.upload_enabled, last_scan_at: s.last_scan_at, last_run_at: s.last_run_at, last_run_result: s.last_run_result, count, my_channels: pairs ? pairs.size : null });
   }));
   // envio para a plataforma agora (sem esperar as 18h) — respeita a trava de 7 dias
   app.post('/api/agents/envio-agora', T, wrap(async (req, res) => {

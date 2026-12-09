@@ -262,7 +262,7 @@ export function registerGestao(app, { requireTab }) {
     const prompts = Object.fromEntries((await Q('SELECT func, content, updated_at FROM ai_prompts WHERE company_id=$1', [req.user.company_id])).map((r) => [r.func, r]));
     const src = { anthropic_src: envKey('claude') ? 'render' : ak ? 'app' : null, xai_src: envKey('grok') ? 'render' : xk ? 'app' : null };
     res.json({ ...src, agents_enabled: !!s.agents_enabled, daily_items: s.daily_items ?? 40, last_scan_at: s.last_scan_at || null, last_run_at: s.last_run_at || null, last_run_result: s.last_run_result || null,
-      anthropic: ak, xai: xk, claude_model: s.claude_model, grok_model: s.grok_model, grok_image_model: s.grok_image_model, prices: s.prices, upload_enabled: s.upload_enabled, monthly_limit_usd: s.monthly_limit_usd,
+      anthropic: ak, xai: xk, claude_model: s.claude_model, grok_model: s.grok_model, grok_image_model: s.grok_image_model, prices: s.prices, upload_enabled: s.upload_enabled, auto_aprovar_curva: !!s.auto_aprovar_curva, monthly_limit_usd: s.monthly_limit_usd,
       funcs: Object.entries(FUNCS).map(([k, [who, label, def]]) => ({ key: k, who, label, content: prompts[k]?.content || def, custom: !!prompts[k], default: def })) });
   }));
   app.put('/api/ai/settings', T, wrap(async (req, res) => {
@@ -277,6 +277,7 @@ export function registerGestao(app, { requireTab }) {
     if (b.prices) set.prices = JSON.stringify(Object.fromEntries(['claude_in', 'claude_out', 'grok_in', 'grok_out', 'grok_image'].map((k) => [k, Math.max(0, Number(b.prices[k]) || 0)])));
     if (b.upload_enabled !== undefined) set.upload_enabled = !!b.upload_enabled;
     if (b.agents_enabled !== undefined) set.agents_enabled = !!b.agents_enabled;
+    if (b.auto_aprovar_curva !== undefined) set.auto_aprovar_curva = !!b.auto_aprovar_curva;
     if (b.daily_items !== undefined) set.daily_items = Math.max(0, Math.min(2000, parseInt(b.daily_items, 10) || 0));
     if (b.monthly_limit_usd !== undefined) set.monthly_limit_usd = b.monthly_limit_usd === '' || b.monthly_limit_usd == null ? null : Math.max(0, Number(b.monthly_limit_usd));
     const cols = Object.keys(set);

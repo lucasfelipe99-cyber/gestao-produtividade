@@ -290,3 +290,25 @@ describe('10. Anúncio novo sempre passa pela aprovação', () => {
     assert.ok(!it.data.partes, 'nenhuma parte pode ter sido aprovada sozinha');
   });
 });
+
+describe('11. Aprovação automática por curva (chave em Configurações)', () => {
+  let id;
+  before(async () => {
+    id = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history)
+      SELECT $1,'ficha','ficha',$2,NULL,NULL,'S5','Ficha S5','aguardando_aprovacao','{"ficha":{"marca":"X"}}','[]' RETURNING id`, [t.d.empresa, t.d.alfa])).id;
+  });
+  it('desligada (padrão): nada é aprovado sozinho, nem sem curva', async () => {
+    const { autoAprovar } = await import('../server/agents.js');
+    await autoAprovar(t.d.empresa);
+    assert.equal((await t.one('SELECT stage FROM gc_items WHERE id=$1', [id])).stage, 'aguardando_aprovacao');
+    const lista = (await t.api('admin', '/agents/items?tab=ficha')).json;
+    assert.equal(lista.find((x) => x.id === id).precisa_aprovar, true);
+  });
+  it('ligada: sem curva volta a seguir sozinho', async () => {
+    await t.db.query(`INSERT INTO ai_settings (company_id, auto_aprovar_curva) VALUES ($1, true) ON CONFLICT (company_id) DO UPDATE SET auto_aprovar_curva=true`, [t.d.empresa]);
+    const { autoAprovar } = await import('../server/agents.js');
+    await autoAprovar(t.d.empresa);
+    assert.notEqual((await t.one('SELECT stage FROM gc_items WHERE id=$1', [id])).stage, 'aguardando_aprovacao');
+    await t.db.query(`UPDATE ai_settings SET auto_aprovar_curva=false WHERE company_id=$1`, [t.d.empresa]);
+  });
+});
