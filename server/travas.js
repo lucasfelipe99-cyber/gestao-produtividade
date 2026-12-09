@@ -23,7 +23,8 @@ const MOTIVO = {
 export function motivoPausa(raw, sub) {
   const subs = (Array.isArray(sub) ? sub : sub ? [sub] : []).map(String).filter(Boolean);
   if (!subs.length) return 'Pausado na plataforma (a plataforma não informou o motivo; pode ter sido pausado pelo vendedor)';
-  return `Pausado na plataforma: ${subs.map((s) => MOTIVO[s] || s.replace(/_/g, ' ')).join(', ')}`;
+  const traduz = (s) => { const k = s.trim().toLowerCase().replace(/\s+/g, '_'); return MOTIVO[k] || (/seller|vendedor/.test(k) ? 'pausado pelo vendedor' : /stock|estoque/.test(k) ? 'sem estoque' : s.replace(/_/g, ' ')); };
+  return `Pausado na plataforma: ${[...new Set(subs.map(traduz))].join(', ')}`;
 }
 
 const ultima = new Map();
