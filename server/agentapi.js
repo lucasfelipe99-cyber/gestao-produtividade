@@ -105,8 +105,9 @@ export async function criarDemanda(sg, quem) {
   }
   const STAGE = { texto: 'a_escrever', anuncio: 'a_escrever', foto: 'roteiro', clip: 'pesquisa', ads: 'analisar', promo: 'calcular' };
   const m = { item: sg.item, o_que_melhorar: sg.o_que_melhorar, prioridade: sg.prioridade, palavras_chave: sg.palavras_chave };
-  const aberto = tab === 'clip' && ad.sku
-    ? await one(`SELECT id, data FROM gc_items WHERE company_id=$1 AND tab='clip' AND business_id=$2 AND lower(trim(sku))=lower(trim($3)) AND stage <> ALL($4::text[]) ORDER BY id DESC LIMIT 1`, [ad.company_id, ad.business_id, ad.sku, FINAL])
+  // fotos e clips são do SKU: o pedido entra no trabalho aberto do mesmo produto, de qualquer canal
+  const aberto = (tab === 'clip' || tab === 'foto') && ad.sku
+    ? await one(`SELECT id, data FROM gc_items WHERE company_id=$1 AND tab=$4 AND business_id=$2 AND lower(trim(sku))=lower(trim($3)) AND stage <> ALL($5::text[]) ORDER BY id LIMIT 1`, [ad.company_id, ad.business_id, ad.sku, tab, FINAL])
     : await one(`SELECT id, data FROM gc_items WHERE ad_id=$1 AND tab=$2 AND stage <> ALL($3::text[]) ORDER BY id DESC LIMIT 1`, [ad.id, tab, FINAL]);
   const h = hist(quem, `Demanda aprovada (sugerida por ${sg.agent_name || 'Avaliar anúncios'}): ${sg.item}: ${sg.o_que_melhorar.slice(0, 200)}`);
   let id;
@@ -114,7 +115,7 @@ export async function criarDemanda(sg, quem) {
     const d = aberto.data || {};
     const melhorias = [...(d.melhorias || []), m];
     const dados = { melhorias, fonte: 'Avaliar anúncios', usar_joompulse: true, contexto: melhorias.map((x) => `${x.item}: ${x.o_que_melhorar}`).join(' | ').slice(0, 1500) };
-    if (tab === 'foto') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
+    if (tab === 'foto') dados.faltam = [...(d.faltam || []).filter((x) => (x.k || x) !== sg.item), { k: sg.item, l: sg.item }];
     if (tab === 'anuncio' || tab === 'texto') dados.faltam = [...(d.faltam || []), { k: sg.item, l: sg.item }];
     if (tab === 'texto' && !dados.faltam.some((x) => x.k === 'ficha')) dados.faltam.push({ k: 'ficha', l: 'Ficha técnica da plataforma' });
     await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1', [aberto.id, JSON.stringify(dados), h]);
@@ -655,8 +656,14 @@ export function registerAgentKeys(app, { adminOnly }) {
   app.post('/api/demand-suggestions/decide', wrap(async (req, res) => {
     const u = req.user; if (u.role === 'client') throw new HttpError(403, 'Sem permissão');
     const pairs = await channelPairs(u);
-    const ids = [...new Set((req.body?.ids || []).map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 500);
+    const pedidos = [...new Set((req.body?.ids || []).map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 500);
     const ok = !!req.body?.ok; const motivo = req.body?.motivo ? String(req.body.motivo).slice(0, 500) : null;
+    // fotos e clips são do SKU: os pedidos do mesmo produto (outras fotos do checklist, outros canais) são decididos juntos
+    const irmaos = pedidos.length ? await Q(`SELECT DISTINCT d2.id FROM demand_suggestions d JOIN ads a ON a.id=d.ad_id
+      JOIN ads a2 ON a2.business_id=a.business_id AND lower(trim(a2.sku))=lower(trim(a.sku)) AND coalesce(trim(a.sku),'') <> ''
+      JOIN demand_suggestions d2 ON d2.ad_id=a2.id AND d2.destino=d.destino AND d2.status='aguardando'
+      WHERE d.id = ANY($1::int[]) AND d.company_id=$2 AND d.destino IN ('foto','clip')`, [pedidos, u.company_id]) : [];
+    const ids = [...new Set([...pedidos, ...irmaos.map((r) => r.id)])];
     let n = 0;
     for (const id of ids) {
       const sg = await one(`SELECT * FROM demand_suggestions WHERE id=$1 AND company_id=$2 AND status='aguardando'`, [id, u.company_id]);
@@ -666,7 +673,7 @@ export function registerAgentKeys(app, { adminOnly }) {
       n++;
     }
     broadcast(u.company_id, { type: 'gc' });
-    res.json({ ok: true, decididas: n });
+    res.json({ ok: true, decididas: n, juntos_do_sku: Math.max(0, n - pedidos.length) });
   }));
   app.get('/api/ad-evaluations', wrap(async (req, res) => {
     const u = req.user;
@@ -674,7 +681,9 @@ export function registerAgentKeys(app, { adminOnly }) {
     const rows = await Q(`SELECT * FROM (SELECT DISTINCT ON (e.ad_id) e.id, e.ad_id, e.agent_name, e.changes, e.skipped, e.created_at, e.undone_at,
         a.sku, a.ad_code, a.title, a.link, a.checks, a.business_id, a.channel_id, a.account_id, m.name AS account_name, b.name AS business_name, c.name AS channel_name, c.color AS channel_color,
         (SELECT count(*) FROM ad_evaluations x WHERE x.ad_id=e.ad_id)::int AS vistorias,
-        (SELECT coalesce(json_agg(json_build_object('id', d.id, 'item', d.item, 'o_que_melhorar', d.o_que_melhorar, 'prioridade', d.prioridade, 'destino', d.destino, 'status', d.status, 'motivo', d.motivo) ORDER BY d.id), '[]')
+        (SELECT coalesce(json_agg(json_build_object('id', d.id, 'item', d.item, 'o_que_melhorar', d.o_que_melhorar, 'prioridade', d.prioridade, 'destino', d.destino, 'status', d.status, 'motivo', d.motivo,
+           'juntos', CASE WHEN d.destino IN ('foto','clip') AND d.status='aguardando' AND coalesce(trim(a.sku),'') <> '' THEN (SELECT count(*) FROM demand_suggestions d2 JOIN ads a2 ON a2.id=d2.ad_id
+             WHERE a2.business_id=a.business_id AND lower(trim(a2.sku))=lower(trim(a.sku)) AND d2.destino=d.destino AND d2.status='aguardando')::int ELSE 1 END) ORDER BY d.id), '[]')
            FROM demand_suggestions d WHERE d.evaluation_id=e.id) AS pedidos
       FROM ad_evaluations e JOIN ads a ON a.id=e.ad_id AND NOT a.archived JOIN businesses b ON b.id=a.business_id JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
       WHERE e.company_id=$1 ORDER BY e.ad_id, e.id DESC) t ORDER BY created_at DESC LIMIT 400`, [u.company_id]);

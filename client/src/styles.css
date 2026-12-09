@@ -1518,3 +1518,6 @@ html[data-tema='escuro'] { --sel-bg: #1d2f52; --sel-bd: #3d5f99; --sel-tx: #9cc3
 
 .gc-q td .ellip { display: block; max-width: clamp(180px, 18vw, 340px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gc-q .nowrap { white-space: nowrap; }
+
+.gc-adsku { display: flex; flex-wrap: wrap; gap: 4px; max-width: 260px; }
+.gc-adsku span { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; background: var(--bg); border: 1px solid var(--border); white-space: nowrap; }

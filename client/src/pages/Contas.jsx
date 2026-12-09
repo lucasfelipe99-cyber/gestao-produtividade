@@ -114,6 +114,18 @@ function partesDoItem(i) {
   const feitas = base.filter((k) => tem(draft[k]) || d.partes?.[k]);
   return feitas.length ? feitas : base;
 }
+// todos os anúncios do SKU, de todas as plataformas (fotos e clips valem para todos eles)
+const ST_CURTO = { ativo: 'ativo', pausado: 'pausado', em_revisao: 'em revisão', inativo: 'inativo' };
+function AnunciosDoSku({ i }) {
+  const l = i.anuncios_sku || [];
+  if (!l.length) return <span className="small muted">—</span>;
+  const porCanal = l.reduce((a, x) => { (a[x.canal] = a[x.canal] || []).push(x); return a; }, {});
+  return (
+    <div className="gc-adsku" title={l.map((x) => `${x.canal}${x.conta ? ` (${x.conta})` : ''}: ${x.ad_code}${x.status ? ` · ${ST_CURTO[x.status] || x.status}` : ''}`).join('\n')}>
+      {Object.entries(porCanal).map(([c, xs]) => <span key={c}>{c}{xs.length > 1 ? ` ×${xs.length}` : ''}</span>)}
+    </div>
+  );
+}
 const COLS = {
   anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}
     {partesDoItem(i).length > 0 && <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>{partesDoItem(i).map((k) => { const s = i.data?.partes?.[k]?.s; return <span key={k} className={`tag ${s === 'aprovado' ? 'ok' : s === 'reprovado' ? 'danger' : ''}`} title={s ? `${PARTE_NOME[k] || k}: ${s}` : 'aguardando'}>{PARTE_CURTA[k] || k}</span>; })}</div>}</span>],
@@ -121,9 +133,9 @@ const COLS = {
   ficha: [['SKU', (i) => <b className="mono nowrap">{i.sku}</b>], ['Item', (i) => <span className="small nowrap">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip" title={i.ad_title || i.title}>{i.ad_title || i.title}</span>],
     ['Campos', (i) => <span className="small nowrap">{i.data?.n_campos_ficha != null ? `${i.data.n_campos_ficha} campos` : i.data?.ficha ? `${Object.keys(i.data.ficha).length} campos` : '—'}</span>],
     ['Grok', (i) => { const p = i.data?.parecer_grok; return <span className="small">{!p ? '—' : p.aprovado ? <span style={{ color: 'var(--tx-00854d)' }}>aprovou{p.nota != null ? ` · ${p.nota}` : ''}</span> : <span style={{ color: 'var(--tx-c4273f)' }}>reprovou ({p.n_problemas ?? (p.problemas || []).length})</span>}{(i.data?.n_revisoes ?? (i.data?.revisoes || []).length) > 1 && <span className="muted"> · {i.data?.n_revisoes ?? i.data.revisoes.length} rodadas</span>}</span>; }]],
-  foto: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
+  foto: [['SKU', (i) => <b className="mono nowrap">{i.sku || '—'}</b>], ['Produto', (i) => <span className="small ellip" title={i.ad_title || i.title}>{i.ad_title || i.title}</span>], ['Anúncios do SKU', (i) => <AnunciosDoSku i={i} />],
     ['Faltam', (i) => <span className="small">{(i.data?.faltam || []).map((x) => x.l).join(', ')}</span>], ['Geradas', (i) => <span className="small">{(i.files || []).length}</span>]],
-  clip: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
+  clip: [['SKU', (i) => <b className="mono nowrap">{i.sku || '—'}</b>], ['Produto', (i) => <span className="small ellip" title={i.ad_title || i.title}>{i.ad_title || i.title}</span>], ['Anúncios do SKU', (i) => <AnunciosDoSku i={i} />],
     ['Vídeos', (i) => <span className="small">{(i.data?.videos || []).length} achados · {(i.data?.videos || []).filter((v) => v.status === 'autorizado').length} autorizados</span>]],
   promo: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
     ['Margem hoje → com desconto', (i) => <span className="small">{pct(i.data?.margem_atual)} → <b>{pct(i.data?.margem_com_desconto)}</b> <span className="muted">(mín. {pct(i.data?.margem_min)})</span></span>],
@@ -143,7 +155,8 @@ function AgentList({ tab, cols, Detail, title }) {
   const list = groups[view];
   // separação nítida por canal
   const byCh = {};
-  for (const i of list) { const k = i.channel_name || 'Sem canal'; (byCh[k] = byCh[k] || { color: i.channel_color, items: [] }).items.push(i); }
+  const porProduto = ['ficha', 'foto', 'clip'].includes(tab); // ficha, fotos e clips são um por SKU: vale para todos os canais
+  for (const i of list) { const k = porProduto ? 'Por produto (SKU) · vale para todos os canais' : (i.channel_name || 'Sem canal'); (byCh[k] = byCh[k] || { color: porProduto ? '#5559df' : i.channel_color, items: [] }).items.push(i); }
   const item = open && data.find((x) => x.id === open);
   return (
     <div>
@@ -871,7 +884,7 @@ function Avaliacoes({ one }) {
   const [aberto, setAberto] = useState(() => new Set());
   if (!data) return <Loading />;
   const undo = async (e) => { if (!confirm('Desfazer o que o agente marcou nesta vistoria? Itens que alguém mexeu depois ficam como estão.')) return; try { const r = await api(`/ad-evaluations/${e.id}/undo`, { method: 'POST' }); emitLocal(); toast(`${plural(r.desfeitos, 'item voltou', 'itens voltaram')} ao que era`, 'success'); } catch (er) { toast(er.message, 'error'); } };
-  const decide = async (ids, ok) => { try { await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok } }); emitLocal(); } catch (er) { toast(er.message, 'error'); } };
+  const decide = async (ids, ok) => { try { const r = await api('/demand-suggestions/decide', { method: 'POST', body: { ids, ok } }); emitLocal(); if (r.juntos_do_sku) toast(`${ok ? 'Aprovado' : 'Recusado'} junto: ${plural(r.juntos_do_sku, 'pedido igual', 'pedidos iguais')} do mesmo SKU (fotos e clips são um por produto)`, 'success'); } catch (er) { toast(er.message, 'error'); } };
   const abre = (id) => setAberto((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const doCli = data.filter((e) => e.business_id === one.id);
   const busca = q.trim().toLowerCase();
@@ -931,7 +944,7 @@ function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
   const extras = ped.filter((d) => !problemas.includes(d.item));
   const linhaPedido = (d) => (
     <div key={d.id} className="vt-ped">
-      <span className="vt-txt">{d.o_que_melhorar}{d.prioridade === 'alta' && <span className="tag danger" style={{ marginLeft: 6 }}>Alta</span>}</span>
+      <span className="vt-txt">{d.o_que_melhorar}{d.prioridade === 'alta' && <span className="tag danger" style={{ marginLeft: 6 }}>Alta</span>}{d.juntos > 1 && <div className="small muted">Vale para o SKU: decide junto {d.juntos} pedidos de {d.destino === 'foto' ? 'fotos' : 'clips'} deste produto (todos os canais)</div>}</span>
       <span className="muted small nowrap">{d.destino_nome}</span>
       <span className="nowrap" style={{ textAlign: 'right' }}>{d.status === 'aguardando' ? <><button className="btn sm" onClick={() => decide([d.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([d.id], true)}>Aprovar</button></>
         : d.status === 'aprovada' ? (feito(e, d.item) ? <span className="small vt-okt">Feito ✓</span> : <span className="small vt-andt">Aprovado · com o agente</span>)

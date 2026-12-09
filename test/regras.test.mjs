@@ -312,3 +312,34 @@ describe('11. Aprovação automática por curva (chave em Configurações)', () 
     await t.db.query(`UPDATE ai_settings SET auto_aprovar_curva=false WHERE company_id=$1`, [t.d.empresa]);
   });
 });
+
+describe('12. Fotos e clips: um por SKU', () => {
+  let ad2;
+  before(async () => {
+    const ch = (await t.one(`INSERT INTO channels (company_id, name) VALUES ($1,'Magalu') RETURNING id`, [t.d.empresa])).id;
+    const acc = (await t.one(`INSERT INTO mkt_accounts (company_id, business_id, channel_id, name) VALUES ($1,$2,$3,'Loja Magalu') RETURNING id`, [t.d.empresa, t.d.alfa, ch])).id;
+    ad2 = (await t.one(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, sku, title) VALUES ($1,$2,$3,$4,'MGL1','S1','S1 Magalu') RETURNING id`, [t.d.empresa, t.d.alfa, ch, acc])).id;
+  });
+  it('pedidos de foto do mesmo SKU (canais e fotos diferentes) são aprovados juntos e viram um trabalho só', async () => {
+    const ev = async (ad) => (await t.one(`INSERT INTO ad_evaluations (company_id, ad_id, agent_name) VALUES ($1,$2,'teste') RETURNING id`, [t.d.empresa, ad])).id;
+    const e1 = await ev(t.d.adAlfa), e2 = await ev(ad2);
+    const sg = async (ad, e, item) => (await t.one(`INSERT INTO demand_suggestions (company_id, ad_id, business_id, channel_id, evaluation_id, item, destino, o_que_melhorar, prioridade, agent_name)
+      SELECT $1, a.id, a.business_id, a.channel_id, $3, $4, 'foto', 'melhorar ' || $4, 'media', 'teste' FROM ads a WHERE a.id=$2 RETURNING id`, [t.d.empresa, ad, e, item])).id;
+    const s1 = await sg(t.d.adAlfa, e1, 'capa'); await sg(t.d.adAlfa, e1, 'ambientada'); await sg(ad2, e2, 'capa');
+    const r = await t.api('admin', '/demand-suggestions/decide', { method: 'POST', body: { ids: [s1], ok: true } });
+    assert.equal(r.status, 200); assert.equal(r.json.decididas, 3); assert.equal(r.json.juntos_do_sku, 2);
+    const fotos = await t.db.query(`SELECT id, data FROM gc_items WHERE tab='foto' AND business_id=$1 AND lower(sku)='s1' AND stage NOT IN ('descartado','aprovado')`, [t.d.alfa]);
+    assert.equal(fotos.rows.length, 1, 'tem que ser um trabalho de fotos só para o SKU');
+    assert.equal(fotos.rows[0].data.melhorias.length, 3, 'os três pedidos ficam guardados no trabalho');
+  });
+  it('trabalhos de foto repetidos do mesmo SKU que já existiam são juntados (o repetido fica descartado, nada se perde)', async () => {
+    const ins = async (ad) => (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, ad_id, sku, title, stage, data, history)
+      VALUES ($1,'foto','fotos',$2,$3,'S7','x','roteiro','{"faltam":[{"k":"capa","l":"Capa"}],"melhorias":[{"item":"capa"}]}','[]') RETURNING id`, [t.d.empresa, t.d.alfa, ad])).id;
+    const a = await ins(t.d.adAlfa), b = await ins(ad2);
+    const { juntarPorSku } = await import('../server/agents.js');
+    assert.equal(await juntarPorSku(t.d.empresa), 1);
+    const fica = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [a]), sai = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [b]);
+    assert.equal(fica.stage, 'roteiro'); assert.equal(sai.stage, 'descartado'); assert.equal(sai.data.juntado_em, a);
+    assert.equal(fica.data.melhorias.length, 2);
+  });
+});

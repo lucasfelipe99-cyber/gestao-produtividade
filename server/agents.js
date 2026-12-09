@@ -46,14 +46,43 @@ async function targetsOf(companyId) {
   return (bid, cid) => { const a = ch.get(`${bid}:${cid}`) || {}, b = cli.get(bid) || {}; const pick = (k) => (a[k] != null ? Number(a[k]) : b[k] != null ? Number(b[k]) : null); return { acos_max: pick('acos_max'), tacos_max: pick('tacos_max'), roas_min: pick('roas_min'), margem_min: pick('margem_min') }; };
 }
 
+// fotos e clips são do SKU: junta trabalhos abertos repetidos do mesmo SKU num só (só os que ainda não têm foto/vídeo enviado)
+export async function juntarPorSku(companyId) {
+  let n = 0;
+  for (const tab of ['foto', 'clip']) {
+    const grupos = await Q(`SELECT business_id, lower(trim(sku)) AS sku, array_agg(id ORDER BY id) AS ids FROM gc_items
+      WHERE company_id=$1 AND tab=$2 AND sku IS NOT NULL AND trim(sku) <> '' AND stage <> ALL($3::text[]) GROUP BY 1,2 HAVING count(*) > 1`, [companyId, tab, FINAL]);
+    for (const g of grupos) {
+      const itens = await Q(`SELECT i.id, i.stage, i.data, i.ad_id, (SELECT count(*) FROM gc_files f WHERE f.item_id=i.id)::int AS arquivos FROM gc_items i WHERE i.id = ANY($1) ORDER BY i.id`, [g.ids]);
+      const fica = itens.find((x) => x.arquivos > 0) || itens[0];
+      const sai = itens.filter((x) => x.id !== fica.id && x.arquivos === 0 && ['roteiro', 'pesquisa', 'a_escrever'].includes(x.stage));
+      if (!sai.length) continue;
+      const melhorias = [...(fica.data?.melhorias || [])], faltam = [...(fica.data?.faltam || [])];
+      for (const x of sai) {
+        for (const m of x.data?.melhorias || []) melhorias.push(m);
+        for (const f of x.data?.faltam || []) if (!faltam.some((y) => (y.k || y) === (f.k || f))) faltam.push(f);
+        await pool.query(`UPDATE gc_items SET stage='descartado', data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+          [x.id, JSON.stringify({ juntado_em: fica.id }), hist('Sistema', `Juntado no #${fica.id}: ${tab === 'foto' ? 'fotos' : 'clips'} são um por SKU (valem para todos os anúncios do produto)`)]);
+        n++;
+      }
+      await pool.query(`UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+        [fica.id, JSON.stringify({ melhorias, faltam, anuncios_do_sku: [...new Set([fica.ad_id, ...sai.map((x) => x.ad_id)].filter(Boolean))] }), hist('Sistema', `Recebeu ${sai.length} pedido(s) repetido(s) do mesmo SKU (${sai.map((x) => '#' + x.id).join(', ')})`)]);
+    }
+  }
+  return n;
+}
+
 // ---------- 1) o sistema acha o que precisa ser feito (sem token) ----------
 export async function scanCompany(companyId) {
+  await juntarPorSku(companyId).catch((e) => console.error('[juntar por SKU]', e.message));
   const ads = await Q(`SELECT a.* FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived AND b.tipo='assessoria' JOIN channels c ON c.id=a.channel_id AND NOT c.archived
     WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado')`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));
   // clips: um pedido de vídeos por SKU do cliente (o mesmo produto em vários canais usa os mesmos vídeos); concluído não volta
   for (const r of await Q(`SELECT business_id, lower(trim(sku)) AS sku FROM gc_items WHERE company_id=$1 AND tab='clip' AND sku IS NOT NULL AND (stage <> ALL($2::text[]) OR stage='aprovado')`, [companyId, FINAL])) open.add(`clipsku:${r.business_id}:${r.sku}`);
+  // fotos: um trabalho por SKU do cliente; feitas uma vez, o SKU está feito (as fotos aprovadas valem para todos os anúncios dele, em todos os canais)
+  for (const r of await Q(`SELECT business_id, lower(trim(sku)) AS sku FROM gc_items WHERE company_id=$1 AND tab='foto' AND sku IS NOT NULL AND (stage <> ALL($2::text[]) OR stage='aprovado')`, [companyId, FINAL])) open.add(`fotosku:${r.business_id}:${r.sku}`);
   // o que já foi resolvido nos últimos 30 dias não volta para a fila (no modo teste a plataforma ainda não mudou)
   for (const r of await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND tab <> 'ads' AND stage = ANY($2::text[]) AND updated_at > now() - interval '30 days'`, [companyId, FINAL]))
     open.add(r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`);
@@ -63,6 +92,7 @@ export async function scanCompany(companyId) {
   const comFicha = new Set((await Q('SELECT business_id, sku_norm FROM product_sheets WHERE company_id=$1', [companyId])).map((r) => `${r.business_id}|${r.sku_norm}`));
   const add = async (tab, kind, a, stage, data, title) => {
     if (tab === 'clip') { const kk = `clipsku:${a.business_id}:${String(a.sku || '').trim().toLowerCase()}`; if (!a.sku || open.has(kk)) return; open.add(kk); }
+    if (tab === 'foto') { const kk = `fotosku:${a.business_id}:${String(a.sku || '').trim().toLowerCase()}`; if (!a.sku || open.has(kk)) return; open.add(kk); }
     const key = a.id ? `${tab}:a${a.id}` : `${tab}:${a.business_id}:${a.channel_id}:${(a.sku || '').toLowerCase()}`;
     if (open.has(key)) return; open.add(key);
     await pool.query(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
@@ -216,7 +246,12 @@ async function enviarAprovado(it, quem) {
     const { fotosParaEnvio } = await import('./galeria.js');
     const { fotos } = await fotosParaEnvio(it);
     if (!fotos.length) return null;
-    return criarEnvio(base, { fotos }, 'Fotos', quem, it.id);
+    // fotos são do SKU: a mesma galeria vai para todos os anúncios vivos desse SKU do cliente, em todos os canais
+    const irmaos = it.sku ? await Q(`SELECT id, business_id, channel_id, sku, title FROM ads WHERE business_id=$1 AND lower(trim(sku))=lower(trim($2)) AND NOT archived
+      AND coalesce(ad_code,'') <> '' AND coalesce(plat_status,'') NOT IN ('excluido','nao_encontrado') AND id <> $3`, [it.business_id, it.sku, it.ad_id || 0]) : [];
+    const r = await criarEnvio(base, { fotos }, 'Fotos', quem, it.id);
+    for (const ad of irmaos) await criarEnvio({ company_id: it.company_id, business_id: ad.business_id, channel_id: ad.channel_id, ad_id: ad.id, sku: ad.sku, title: ad.title }, { fotos }, 'Fotos (mesmo SKU)', quem, it.id);
+    return r;
   }
   if (it.tab === 'clip') return null; // os vídeos aprovados vão para o Drive do cliente (pasta do SKU), não para a fila de envio
   if (it.tab === 'ficha') {
@@ -597,14 +632,24 @@ export function registerAgents(app, { requireTab }) {
   };
   const extras = (r, cv, auto = false) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: !auto || precisaAprovar(curvaDoItem(cv, r)) || anuncioNovo(r), anuncio_novo: anuncioNovo(r), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
     ...(r.tab === 'envio' ? { fila_envio: situacaoFilaEnvio(r.id) } : {}) });
+  const anunciosDoSku = async (companyId, rows) => {
+    const alvo = rows.filter((r) => ['foto', 'clip'].includes(r.tab) && r.sku);
+    if (!alvo.length) return new Map();
+    const lst = await Q(`SELECT a.id, a.business_id, lower(trim(a.sku)) AS sku, a.ad_code, a.plat_status, c.name AS canal, m.name AS conta FROM ads a JOIN channels c ON c.id=a.channel_id LEFT JOIN mkt_accounts m ON m.id=a.account_id
+      WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.ad_code,'') <> '' AND coalesce(a.plat_status,'') NOT IN ('excluido','nao_encontrado') AND a.business_id = ANY($2::int[])`, [companyId, [...new Set(alvo.map((r) => r.business_id))]]);
+    const m = new Map();
+    for (const a of lst) { const k = `${a.business_id}|${a.sku}`; if (!m.has(k)) m.set(k, []); m.get(k).push({ id: a.id, canal: a.canal, conta: a.conta, ad_code: a.ad_code, status: a.plat_status }); }
+    return m;
+  };
   app.get('/api/agents/items', T, wrap(async (req, res) => {
     const u = req.user;
     const pairs = await channelPairs(u);
     const cv = await curvaDosItens(u.company_id);
     const auto = !!(await settings(u.company_id)).auto_aprovar_curva;
     const rows = await itensDosAgentes(u, { tab: String(req.query.tab || '') });
+    const doSku = await anunciosDoSku(u.company_id, rows);
     res.json(rows.filter((r) => seesPair(pairs, u, r.business_id, r.channel_id) || (!r.channel_id && (!pairs || r.created_by === u.id)))
-      .map((r) => enxugar({ ...r, ...extras(r, cv, auto) })));
+      .map((r) => enxugar({ ...r, ...extras(r, cv, auto), ...(['foto', 'clip'].includes(r.tab) && r.sku ? { anuncios_sku: doSku.get(`${r.business_id}|${String(r.sku).trim().toLowerCase()}`) || [] } : {}) })));
   }));
   app.get('/api/agents/items/:id', T, wrap(async (req, res) => {
     const u = req.user;
