@@ -333,6 +333,24 @@ export function registerRelatorios(app, { adminOnly }) {
 }
 
 // leitura automática: toda madrugada (3h) relê os anúncios das contas ligadas
+// leitura de recuperação: depois de subir, relê as contas ligadas que estão há mais de 20h sem leitura (o link, o status e o
+// cadastro de cada anúncio vêm da API da plataforma) e mostra no log quantos anúncios ficaram com e sem link, por conta
+export async function lerContasAtrasadas() {
+  if (!rvEnabled()) return;
+  const accs = await Q(`SELECT m.id, m.company_id, m.name, c.name AS canal, b.name AS cliente FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id JOIN businesses b ON b.id=m.business_id AND NOT b.archived
+    WHERE m.active AND m.rv_conta IS NOT NULL AND m.rv_canal = ANY($1) AND (m.rv_sync_at IS NULL OR m.rv_sync_at < now() - interval '20 hours') ORDER BY m.id`, [COM_API]);
+  for (const a of accs) {
+    try { const r = await syncCompany(a.company_id, a.id); console.log(`[leitura de recuperação] ${a.cliente} · ${a.canal} · ${a.name}: ${r[0]?.ok ? `${r[0].total} anúncio(s) lidos` : `erro: ${r[0]?.erro}`}`); }
+    catch (e) { console.error('[leitura de recuperação]', a.id, e.message); }
+  }
+  for (const l of await Q(`SELECT b.name AS cliente, c.name AS canal, m.name AS conta, (m.rv_conta IS NOT NULL) AS ligada,
+      count(*) FILTER (WHERE coalesce(a.link,'') ~ '^https?://')::int AS com_link, count(*) FILTER (WHERE coalesce(a.link,'') !~ '^https?://' AND coalesce(a.ad_code,'') <> '')::int AS sem_link
+    FROM ads a JOIN mkt_accounts m ON m.id=a.account_id JOIN channels c ON c.id=a.channel_id JOIN businesses b ON b.id=a.business_id AND NOT b.archived
+    WHERE NOT a.archived AND m.active GROUP BY 1,2,3,4 ORDER BY 1,2,3`)) {
+    console.log(`[links] ${l.cliente} · ${l.canal} · ${l.conta}: ${l.com_link} com link, ${l.sem_link} sem link${l.ligada ? '' : ' (conta NÃO ligada ao Relatório de Vendas: sem API, sem link)'}`);
+  }
+}
+
 let lastDay = null;
 export async function rvTick() {
   if (!rvEnabled()) return;

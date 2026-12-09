@@ -86,9 +86,7 @@ export function linkDoAnuncio(i) {
   const c = String(i?.ad_code || '').trim();
   const m = /^MLB-?(\d{6,})$/i.exec(c);
   if (m) return `https://produto.mercadolivre.com.br/MLB-${m[1]}`;
-  if (/^B0[A-Z0-9]{8}$/.test(c)) return `https://www.amazon.com.br/dp/${c}`; // ASIN da Amazon
-  if (/^\d{17,20}$/.test(c) && /tiktok/i.test(i?.channel_name || i?.canal || '')) return `https://shop.tiktok.com/view/product/${c}?region=BR`; // produto do TikTok Shop
-  return null;
+  return null; // demais canais: só o link que a própria plataforma devolve pela API (nada montado)
 }
 export function AdLink({ i, novo = 'anúncio novo' }) {
   const href = linkDoAnuncio(i);

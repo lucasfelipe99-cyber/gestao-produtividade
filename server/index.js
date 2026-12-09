@@ -2242,6 +2242,8 @@ registerFaltaSubir(app, { requireTab });
 registerAnunciosNovos(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./status.js').then((m) => setTimeout(() => m.statusInicial().catch((e) => console.error('[status anúncios]', e.message)), 60_000)).catch(() => {});
+// contas sem leitura há mais de 20h: relê pela API (link, status e cadastro oficiais) e mostra no log quantos ficaram com link
+setTimeout(() => import('./relatorios.js').then((m) => m.lerContasAtrasadas()).catch((e) => console.error('[leitura de recuperação]', e.message)), 90_000);
 // anúncio excluído/inativo: trabalho recusado direto; pausado: espera o gestor liberar (roda mesmo com os agentes desligados)
 setTimeout(() => import('./travas.js').then((m) => { m.travarTodas(); setInterval(() => m.travarTodas(), 10 * 60_000); }).catch((e) => console.error('[trava por status]', e.message)), 30_000);
 // fotos e clips são um por SKU: junta os trabalhos repetidos que já existem (o repetido fica descartado com o motivo; nada se perde)
