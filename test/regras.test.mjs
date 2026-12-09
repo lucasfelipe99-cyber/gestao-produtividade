@@ -343,3 +343,33 @@ describe('12. Fotos e clips: um por SKU', () => {
     assert.equal(fica.data.melhorias.length, 2);
   });
 });
+
+describe('13. Status do anúncio antes dos agentes', () => {
+  const novo = async (status, stage = 'a_escrever', sub = null) => {
+    const ad = (await t.one(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, sku, title, plat_status, plat_status_raw, plat_status_sub)
+      SELECT $1, $2, channel_id, account_id, 'MLB' || floor(random()*1e9)::text, 'ST' || floor(random()*1e6)::text, 'x', $3, $3, $4 FROM ads WHERE id=$5 RETURNING id, sku`,
+      [t.d.empresa, t.d.alfa, status, sub ? JSON.stringify(sub) : null, t.d.adAlfa]));
+    const it = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, ad_id, sku, title, stage, data, history) VALUES ($1,'texto','texto',$2,$3,$4,'x',$5,'{}','[]') RETURNING id`,
+      [t.d.empresa, t.d.alfa, ad.id, ad.sku, stage])).id;
+    return { ad: ad.id, it };
+  };
+  it('excluído e inativo: recusado direto; pausado: espera liberar com o motivo; ativo segue', async () => {
+    const ex = await novo('excluido'), in_ = await novo('inativo'), pa = await novo('pausado', 'a_escrever', ['out_of_stock']), at = await novo('ativo');
+    const { travarPorStatus } = await import('../server/travas.js');
+    await travarPorStatus(t.d.empresa, { forcar: true });
+    const st = async (x) => (await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [x.it]));
+    assert.equal((await st(ex)).stage, 'descartado'); assert.equal((await st(in_)).stage, 'descartado');
+    const p = await st(pa); assert.equal(p.stage, 'liberar_pausado'); assert.match(p.data.pausa.motivo, /sem estoque/); assert.equal(p.data.stage_antes, 'a_escrever');
+    assert.equal((await st(at)).stage, 'a_escrever');
+    // liberar: volta para a etapa em que estava e não trava de novo
+    assert.equal((await t.api('admin', `/agents/items/${pa.it}/decide`, { method: 'POST', body: { ok: true } })).status, 200);
+    await travarPorStatus(t.d.empresa, { forcar: true });
+    assert.equal((await st(pa)).stage, 'a_escrever');
+  });
+  it('item que já está esperando o gestor não é mexido', async () => {
+    const x = await novo('excluido', 'aguardando_aprovacao');
+    const { travarPorStatus } = await import('../server/travas.js');
+    await travarPorStatus(t.d.empresa, { forcar: true });
+    assert.equal((await t.one('SELECT stage FROM gc_items WHERE id=$1', [x.it])).stage, 'aguardando_aprovacao');
+  });
+});

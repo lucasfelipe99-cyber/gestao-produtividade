@@ -75,8 +75,9 @@ export async function juntarPorSku(companyId) {
 // ---------- 1) o sistema acha o que precisa ser feito (sem token) ----------
 export async function scanCompany(companyId) {
   await juntarPorSku(companyId).catch((e) => console.error('[juntar por SKU]', e.message));
+  await import('./travas.js').then((m) => m.travarPorStatus(companyId, { forcar: true })).catch((e) => console.error('[trava por status]', e.message));
   const ads = await Q(`SELECT a.* FROM ads a JOIN businesses b ON b.id=a.business_id AND NOT b.archived AND b.tipo='assessoria' JOIN channels c ON c.id=a.channel_id AND NOT c.archived
-    WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado')`, [companyId]);
+    WHERE a.company_id=$1 AND NOT a.archived AND coalesce(a.plat_status, '') NOT IN ('excluido','nao_encontrado','inativo')`, [companyId]);
   const open = new Set((await Q(`SELECT tab, ad_id, business_id, channel_id, lower(sku) AS sku FROM gc_items WHERE company_id=$1 AND stage <> ALL($2::text[])`, [companyId, FINAL]))
     .map((r) => (r.ad_id ? `${r.tab}:a${r.ad_id}` : `${r.tab}:${r.business_id}:${r.channel_id}:${r.sku}`)));
   // clips: um pedido de vídeos por SKU do cliente (o mesmo produto em vários canais usa os mesmos vídeos); concluído não volta
@@ -265,6 +266,16 @@ async function enviarAprovado(it, quem) {
 
 // decisão de um item (pelo gestor ou automática pela curva). u = { id, name, company_id, timezone }
 export async function decidir(it, u, { ok, motivo = null, parte = '', video, fotos = null, valor = null } = {}) {
+    // anúncio pausado: o gestor libera (volta para o agente, na etapa em que estava) ou recusa
+    if (it.stage === 'liberar_pausado') {
+      const agora = new Date().toISOString();
+      if (ok) await pool.query(`UPDATE gc_items SET stage=$2, data = data || $3::jsonb, history = history || $4::jsonb, updated_at=now() WHERE id=$1`,
+        [it.id, it.data?.stage_antes || 'a_escrever', JSON.stringify({ liberado_pausado: { por: u.name, em: agora } }), hist(u.name, 'Liberou mesmo com o anúncio pausado: voltou para o agente')]);
+      else await pool.query(`UPDATE gc_items SET stage='descartado', data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+        [it.id, JSON.stringify({ recusado_pausado: { por: u.name, em: agora, motivo } }), hist(u.name, `Recusou (anúncio pausado)${motivo ? `: ${motivo}` : ''}`)]);
+      broadcast(it.company_id, { type: 'gc' });
+      return;
+    }
     const req = { body: { parte, video } };
     const s = await settings(u.company_id);
     const live = 'aprovado';

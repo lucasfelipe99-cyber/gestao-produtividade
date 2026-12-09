@@ -26,7 +26,7 @@ const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: 
 
 export const FUNCS = { avaliacao: [], ficha: ['ficha'], ficha_revisor: ['ficha'], texto: ['texto'], anuncios: ['anuncio'], promocoes: ['promo'], ads: ['ads'], fotos: ['foto'], clips: ['clip'], funil: ['oportunidade'], todas: ['ficha', 'texto', 'anuncio', 'promo', 'ads', 'foto', 'clip', 'oportunidade'] };
 export const FUNC_LABEL = { avaliacao: 'Avaliar anúncios', ficha: 'Ficha técnica do produto (Grok aciona o Claude e avalia)', ficha_revisor: 'Revisor da ficha (Grok)', texto: 'Título e descrição (Grok aciona o Claude e avalia)', anuncios: 'Criar anúncio', promocoes: 'Promoções e cupons', ads: 'Ads', fotos: 'Fotos (Grok Imagine)', clips: 'Clips (vídeos do produto)', funil: 'Pesquisa + Funil', todas: 'Todas as funções' };
-const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos'];
+const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos', 'liberar_pausado']; // liberar_pausado: anúncio pausado, espera o gestor liberar
 const FINAL = ['aprovado', 'no_ar', 'descartado', 'aplicado', 'recusada', 'aprovada', 'nao_escolhida', 'fora_margem', 'concluido'];
 const APPROVED = ['aprovado', 'aplicado', 'aprovada'];
 
@@ -250,6 +250,8 @@ export function registerAgentApi(app) {
       }
       return res.json({ pedidos: out, como: `Um cliente de cada vez: GET ${r}/anuncios?ids=… e POST ${r}/anuncios/:id/avaliacao com cliente_id` });
     }
+    // antes de entregar trabalho: anúncio excluído/inativo é recusado e pausado espera o gestor liberar (não gasta à toa)
+    await import('./travas.js').then((m) => m.travarPorStatus(req.agent.company_id)).catch((e) => console.error('[trava por status]', e.message));
     const lim = Math.min(200, parseInt(req.query.limite, 10) || 50);
     const cli = parseInt(req.query.cliente, 10) || null;
     if (req.agent.func === 'ficha_revisor') return res.json(await Q(`${ITEM_SQL} WHERE i.company_id=$1 AND i.tab='ficha' AND i.stage=$2 ${cli ? 'AND i.business_id=$4' : ''} ORDER BY i.business_id, i.id LIMIT $3`,
