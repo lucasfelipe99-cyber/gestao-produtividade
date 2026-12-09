@@ -492,6 +492,8 @@ const curvaDoItem = (cv, it) => (it.tab === 'ficha' && it.data?.anuncios?.length
   : cv.get(it.ad_id) || cv.get(it.data?.origem_ad) || 'S');
 export const curvaDoItemExport = (cv, it) => curvaDoItem(cv, it);
 let autoBusy = false;
+// anúncio novo (criar, duplicar, falta neste canal, oportunidade): sempre passa pela aprovação do gestor, qualquer que seja a curva
+export const anuncioNovo = (it) => it.tab === 'anuncio' && !it.ad_id;
 export async function autoAprovar(companyId) {
   if (autoBusy) return 0;
   autoBusy = true;
@@ -502,7 +504,7 @@ export async function autoAprovar(companyId) {
     // itens esperando aprovação (vídeos de terceiros ficam com o gestor: precisam da autorização do dono)
     for (const it of await Q(`SELECT * FROM gc_items WHERE company_id=$1 AND tab <> 'clip' AND stage IN ('aguardando_aprovacao','aprovar_capa','aprovar_fotos') ORDER BY id`, [companyId])) {
       const c = curvaDoItem(cv, it);
-      if (precisaAprovar(c)) continue;
+      if (precisaAprovar(c) || anuncioNovo(it)) continue;
       try {
         if (temPartes(it.tab)) {
           for (const p of situacao(it).aguardando) {
@@ -591,7 +593,7 @@ export function registerAgents(app, { requireTab }) {
     const { contagens, ...resto } = r;
     return { ...resto, data: d, enxuto: true };
   };
-  const extras = (r, cv) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
+  const extras = (r, cv) => ({ curva: curvaDoItem(cv, r), precisa_aprovar: precisaAprovar(curvaDoItem(cv, r)) || anuncioNovo(r), anuncio_novo: anuncioNovo(r), ...(temPartes(r.tab) ? { partes_sit: situacao(r) } : {}),
     ...(r.tab === 'envio' ? { fila_envio: situacaoFilaEnvio(r.id) } : {}) });
   app.get('/api/agents/items', T, wrap(async (req, res) => {
     const u = req.user;

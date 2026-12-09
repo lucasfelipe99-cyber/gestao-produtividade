@@ -278,3 +278,15 @@ describe('9. Lápis da ficha do produto', () => {
     assert.equal((await t.api('admin', `/agents/items/${id}/ficha-campo`, { method: 'POST', body: { k: 'garantia', valor: 'x' } })).status, 409);
   });
 });
+
+describe('10. Anúncio novo sempre passa pela aprovação', () => {
+  it('a aprovação automática por curva não mexe em anúncio novo (sem curva)', async () => {
+    const id = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, sku, title, stage, data, history)
+      VALUES ($1,'anuncio','criar',$2,'S9','Novo','aguardando_aprovacao','{"draft":{"titulo":"Produto novo"}}','[]') RETURNING id`, [t.d.empresa, t.d.alfa])).id;
+    const { autoAprovar } = await import('../server/agents.js');
+    await autoAprovar(t.d.empresa);
+    const it = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [id]);
+    assert.equal(it.stage, 'aguardando_aprovacao');
+    assert.ok(!it.data.partes, 'nenhuma parte pode ter sido aprovada sozinha');
+  });
+});
