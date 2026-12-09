@@ -424,3 +424,27 @@ describe('15. Status do TikTok Shop e da Amazon', () => {
     assert.equal(normalizarStatus('qualquer', [], 'excluido'), 'excluido');
   });
 });
+
+describe('16. API do Claude', () => {
+  const call = (path, body, chave = t.chaveClaude) => fetch(`${t.base}/api/claude${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${chave}`, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined })
+    .then(async (r) => ({ status: r.status, json: await r.json().catch(() => ({})) }));
+  it('chave errada é recusada; a certa entra', async () => {
+    assert.equal((await call('/ping', null, 'z'.repeat(48))).status, 401);
+    assert.equal((await call('/ping')).status, 200);
+  });
+  it('leitura esconde senha e tokens; consulta que grava é barrada', async () => {
+    const r = await call('/consulta', { sql: 'SELECT id, email, password_hash FROM users ORDER BY id LIMIT 3' });
+    assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.linhas[0].password_hash, '[oculto]');
+    assert.equal((await call('/consulta', { sql: "UPDATE users SET name='x'" })).status, 400);
+    assert.equal((await call('/consulta', { sql: "WITH x AS (UPDATE users SET name='x' RETURNING id) SELECT * FROM x" })).status, 400, 'transação só de leitura');
+    assert.equal((await call('/consulta', { sql: 'SELECT pg_sleep(1)' })).status, 400);
+  });
+  it('ação da lista fecha e fica no registro; aprovar não existe', async () => {
+    const id = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, sku, title, stage, data, history) VALUES ($1,'texto','texto',$2,'S1','x','a_escrever','{}','[]') RETURNING id`, [t.d.empresa, t.d.alfa])).id;
+    assert.equal((await call('/acao', { acao: 'recusar_item', item_id: id, motivo: 'teste' })).status, 200);
+    assert.equal((await t.one('SELECT stage FROM gc_items WHERE id=$1', [id])).stage, 'descartado');
+    assert.equal((await call('/acao', { acao: 'aprovar', item_id: id })).status, 400);
+    const reg = await t.one(`SELECT count(*)::int AS n FROM claude_api_log WHERE acao='recusar_item' AND ok`);
+    assert.equal(reg.n, 1);
+  });
+});

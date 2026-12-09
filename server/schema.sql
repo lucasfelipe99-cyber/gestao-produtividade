@@ -1227,3 +1227,17 @@ CREATE INDEX IF NOT EXISTS ads_nao_subir_conta ON ads_nao_subir (account_id, sku
 
 -- v67: aprovação automática por curva (B- para baixo e sem curva). Desligada: tudo passa pelo gestor, em qualquer curva
 ALTER TABLE ai_settings ADD COLUMN IF NOT EXISTS auto_aprovar_curva BOOLEAN NOT NULL DEFAULT false;
+
+-- v68: registro de tudo o que a API do Claude consulta e faz (leitura e ações)
+CREATE TABLE IF NOT EXISTS claude_api_log (
+  id SERIAL PRIMARY KEY,
+  company_id INT REFERENCES companies(id) ON DELETE CASCADE,
+  em TIMESTAMPTZ NOT NULL DEFAULT now(),
+  tipo TEXT NOT NULL,
+  acao TEXT NOT NULL,
+  alvo TEXT,
+  detalhe JSONB NOT NULL DEFAULT '{}'::jsonb,
+  ok BOOLEAN NOT NULL DEFAULT true,
+  erro TEXT
+);
+CREATE INDEX IF NOT EXISTS claude_api_log_em ON claude_api_log (company_id, em DESC);

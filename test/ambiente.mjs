@@ -18,6 +18,7 @@ const SEGREDO = 'segredo-so-de-teste';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 export const IMG_PNG_B64 = PNG.toString('base64');
 
+export const CHAVE_CLAUDE = 'c'.repeat(48);
 const espera = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export async function subir() {
@@ -63,7 +64,8 @@ export async function subir() {
 
   // o app de verdade, apontando para o banco de teste (o Relatório de Vendas é o falso acima)
   const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test', PORT: String(PORTA), DATABASE_URL: url, JWT_SECRET: SEGREDO,
-    RELATORIOS_URL: `http://127.0.0.1:${rvFalso.address().port}`, RELATORIOS_TOKEN: 'x'.repeat(40) };
+    RELATORIOS_URL: `http://127.0.0.1:${rvFalso.address().port}`, RELATORIOS_TOKEN: 'x'.repeat(40),
+    CLAUDE_API_HASH: crypto.createHash('sha256').update(CHAVE_CLAUDE).digest('hex') };
   const proc = spawn(process.execPath, ['server/index.js'], { cwd: RAIZ, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
@@ -110,7 +112,7 @@ export async function subir() {
     img.close();
     rvFalso.close();
   }
-  return { api, agente, db, one, d: dados, imgBase, url, descer, log: () => log, rvLog };
+  return { api, agente, db, one, d: dados, imgBase, url, descer, log: () => log, rvLog, base: API, chaveClaude: CHAVE_CLAUDE };
 }
 
 async function semear(db, one, imgBase) {

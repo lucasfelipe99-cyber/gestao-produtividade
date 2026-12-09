@@ -29,6 +29,7 @@ import { registerConsultoria, consTick } from './consultoria.js';
 import { registerReunioes } from './reunioes.js';
 import { registerFaltaSubir } from './faltasubir.js';
 import { registerAnunciosNovos } from './anunciosnovos.js';
+import { registerClaudeApi } from './claudeapi.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -280,6 +281,8 @@ app.post('/api/integration/dashboard-updated', wrap(async (req, res) => {
 
 // agentes externos entram com a chave gerada pelo app (antes do login por cookie)
 registerAgentApi(app);
+// API do Claude (leitura + ações de lista fechada; chave só pelo hash em CLAUDE_API_HASH) — antes do login de usuário
+registerClaudeApi(app);
 registerFotoPublica(app); // link assinado das fotos aprovadas, para a plataforma baixar (sem login)
 app.use('/api', auth, ensureAutomation);
 // isolamento entre clientes: login de cliente (só leitura), registro de outro cliente e filtro final das respostas
