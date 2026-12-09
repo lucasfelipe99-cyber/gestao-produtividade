@@ -411,3 +411,16 @@ describe('14. Anúncio novo pela API (prévia oficial, correção, criação com
     assert.equal(ad.account_id, conta.id); assert.equal(ad.plat_status, 'pausado');
   });
 });
+
+describe('15. Status do TikTok Shop e da Amazon', () => {
+  it('situação normalizada do Relatório de Vendas e status crus dos dois canais', async () => {
+    const { normalizarStatus } = await import('../server/status.js');
+    assert.equal(normalizarStatus('ACTIVATE', []), 'ativo');
+    assert.equal(normalizarStatus('SELLER_DEACTIVATED', []), 'pausado');
+    assert.equal(normalizarStatus('PLATFORM_DEACTIVATED', []), 'inativo');
+    assert.equal(normalizarStatus('DELETED', []), 'excluido');
+    assert.equal(normalizarStatus('BUYABLE,DISCOVERABLE', []), 'ativo');
+    assert.equal(normalizarStatus('DISCOVERABLE', [], 'incompleto'), 'pausado', 'incompleto segura o trabalho como pausado');
+    assert.equal(normalizarStatus('qualquer', [], 'excluido'), 'excluido');
+  });
+});

@@ -25,7 +25,7 @@ export function rvCanal(name) {
   if (n.includes('temu')) return 'temu';
   return null;
 }
-export const COM_API = ['mercadolivre', 'shopee', 'magalu']; // ler e alterar anúncio existente (TikTok e Amazon entram quando o Relatório de Vendas tiver)
+export const COM_API = ['mercadolivre', 'shopee', 'magalu', 'tiktokshop', 'amazon']; // ler e alterar anúncio existente
 export const COM_CRIACAO = ['mercadolivre', 'shopee', 'magalu', 'tiktokshop', 'amazon']; // criar anúncio novo, buscar categoria e atributos
 
 async function rv(method, path, body, timeout = 300000) {
@@ -121,8 +121,10 @@ export async function detalheAnuncio(ad) {
   const r = await rv('POST', '/anuncios/detalhe', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal, item_id: ad.ad_code }, 120000);
   const { gravarStatus, naoExiste, normalizarStatus } = await import('./status.js');
   if (!r.ok && naoExiste(r.erro) && ad.id) await gravarStatus(ad.id, 'nao_encontrado');
-  if (r.ok && ad.id) await gravarStatus(ad.id, r.status, r.sub_status);
-  const visivel = r.ok && ['ativo', 'pausado'].includes(normalizarStatus(r.status, r.sub_status));
+  if (r.ok && ad.id) await gravarStatus(ad.id, r.status, r.sub_status, r.situacao);
+  // link que a plataforma devolveu: fica no anúncio quando ele ainda não tem (TikTok e Amazon não têm link montável pelo código)
+  if (r.ok && ad.id && /^https:\/\//.test(r.link || '')) await pool.query(`UPDATE ads SET link=$2 WHERE id=$1 AND coalesce(link,'')=''`, [ad.id, r.link]).catch(() => {});
+  const visivel = r.ok && ['ativo', 'pausado'].includes(normalizarStatus(r.status, r.sub_status, r.situacao));
   if (r.ok) {
     await pool.query(`INSERT INTO platform_listings (company_id, account_id, business_id, channel_id, item_id, sku, title, price, status, photos, photo_urls, has_video, link, data, avaliacao, last_seen, removed_at)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),$16)

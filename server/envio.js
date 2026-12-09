@@ -129,7 +129,7 @@ export async function prepararEnvio(itemId) {
   const dados = { ...(d.envio_partes || {}) };
   if (Array.isArray(dados.fotos)) dados.fotos = dados.fotos.map((f) => (typeof f === 'number' ? `gestao://foto/${f}` : f));
   const previa = await simularAnuncio(it, dados);
-  if (previa?.ok && it.ad_id && previa.status) await gravarStatus(it.ad_id, previa.status, previa.sub_status).then(() => broadcast(it.company_id, { type: 'ads' })).catch(() => {});
+  if (previa?.ok && it.ad_id && previa.status) await gravarStatus(it.ad_id, previa.status, previa.sub_status, previa.situacao).then(() => broadcast(it.company_id, { type: 'ads' })).catch(() => {});
   if (dados.video) previa.mudaria = [...(previa.mudaria || []), { campo: 'Vídeo', de: 'atual', para: 'novo clip' }];
   const { curvaDosItens, curvaDoItemExport } = await import('./agents.js');
   const curva = curvaDoItemExport(await curvaDosItens(it.company_id), it);

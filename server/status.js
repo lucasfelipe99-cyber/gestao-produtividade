@@ -7,10 +7,19 @@ export const BLOQUEADOS = ['excluido', 'nao_encontrado'];
 // anúncio liberado para os agentes e para o envio (sem status lido = liberado)
 export const AD_LIBERADO_SQL = (a = 'a') => `coalesce(${a}.plat_status, '') <> ALL('{${BLOQUEADOS.join(',')}}'::text[])`;
 
-export function normalizarStatus(raw, sub) {
+// situacao: o status já normalizado pelo Relatório de Vendas (todos os canais). Sem ela, lê o status cru de cada plataforma.
+const SITUACAO = { ativo: 'ativo', pausado: 'pausado', em_revisao: 'em_revisao', inativo: 'inativo', excluido: 'excluido', incompleto: 'pausado', rascunho: 'pausado' };
+export function normalizarStatus(raw, sub, situacao) {
+  if (situacao && SITUACAO[String(situacao).toLowerCase()]) return SITUACAO[String(situacao).toLowerCase()];
   const s = String(raw || '').trim().toLowerCase();
   const subs = (Array.isArray(sub) ? sub : sub ? [sub] : []).map((x) => String(x).toLowerCase());
   if (!s) return null;
+  // TikTok Shop e Amazon (status cru)
+  if (s === 'activate') return 'ativo';
+  if (['seller_deactivated', 'draft'].includes(s)) return 'pausado';
+  if (s === 'pending') return 'em_revisao';
+  if (['failed', 'platform_deactivated', 'freeze'].includes(s)) return 'inativo';
+  if (s.split(/[,\s]+/).includes('buyable')) return 'ativo';
   if (subs.includes('deleted') || ['closed', 'deleted', 'seller_delete', 'shopee_delete', 'excluido', 'excluído'].includes(s)) return 'excluido';
   if (['active', 'normal', 'ativo', 'published', 'publicado'].includes(s)) return 'ativo';
   if (['paused', 'unlist', 'pausado'].includes(s)) return 'pausado';
@@ -18,11 +27,14 @@ export function normalizarStatus(raw, sub) {
   if (['inactive', 'banned', 'inativo', 'blocked'].includes(s)) return 'inativo';
   return 'inativo';
 }
-export async function gravarStatus(adId, raw, sub) {
-  const k = raw === 'nao_encontrado' ? 'nao_encontrado' : normalizarStatus(raw, sub);
+export async function gravarStatus(adId, raw, sub, situacao) {
+  const k = raw === 'nao_encontrado' ? 'nao_encontrado' : normalizarStatus(raw, sub, situacao);
   if (!adId || !k) return null;
+  const subs = Array.isArray(sub) ? sub : sub ? [sub] : [];
+  // incompleto/rascunho seguram o trabalho como pausado: o motivo vai junto
+  if (['incompleto', 'rascunho'].includes(String(situacao || '').toLowerCase()) && !subs.length) subs.push(situacao === 'rascunho' ? 'rascunho' : 'informação pendente pedida pela plataforma');
   await pool.query('UPDATE ads SET plat_status=$2, plat_status_raw=$3, plat_status_sub=$4, plat_status_at=now() WHERE id=$1',
-    [adId, k, raw === 'nao_encontrado' ? null : String(raw), JSON.stringify(Array.isArray(sub) ? sub : sub ? [sub] : [])]);
+    [adId, k, raw === 'nao_encontrado' ? null : String(raw), JSON.stringify(subs)]);
   return k;
 }
 // erro da leitura que quer dizer "esse anúncio não existe nesta conta" (e não falha de rede/token)
@@ -36,7 +48,10 @@ export async function statusDaLista(accountId, itens) {
   let fora = 0;
   for (const a of ads) {
     const l = porId.get(norm(a.ad_code));
-    if (l) { if (String(l.status || '') !== String(a.plat_status_raw || '')) await gravarStatus(a.id, l.status, l.sub_status); }
+    if (l) {
+      if (String(l.status || '') !== String(a.plat_status_raw || '') || (l.situacao && normalizarStatus(null, null, l.situacao) !== a.plat_status)) await gravarStatus(a.id, l.status, l.sub_status, l.situacao);
+      if (/^https:\/\//.test(l.link || '')) await pool.query(`UPDATE ads SET link=$2 WHERE id=$1 AND coalesce(link,'')=''`, [a.id, l.link]);
+    }
     else fora++;
   }
   return { fora };
