@@ -118,8 +118,8 @@ const COLS = {
   anuncio: [['Item', (i) => <span className="small"><b>{KIND[i.kind] || i.kind}</b>{i.data?.alerta && <span className="tag danger" style={{ marginLeft: 6 }}>{i.data.alerta}</span>}
     {partesDoItem(i).length > 0 && <div style={{ marginTop: 4, display: 'flex', flexWrap: 'wrap', gap: 4 }}>{partesDoItem(i).map((k) => { const s = i.data?.partes?.[k]?.s; return <span key={k} className={`tag ${s === 'aprovado' ? 'ok' : s === 'reprovado' ? 'danger' : ''}`} title={s ? `${PARTE_NOME[k] || k}: ${s}` : 'aguardando'}>{PARTE_CURTA[k] || k}</span>; })}</div>}</span>],
     ['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Título', (i) => <span className="small">{i.data?.draft?.titulo ? <b>{i.data.draft.titulo}</b> : <span className="muted">{i.title}</span>}</span>]],
-  ficha: [['SKU', (i) => <b className="mono">{i.sku}</b>], ['Item', (i) => <span className="small">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip">{i.ad_title || i.title}</span>],
-    ['Campos', (i) => <span className="small">{i.data?.n_campos_ficha != null ? `${i.data.n_campos_ficha} preenchido(s)` : i.data?.ficha ? `${Object.keys(i.data.ficha).length} preenchido(s)` : '—'}</span>],
+  ficha: [['SKU', (i) => <b className="mono nowrap">{i.sku}</b>], ['Item', (i) => <span className="small nowrap">{KIND[i.kind] || i.kind}</span>], ['Produto', (i) => <span className="small ellip" title={i.ad_title || i.title}>{i.ad_title || i.title}</span>],
+    ['Campos', (i) => <span className="small nowrap">{i.data?.n_campos_ficha != null ? `${i.data.n_campos_ficha} campos` : i.data?.ficha ? `${Object.keys(i.data.ficha).length} campos` : '—'}</span>],
     ['Grok', (i) => { const p = i.data?.parecer_grok; return <span className="small">{!p ? '—' : p.aprovado ? <span style={{ color: 'var(--tx-00854d)' }}>aprovou{p.nota != null ? ` · ${p.nota}` : ''}</span> : <span style={{ color: 'var(--tx-c4273f)' }}>reprovou ({p.n_problemas ?? (p.problemas || []).length})</span>}{(i.data?.n_revisoes ?? (i.data?.revisoes || []).length) > 1 && <span className="muted"> · {i.data?.n_revisoes ?? i.data.revisoes.length} rodadas</span>}</span>; }]],
   foto: [['SKU', (i) => <span className="mono">{i.sku || '—'}</span>], ['Anúncio', (i) => <span className="small">{i.ad_title || i.title}</span>],
     ['Faltam', (i) => <span className="small">{(i.data?.faltam || []).map((x) => x.l).join(', ')}</span>], ['Geradas', (i) => <span className="small">{(i.files || []).length}</span>]],
@@ -160,8 +160,8 @@ function AgentList({ tab, cols, Detail, title }) {
               <tr key={i.id} className="click" onClick={() => setOpen(i.id)}>
                 <td className="small"><b>{i.business_name}</b>{(i.ad_code || i.ad_link) && <div><AdLink i={i} /></div>}</td>
                 {cols.map(([l, fn]) => <td key={l}>{fn(i)}</td>)}
-                <td><Stage s={i.stage} />{['texto', 'anuncio', 'foto', 'clip'].includes(i.tab) && i.tem_ficha === false && !['aprovado', 'no_ar', 'descartado', 'enviado', 'na_fila', 'aplicado'].includes(i.stage) && <div className="small" style={{ color: '#d97706' }} title="Sem a ficha do produto aprovada, nada é gerado para este SKU. A ficha já foi pedida ao agente.">⏳ aguardando a ficha do produto</div>}{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: 'var(--tx-00a35c)' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
-                {view === 'aprovar' && <td className="nowrap" onClick={(e) => e.stopPropagation()}><RetryButton it={i} sm />{' '}{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button> <button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
+                <td>{(view !== 'aprovar' || i.stage !== 'aguardando_aprovacao') && <Stage s={i.stage} />}{['texto', 'anuncio', 'foto', 'clip'].includes(i.tab) && i.tem_ficha === false && !['aprovado', 'no_ar', 'descartado', 'enviado', 'na_fila', 'aplicado'].includes(i.stage) && <div className="small" style={{ color: '#d97706' }} title="Sem a ficha do produto aprovada, nada é gerado para este SKU. A ficha já foi pedida ao agente.">⏳ aguardando a ficha do produto</div>}{i.curva && <div className="small muted" title={i.precisa_aprovar ? 'Curva que passa pela sua aprovação' : 'Curva B- para baixo ou sem curva: aprovação automática'}>curva {i.curva === 'S' ? 'sem curva' : i.curva}{!i.precisa_aprovar && ' · automático'}</div>}{i.data?.auto_aprovado && <div className="small" style={{ color: 'var(--tx-00a35c)' }}>aprovado automaticamente</div>}{i.locked_until && i.locked_until >= new Date().toISOString().slice(0, 10) && <div className="small muted">🔒 até {i.locked_until.split('-').reverse().slice(0, 2).join('/')}</div>}</td>
+                {view === 'aprovar' && <td className="nowrap gc-acoes" onClick={(e) => e.stopPropagation()}><RetryButton it={i} icone />{' '}{tab === 'anuncio' || tab === 'texto' ? <button className="btn sm primary" onClick={() => setOpen(i.id)}>Revisar {i.partes_sit ? `${i.partes_sit.propostas.length - i.partes_sit.aguardando.length}/${i.partes_sit.propostas.length}` : ''}</button> : tab !== 'clip' ? <><button className="btn sm" onClick={() => decide(i.id, false)}>Reprovar</button> <button className="btn sm primary" onClick={() => decide(i.id, true)}>Aprovar</button></> : <button className="btn sm" onClick={() => setOpen(i.id)}>Ver vídeos</button>}</td>}
                 {view === 'feitos' && <td className="small muted">{i.decided_name ? `${i.decided_name} · ${fmtDateTime(i.decided_at)}` : 'Agentes'}</td>}
               </tr>
             ))}</tbody>
@@ -195,7 +195,7 @@ function History({ h }) {
 }
 const PODE_REFAZER = ['texto', 'ficha', 'anuncio', 'foto', 'clip'];
 const NAO_REFAZ = ['aprovado', 'no_ar', 'enviado', 'na_fila', 'aplicado', 'descartado'];
-function RetryButton({ it, onDone, sm }) {
+function RetryButton({ it, onDone, sm, icone }) {
   if (!PODE_REFAZER.includes(it.tab) || NAO_REFAZ.includes(it.stage)) return null;
   const go = async (e) => {
     e?.stopPropagation();
@@ -204,6 +204,7 @@ function RetryButton({ it, onDone, sm }) {
     try { await api(`/agents/items/${it.id}/refazer`, { method: 'POST', body: { motivo } }); emitLocal(); toast('Devolvido ao agente para tentar novamente', 'success'); onDone?.(); }
     catch (er) { toast(er.message, 'error'); }
   };
+  if (icone) return <button className="btn sm gc-refazer" title="Tentar novamente: devolve ao agente para refazer do zero" aria-label="Tentar novamente" onClick={go}>↻</button>;
   return <button className={'btn' + (sm ? ' sm' : '')} title="Devolve ao agente para refazer do zero" onClick={go}>↻ Tentar novamente</button>;
 }
 function DecideBar({ it, onClose, motivoPadrao = '', antes = null }) {
