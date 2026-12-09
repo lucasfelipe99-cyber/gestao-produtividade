@@ -2242,6 +2242,21 @@ registerFaltaSubir(app, { requireTab });
 registerAnunciosNovos(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./status.js').then((m) => setTimeout(() => m.statusInicial().catch((e) => console.error('[status anúncios]', e.message)), 60_000)).catch(() => {});
+// diagnóstico (só leitura): conta de TikTok "Popper" cadastrada dentro da Click Piscinas — o que são os anúncios e as vendas dela
+setTimeout(async () => {
+  try {
+    const accs = (await pool.query(`SELECT m.id, m.name, m.rv_cliente, m.rv_conta, m.rv_canal, m.created_at::date AS criada, b.name AS cliente, c.name AS canal FROM mkt_accounts m JOIN businesses b ON b.id=m.business_id JOIN channels c ON c.id=m.channel_id
+      WHERE c.name ILIKE '%tiktok%' ORDER BY m.id`)).rows;
+    for (const a of accs) {
+      const v = (await pool.query(`SELECT min(day) AS de, max(day) AS ate, count(*)::int AS linhas, round(sum(gross))::int AS fat, count(DISTINCT sku)::int AS skus FROM sales_daily WHERE account_id=$1`, [a.id])).rows[0];
+      const ex = (await pool.query(`SELECT sku, left(title, 60) AS titulo, ad_code FROM ads WHERE account_id=$1 AND NOT archived ORDER BY id LIMIT 8`, [a.id])).rows;
+      const popper = (await pool.query(`SELECT count(DISTINCT lower(a.sku))::int AS n FROM ads a JOIN ads p ON lower(trim(p.sku))=lower(trim(a.sku)) AND p.business_id <> a.business_id
+        JOIN businesses pb ON pb.id=p.business_id AND pb.name ILIKE 'popper%' WHERE a.account_id=$1 AND coalesce(a.sku,'') <> ''`, [a.id])).rows[0].n;
+      const iguais = (await pool.query(`SELECT count(*)::int AS n FROM ads a JOIN ads o ON o.ad_code=a.ad_code AND o.account_id<>a.account_id WHERE a.account_id=$1 AND coalesce(a.ad_code,'') <> ''`, [a.id])).rows[0].n;
+      console.log('[diag-tiktok]', JSON.stringify({ conta_id: a.id, cliente: a.cliente, conta: a.name, criada: a.criada, ligada_rv: !!a.rv_conta, rv_cliente: a.rv_cliente, rv_conta: a.rv_conta, vendas: v, skus_que_tambem_sao_da_popper: popper, codigos_iguais_em_outra_conta: iguais, exemplos: ex }));
+    }
+  } catch (e) { console.error('[diag-tiktok]', e.message); }
+}, 40_000);
 // contas sem leitura há mais de 20h: relê pela API (link, status e cadastro oficiais) e mostra no log quantos ficaram com link
 setTimeout(() => import('./relatorios.js').then((m) => m.lerContasAtrasadas()).catch((e) => console.error('[leitura de recuperação]', e.message)), 90_000);
 // anúncio excluído/inativo: trabalho recusado direto; pausado: espera o gestor liberar (roda mesmo com os agentes desligados)
