@@ -1473,3 +1473,6 @@ html[data-tema='escuro'] { --sel-bg: #1d2f52; --sel-bd: #3d5f99; --sel-tx: #9cc3
 .vt-ped { display: grid; grid-template-columns: minmax(0, 1fr) 150px 170px; gap: 10px; align-items: center; }
 .vt-ped + .vt-ped { margin-top: 6px; }
 .vt-pe { padding-top: 8px; border-top: 1px dashed var(--border); }
+
+.vt-and { font-size: 12px; padding: 2px 9px; border-radius: 999px; font-weight: 500; background: var(--warn-bg); color: var(--warn-tx); }
+.vt-andt { color: var(--warn-tx); }

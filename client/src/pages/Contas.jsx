@@ -781,7 +781,7 @@ function Avaliacoes({ one }) {
           </div></div>
         )}
         <div className="av-ln"><span className="av-lb">Situação</span><div className="av-chips">
-          {[['', 'Todos'], ['espera', 'Esperando você'], ['problema', 'Com problemas'], ['aprovado', 'Tudo aprovado']].map(([k, l]) => <Chip key={k} on={sit === k} onClick={() => setSit(k)}>{l} · {nSit(k)}</Chip>)}
+          {[['', 'Todos'], ['espera', 'Esperando você'], ['andamento', 'Em andamento'], ['resolvido', 'Resolvido']].map(([k, l]) => <Chip key={k} on={sit === k} onClick={() => setSit(k)}>{l} · {nSit(k)}</Chip>)}
         </div></div>
         {!lista.length ? <Empty>{doCli.length ? 'Nenhuma vistoria com esse filtro.' : 'Nenhum anúncio vistoriado ainda.'}</Empty> : <div className="vt-lista">{lista.map((e) => (
           <VistoriaLinha key={e.id} e={e} aberto={aberto.has(e.id)} onAbrir={() => abre(e.id)} decide={decide} undo={isAdmin ? undo : null} />
@@ -791,12 +791,16 @@ function Avaliacoes({ one }) {
   );
 }
 
-// situação de uma vistoria (para os filtros): esperando você, com problemas, tudo aprovado
+// situação de uma vistoria: cada anúncio cai em uma só.
+// Esperando você = pedido aguardando aprovação · Em andamento = pedido aprovado cujo item ainda não ficou ✓, ou item M sem pedido · Resolvido = o resto
+const feito = (e, item) => ['ok', 'na'].includes(e.checks?.[item]?.s);
 const situacaoVistoria = (e) => {
   const ped = e.pedidos || [];
   const espera = ped.some((d) => d.status === 'aguardando');
-  const problema = ped.some((d) => d.status !== 'recusada') || CK_ORDEM.some((k) => e.checks?.[k]?.s === 'm');
-  return { espera, problema, aprovado: ped.length > 0 && !espera };
+  const comAgentes = ped.filter((d) => d.status === 'aprovada' && !feito(e, d.item)).length;
+  const temM = CK_ORDEM.some((k) => e.checks?.[k]?.s === 'm');
+  const andamento = !espera && (comAgentes > 0 || temM);
+  return { espera, andamento, resolvido: !espera && !andamento, comAgentes };
 };
 function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
   const mudou = new Set((e.changes || []).map((c) => c.k));
@@ -805,8 +809,7 @@ function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
   const ok = contam.filter((k) => st(k) === 'ok').length;
   const ped = e.pedidos || [];
   const esperando = ped.filter((d) => d.status === 'aguardando');
-  const aprovados = ped.filter((d) => d.status === 'aprovada').length;
-  const recusados = ped.filter((d) => d.status === 'recusada').length;
+  const sit = situacaoVistoria(e);
   const problemas = CK_ORDEM.filter((k) => st(k) === 'm' || (!st(k) && ped.some((d) => d.item === k)));
   const semPedido = CK_ORDEM.filter((k) => !st(k) && !ped.some((d) => d.item === k));
   const extras = ped.filter((d) => !problemas.includes(d.item));
@@ -815,7 +818,8 @@ function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
       <span className="vt-txt">{d.o_que_melhorar}{d.prioridade === 'alta' && <span className="tag danger" style={{ marginLeft: 6 }}>Alta</span>}</span>
       <span className="muted small nowrap">{d.destino_nome}</span>
       <span className="nowrap" style={{ textAlign: 'right' }}>{d.status === 'aguardando' ? <><button className="btn sm" onClick={() => decide([d.id], false)}>Recusar</button> <button className="btn sm primary" onClick={() => decide([d.id], true)}>Aprovar</button></>
-        : <span className={'small ' + (d.status === 'aprovada' ? 'vt-okt' : 'muted')}>{DS_ST[d.status]?.[0] || d.status}</span>}</span>
+        : d.status === 'aprovada' ? (feito(e, d.item) ? <span className="small vt-okt">Feito ✓</span> : <span className="small vt-andt">Aprovado · com o agente</span>)
+          : <span className="small muted">{DS_ST[d.status]?.[0] || d.status}</span>}</span>
     </div>
   );
   return (
@@ -830,8 +834,8 @@ function VistoriaLinha({ e, aberto, onAbrir, decide, undo }) {
         <div className="vt-dir">
           <div className="vt-bar" title={`${ok} de ${contam.length} itens do checklist ok`}>{CK_ORDEM.map((k) => <i key={k} className={st(k) || 'pend'} title={`${CK_LABEL[k]}: ${st(k) === 'ok' ? 'ok' : st(k) === 'm' ? 'precisa melhorar' : st(k) === 'na' ? 'não se aplica' : 'pendente'}${mudou.has(k) ? ' (marcado nesta vistoria)' : ''}`} />)}<b>{ok}/{contam.length}</b></div>
           {esperando.length > 0 ? <div className="vt-res"><span className="vt-espera">{esperando.length} esperando você</span>{esperando.length > 1 && <button className="btn sm" onClick={(x) => { x.stopPropagation(); decide(esperando.map((d) => d.id), true); }}>Aprovar todos</button>}</div>
-            : ped.length ? <div className="vt-res"><span className="vt-ok">{plural(aprovados, 'pedido aprovado', 'pedidos aprovados')}{recusados ? ` · ${recusados} recusado${recusados > 1 ? 's' : ''}` : ''}</span></div>
-              : <div className="vt-res small muted">Sem pedidos</div>}
+            : sit.andamento ? <div className="vt-res"><span className="vt-and">{sit.comAgentes ? `${sit.comAgentes} com os agentes` : 'Em andamento'}</span></div>
+              : <div className="vt-res"><span className="vt-ok">Resolvido</span></div>}
         </div>
       </div>
       {aberto && (
