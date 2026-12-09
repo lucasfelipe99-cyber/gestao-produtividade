@@ -9,7 +9,7 @@ import { useApp } from '../App.jsx';
 import { FichaValor } from './Ads.jsx';
 
 // ordem de trabalho dos agentes
-export const AGENTS = [['avaliar', '1 · Avaliar anúncios'], ['ficha', '2 · Ficha técnica do produto'], ['texto', '3 · Título e descrição'], ['fotos', '4 · Fotos'], ['clips', '5 · Clips'], ['anuncios', '6 · Criar anúncio e envios'], ['promocoes', '7 · Promoções e cupons'], ['ads', '8 · Ads'], ['funil', '9 · Pesquisa + Funil']];
+export const AGENTS = [['avaliar', '1 · Avaliar anúncios'], ['ficha', '2 · Ficha técnica do produto'], ['texto', '3 · Título e descrição'], ['fotos', '4 · Fotos'], ['clips', '5 · Clips'], ['anuncios', '6 · Criar anúncio e envios'], ['novos', '6.1 · Anúncios novos'], ['promocoes', '7 · Promoções e cupons'], ['ads', '8 · Ads'], ['funil', '9 · Pesquisa + Funil']];
 const pct = (v) => (v == null || !isFinite(v) ? '—' : `${(v * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`);
 const brl = (v) => (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
 const WAIT = ['aguardando_aprovacao', 'aprovar_capa', 'aprovar_fotos', 'liberar_pausado'];
@@ -58,6 +58,7 @@ export default function Contas() {
         {aba === 'avaliar' && <Avaliacoes one={one} />}
         {aba === 'texto' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer o título, a descrição e a <b>ficha técnica da plataforma</b> de cada anúncio (a partir da ficha do produto), avalia o que o Claude entregou e, se achar erro, pede a correção. Só chega para você o que ele já conferiu, com a nota. Só é gerado para SKU que já tem a ficha do produto aprovada.</div><AgentList tab="texto" cols={COLS.anuncio} Detail={AnuncioDetail} /></>}
         {aba === 'ficha' && <><div className="gc-rules small">O agente (<b>Grok</b>) aciona o <b>Claude</b> para fazer a ficha, avalia como analista o que o Claude entregou e, se achar erro, pede a correção ao Claude. Só quando estiver certa ela chega para você, com a nota e o parecer do Grok.</div><AgentList tab="ficha" cols={COLS.ficha} Detail={FichaDetail} /></>}
+        {aba === 'novos' && <AnunciosNovos one={one} />}
         {aba === 'anuncios' && <><Envios one={one} /><AgentList tab="anuncio" cols={COLS.anuncio} Detail={AnuncioDetail} title="Anúncios novos (o agente monta, o sistema sobe)" /></>}
         {aba === 'promocoes' && <TabPromo one={one} />}
         {aba === 'ads' && <TabAds one={one} />}
@@ -1104,7 +1105,7 @@ function PedirAvaliacao({ one }) {
 
 const PRIO = { alta: ['Alta', 'danger'], media: ['Média', ''], baixa: ['Baixa', ''] };
 
-const ABA_FUNC = { avaliar: 'avaliacao', ficha: 'ficha', texto: 'texto', anuncios: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
+const ABA_FUNC = { avaliar: 'avaliacao', ficha: 'ficha', texto: 'texto', anuncios: 'anuncios', novos: 'anuncios', promocoes: 'promocoes', ads: 'ads', fotos: 'fotos', clips: 'clips', funil: 'funil' };
 export function GuiaModal({ func, onClose }) {
   const { isAdmin } = useApp();
   const { data } = useData(`/agent-guides/${func}`);
@@ -1339,5 +1340,162 @@ function FilaAoVivo({ one, canal }) {
         </div>
       ))}
     </div>
+  );
+}
+
+// ---------- Anúncios novos: do trabalho do agente 6 até a criação pela API (cinco canais) ----------
+const CANAL_NOME = { mercadolivre: 'Mercado Livre', shopee: 'Shopee', magalu: 'Magalu', tiktokshop: 'TikTok Shop', amazon: 'Amazon' };
+function etapaNovo(r) {
+  if (r.tab === 'anuncio') return r.stage === 'aguardando_aprovacao' ? 'aprovar' : r.stage === 'liberar_pausado' ? 'aprovar' : 'agente';
+  if (r.stage === 'enviado') return 'criados';
+  if (r.stage === 'falhou' || r.falha) return 'falhou';
+  if (r.stage === 'recusado_envio' || r.stage === 'substituido') return 'fora';
+  if (r.aprovado_envio) return 'criando';
+  if (r.previa?.manual) return 'manual';
+  if (!r.previa) return 'previa';
+  return r.previa.ok ? 'pronto' : 'erro';
+}
+const ETAPAS_NOVO = [['agente', 'Agente montando'], ['aprovar', 'Aprovar textos e preço'], ['erro', 'Prévia com erro'], ['pronto', 'Pronto para criar'], ['criando', 'Criando'], ['manual', 'Subir na mão'], ['criados', 'Criados'], ['falhou', 'Falhou']];
+function AnunciosNovos({ one }) {
+  const { data } = useData('/anuncios-novos', [], { live: ['gc', 'ads'] });
+  const [et, setEt] = useState('');
+  const [abre, setAbre] = useState(null);
+  if (!data) return <Loading />;
+  const lista = data.filter((r) => r.business_id === one.id).map((r) => ({ ...r, etapa: etapaNovo(r) })).filter((r) => r.etapa !== 'fora');
+  const n = (k) => lista.filter((r) => r.etapa === k).length;
+  const vis = lista.filter((r) => !et || r.etapa === et);
+  const destino = (r) => { const nv = r.novo || {}; const dup = r.duplicar || {}; return `${r.canal || dup.marketplace || ''}${nv.conta || dup.conta ? ` · ${nv.conta || dup.conta}` : ''}`; };
+  return (
+    <div>
+      <div className="gc-rules small">Todo anúncio que ainda não existe na plataforma: <b>duplicar</b> de outro canal, <b>falta neste canal</b> e <b>criar do zero</b>. O agente 6 monta título, descrição, categoria e ficha do canal; você aprova os textos e o <b>preço</b>; a <b>prévia oficial</b> da plataforma diz o que ela recusaria; com a prévia ok, <b>Aprovar e criar</b> publica pela API (Mercado Livre entra <b>pausado</b>). Com a subida desligada em Configurações, só roda a prévia.</div>
+      <div className="av-chips" style={{ margin: '10px 0' }}>
+        <Chip on={!et} onClick={() => setEt('')}>Todos · {lista.length}</Chip>
+        {ETAPAS_NOVO.filter(([k]) => n(k) || et === k).map(([k, l]) => <Chip key={k} on={et === k} onClick={() => setEt(k)}>{l} · {n(k)}</Chip>)}
+      </div>
+      {!vis.length ? <Empty>Nenhum anúncio novo {et ? 'nesta etapa' : 'para este cliente'}. Eles entram por Anúncios → Falta subir (Duplicar) ou pela varredura.</Empty> : (
+        <div className="card table-wrap">
+          <table className="simple gc-q">
+            <thead><tr><th>SKU</th><th>Produto</th><th>Destino</th><th>Origem</th><th>Situação</th><th /></tr></thead>
+            <tbody>{vis.map((r) => (
+              <tr key={r.id} className="click" onClick={() => setAbre(r)}>
+                <td><b className="mono nowrap">{r.sku || '—'}</b></td>
+                <td><span className="small ellip" title={r.novo?.titulo || r.title}>{r.novo?.titulo || r.title}</span></td>
+                <td className="small nowrap">{destino(r)}</td>
+                <td className="small">{r.duplicar ? `duplicar de ${r.duplicar.base?.marketplace || ''}` : KIND[r.kind] || (r.tab === 'envio' ? 'envio' : r.kind)}</td>
+                <td className="small">
+                  <span className={'gc-st ' + ({ agente: 'orange', aprovar: 'purple', erro: 'red', pronto: 'blue', criando: 'orange', manual: 'gray', criados: 'green', falhou: 'red', previa: 'gray' }[r.etapa] || 'gray')}>{(ETAPAS_NOVO.find(([k]) => k === r.etapa) || [0, 'Prévia rodando'])[1]}</span>
+                  {r.etapa === 'erro' && r.previa?.erro && <div className="muted ellip" style={{ maxWidth: 320 }} title={r.previa.erro}>{r.previa.erro}</div>}
+                  {r.etapa === 'criados' && r.envio?.item_id && <div className="muted">{r.envio.link ? <a href={r.envio.link} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>{r.envio.item_id}</a> : r.envio.item_id}{r.envio.status ? ` · ${r.envio.status}` : ''}{r.manual ? ' · subido na mão' : ''}</div>}
+                  {r.etapa === 'falhou' && <div className="muted ellip" style={{ maxWidth: 320 }} title={r.erro_envio}>{r.erro_envio}</div>}
+                </td>
+                <td className="small" style={{ textAlign: 'right' }}><button className="btn sm">Abrir</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      {abre && (abre.tab === 'anuncio' ? <ItemAnuncioNovo id={abre.id} onClose={() => setAbre(null)} /> : <NovoDetalhe id={abre.id} onClose={() => setAbre(null)} />)}
+    </div>
+  );
+}
+function ItemAnuncioNovo({ id, onClose }) {
+  const { data } = useData(`/agents/items/${id}`, [id], { live: ['gc'] });
+  if (!data) return null;
+  return <AnuncioDetail it={data} onClose={onClose} />;
+}
+const DADOS_NOVO = [['sku', 'SKU'], ['marca', 'Marca'], ['gtin', 'EAN / GTIN'], ['condicao', 'Condição', ['novo', 'usado']], ['preco', 'Preço (R$)'], ['estoque', 'Estoque'],
+  ['peso', 'Peso da embalagem (g)'], ['comprimento', 'Comprimento (cm)'], ['largura', 'Largura (cm)'], ['altura', 'Altura (cm)'], ['garantia', 'Garantia (ex.: 90 dias)']];
+const DADOS_CANAL = { mercadolivre: [['tipo_anuncio', 'Tipo de anúncio', ['classico', 'premium', 'gold_special', 'gold_pro']], ['frete_gratis', 'Frete grátis', 'bool']], magalu: [['ncm', 'NCM (8 dígitos)'], ['origem', 'Origem', ['nacional', 'importado']]] };
+function NovoDetalhe({ id, onClose }) {
+  const { data: it } = useData(`/anuncios-novos/${id}`, [id], { live: ['gc'] });
+  const [ed, setEd] = useState(null);
+  const [busca, setBusca] = useState('');
+  const [sug, setSug] = useState(null);
+  const [atr, setAtr] = useState(null);
+  const [fv, setFv] = useState({});
+  const [rodando, setRodando] = useState(false);
+  const [pacote, setPacote] = useState(false);
+  if (!it) return null;
+  const n = it.data?.envio_partes?.anuncio_novo || {};
+  const p = it.data?.previa;
+  const canal = it.canal_api;
+  const v = { ...n, ...(ed || {}) };
+  const campos = [...DADOS_NOVO, ...(DADOS_CANAL[canal] || [])];
+  const esperando = it.stage === 'na_fila' && !it.data?.aprovado_envio;
+  const salvar = async (extra = {}) => {
+    setRodando(true);
+    try { const r = await api(`/anuncios-novos/${id}/dados`, { method: 'POST', body: { campos: { ...(ed || {}), ...extra } } }); setEd(null); emitLocal(); toast(r.mudou ? `Salvo. Prévia: ${r.previa?.ok ? 'pode criar' : 'ainda com erro'}` : 'Nada mudou', r.previa?.ok === false ? 'error' : 'success'); }
+    catch (e) { toast(e.message, 'error'); } finally { setRodando(false); }
+  };
+  const previa = async () => { setRodando(true); try { await api(`/agents/envios/${id}/previa`, { method: 'POST' }); emitLocal(); } catch (e) { toast(e.message, 'error'); } finally { setRodando(false); } };
+  const buscar = async () => { try { setSug(await api(`/anuncios-novos/${id}/categorias`, { method: 'POST', body: { texto: busca } })); } catch (e) { toast(e.message, 'error'); } };
+  const carregarAtr = async (catId) => {
+    try {
+      const r = await api(`/anuncios-novos/${id}/atributos`, { method: 'POST', body: { categoria_id: catId } });
+      setAtr(r);
+      const atual = Array.isArray(n.ficha) ? n.ficha : [];
+      const ini = {}; for (const a of r.atributos || []) { const x = atual.find((y) => String(y.id) === String(a.id) || (y.nome && a.nome && y.nome.toLowerCase() === a.nome.toLowerCase())); if (x) ini[a.id] = x.valor; }
+      setFv(ini);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const salvarFicha = () => salvar({ ficha: (atr?.atributos || []).filter((a) => String(fv[a.id] ?? '').trim()).map((a) => ({ id: a.id, nome: a.nome, valor: String(fv[a.id]).trim() })) });
+  const aprovar = async () => {
+    if (!confirm(`Criar este anúncio em ${CANAL_NOME[canal] || canal} (${it.conta?.nome || ''})?${canal === 'mercadolivre' ? '\nEle entra PAUSADO.' : ''}\nCom a subida desligada em Configurações, só roda a prévia.`)) return;
+    try { await api(`/agents/envios/${id}/aprovar`, { method: 'POST' }); emitLocal(); toast('Aprovado: entrou na fila de criação', 'success'); onClose(); } catch (e) { toast(e.message, 'error'); }
+  };
+  const recusar = async () => { const m = window.prompt('Por que recusar? (nada é criado)', ''); if (m === null) return; try { await api(`/agents/envios/${id}/recusar`, { method: 'POST', body: { motivo: m } }); emitLocal(); onClose(); } catch (e) { toast(e.message, 'error'); } };
+  const obrigVazios = (atr?.atributos || []).filter((a) => a.obrigatorio && !String(fv[a.id] ?? '').trim());
+  return (
+    <Modal title={`Anúncio novo · ${n.sku || it.sku || ''} → ${CANAL_NOME[canal] || it.conta?.canal || ''}${it.conta ? ` · ${it.conta.nome}` : ''}`} wide onClose={onClose}
+      footer={<><span className="small muted">{it.data?.completado_da_ficha?.length ? `Da ficha do produto: ${it.data.completado_da_ficha.join(', ')}` : ''}</span><span className="grow" />
+        {esperando && <button className="btn" onClick={recusar}>Recusar</button>}
+        {esperando && <button className="btn" onClick={() => setPacote(true)}>Ver pacote / subir na mão</button>}
+        {esperando && !p?.manual && <button className="btn primary" disabled={!p?.ok || rodando} title={p?.ok ? '' : 'A prévia da plataforma ainda não deixa criar'} onClick={aprovar}>Aprovar e criar</button>}</>}>
+      {it.aviso_conta && <div className="av-alerta" style={{ marginBottom: 10 }}><b>Atenção</b><span className="grow">{it.aviso_conta}</span></div>}
+      <div className="nv-previa" data-ok={p?.ok ? '1' : '0'}>
+        <div className="row" style={{ alignItems: 'center', gap: 8 }}>
+          <b className="grow">{!p ? 'Prévia ainda não rodou' : p.manual ? 'Este canal sobe na mão' : p.ok ? `Prévia ok: ${CANAL_NOME[p.canal] || p.canal} aceitaria` : 'A plataforma recusaria'}</b>
+          {esperando && <button className="btn sm" disabled={rodando} onClick={previa}>{rodando ? 'Rodando…' : 'Rodar prévia de novo'}</button>}
+        </div>
+        {p?.erro && !p.ok && <div className="small" style={{ marginTop: 4 }}>{p.erro}</div>}
+        {(p?.erros || []).length > 0 && <ul className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>{p.erros.map((x, k) => <li key={k}>{x}</li>)}</ul>}
+        {(p?.avisos || []).length > 0 && <ul className="small muted" style={{ margin: '6px 0 0', paddingLeft: 18 }}>{p.avisos.map((x, k) => <li key={k}>{x}</li>)}</ul>}
+        {it.data?.envio?.item_id && <div className="small" style={{ marginTop: 6 }}>Criado: <b>{it.data.envio.link ? <a href={it.data.envio.link} target="_blank" rel="noreferrer">{it.data.envio.item_id}</a> : it.data.envio.item_id}</b>{it.data.envio.status ? ` · ${it.data.envio.status}` : ''}</div>}
+      </div>
+
+      <div className="fc-grupo">Dados do produto {esperando && ed && <span style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 400 }}> · <button className="link small" disabled={rodando} onClick={() => salvar()}>salvar e rodar a prévia</button> · <button className="link small" onClick={() => setEd(null)}>descartar</button></span>}</div>
+      <div className="nv-grid">{campos.map(([k, l, op]) => (
+        <label key={k} className="nv-campo"><span>{l}</span>
+          {op === 'bool' ? <input type="checkbox" disabled={!esperando} checked={!!v[k]} onChange={(e) => setEd({ ...(ed || {}), [k]: e.target.checked })} />
+            : Array.isArray(op) ? <select disabled={!esperando} value={v[k] ?? ''} onChange={(e) => setEd({ ...(ed || {}), [k]: e.target.value })}><option value="">—</option>{op.map((o) => <option key={o}>{o}</option>)}</select>
+              : <input disabled={!esperando} value={v[k] ?? ''} onChange={(e) => setEd({ ...(ed || {}), [k]: e.target.value })} />}
+        </label>
+      ))}</div>
+
+      <div className="fc-grupo">Categoria em {CANAL_NOME[canal] || 'destino'}</div>
+      <div className="small"><b>{n.categoria?.id ? `${n.categoria.id}${n.categoria.nome ? ` · ${n.categoria.nome}` : ''}` : 'sem categoria do canal'}</b>{n.categoria?.caminho && <span className="muted"> · {n.categoria.caminho}</span>}</div>
+      {esperando && !it.sem_api && <div className="row gap-s" style={{ marginTop: 6 }}><input placeholder="Buscar categoria (ex.: lança confete)" value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && buscar()} style={{ width: 300 }} /><button className="btn sm" onClick={buscar}>Buscar</button>{n.categoria?.id && <button className="btn sm" onClick={() => carregarAtr(n.categoria.id)}>Ficha desta categoria</button>}</div>}
+      {sug && <div className="nv-sug">{(sug.sugestoes || []).length ? sug.sugestoes.map((c) => (
+        <button key={c.id} className="nv-sug-i" onClick={async () => { await salvar({ categoria: { id: c.id, nome: c.nome, caminho: c.caminho } }); setSug(null); carregarAtr(c.id); }}><b>{c.id} · {c.nome}</b><span className="muted">{c.caminho}</span></button>
+      )) : <span className="small muted">Nenhuma categoria com esse termo. Tente outra palavra.</span>}</div>}
+
+      {atr && (<>
+        <div className="fc-grupo">Ficha de {atr.categoria?.nome || 'categoria'} ({(atr.atributos || []).filter((a) => a.obrigatorio).length} obrigatórios){obrigVazios.length > 0 && <span className="fc-selo" style={{ marginLeft: 6 }}>{obrigVazios.length} obrigatório(s) vazio(s)</span>}</div>
+        <div className="nv-grid">{(atr.atributos || []).slice(0, 80).map((a) => (
+          <label key={a.id} className={'nv-campo' + (a.obrigatorio ? ' obr' : '')}><span>{a.nome}{a.obrigatorio ? ' *' : ''}{a.unidades ? ` (${a.unidades.join('/')})` : ''}</span>
+            {a.lista_fechada && a.valores_aceitos ? <select value={fv[a.id] ?? ''} onChange={(e) => setFv({ ...fv, [a.id]: e.target.value })}><option value="">—</option>{a.valores_aceitos.map((o) => <option key={o}>{o}</option>)}</select>
+              : <input list={a.valores_aceitos ? `va-${a.id}` : undefined} value={fv[a.id] ?? ''} onChange={(e) => setFv({ ...fv, [a.id]: e.target.value })} />}
+            {a.valores_aceitos && !a.lista_fechada && <datalist id={`va-${a.id}`}>{a.valores_aceitos.slice(0, 200).map((o) => <option key={o} value={o} />)}</datalist>}
+          </label>
+        ))}</div>
+        {esperando && <div style={{ marginTop: 8 }}><button className="btn sm primary" disabled={rodando} onClick={salvarFicha}>Salvar ficha e rodar a prévia</button></div>}
+      </>)}
+
+      <div className="fc-grupo">Textos aprovados</div>
+      <div className="small"><b>{n.titulo}</b> <span className="muted">({String(n.titulo || '').length} caracteres)</span></div>
+      {n.descricao && <div className="small muted" style={{ whiteSpace: 'pre-wrap', maxHeight: 140, overflow: 'auto', marginTop: 4 }}>{n.descricao}</div>}
+      <div className="small" style={{ marginTop: 6 }}>{(n.fotos || []).length} foto(s) · ficha com {Array.isArray(n.ficha) ? n.ficha.length : 0} atributo(s)</div>
+      {pacote && <PacoteManual i={{ id, channel_name: it.conta?.canal, sku: it.sku }} onClose={() => setPacote(false)} recusar={() => recusar()} />}
+    </Modal>
   );
 }

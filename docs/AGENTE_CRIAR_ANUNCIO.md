@@ -33,6 +33,22 @@ O gestor escolheu um **anúncio base** (em outro marketplace ou outra conta) e q
 
 Não mande `preco`: o gestor define na aprovação. Não mande fotos: o sistema usa as fotos aprovadas do anúncio base.
 
+### Categoria e ficha do CANAL DE DESTINO (obrigatório no anúncio novo)
+Anúncio copiado de outro canal **não reaproveita** categoria nem ids de atributo. Para cada anúncio novo:
+1. `POST /categorias/buscar` `{ "item_id": <id>, "cliente_id": <id>, "texto": "lança confete 30cm" }` → escolha uma das
+   `sugestoes` (sempre categoria folha). Mande em `draft.categoria` como `{ "id": "MLB277781", "nome": "Lança Confetes" }`.
+2. `POST /categorias/atributos` `{ "item_id": <id>, "cliente_id": <id>, "categoria_id": "MLB277781" }` → monte
+   `draft.ficha` com **o `id` de cada atributo** e o valor tirado da ficha do produto:
+   `[{ "id": "BRAND", "nome": "Marca", "valor": "Popper" }]`.
+   - `obrigatorio: true` tem que ir preenchido (se a ficha do produto não tem o dado, diga no `resumo`).
+   - `lista_fechada: true` → só vale um dos `valores_aceitos`, exatamente como está escrito.
+   - `unidades` → o valor vai com a unidade (`"30 cm"`).
+3. Respeite `limites.titulo_max` (ML 60, Shopee até 120, Magalu 100) e `limites.fotos_max`.
+
+Marca, EAN, peso, medidas, garantia, estoque, frete, tipo de anúncio e condição **o sistema completa sozinho** com a
+ficha do produto e o anúncio base; o gestor corrige o que faltar na aba **Agentes → Anúncios novos** e roda a
+**prévia oficial** da plataforma antes de criar.
+
 ### `criar` / `lacuna` / `oportunidade` — anúncio do zero
 Monte título, descrição, ficha técnica da plataforma, categoria e variações a partir da ficha do produto e do padrão.
 
@@ -48,6 +64,7 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`, cabeçalho `A
 | `GET /clientes` · `GET /fila?cliente=ID` | o trabalho, um cliente de cada vez |
 | `GET /anuncios/:anuncio_id/plataforma` | o anúncio base ao vivo (no `duplicar`, `data.duplicar.base.ad_id`) |
 | `GET /ficha?cliente_id=&sku=` | a ficha do produto aprovada |
+| `POST /categorias/buscar` · `POST /categorias/atributos` | categoria e atributos do canal de destino (com `item_id`) |
 | `POST /claude` | aciona o Claude para escrever |
 | `POST /itens/:id/resultado` | entrega |
 | `POST /itens/:id/descartar` | quando não dá para fazer (com o motivo) |
@@ -73,4 +90,6 @@ Endereço: `https://gestao-produtividade.onrender.com/api/agente`, cabeçalho `A
 
 - O gestor aprova **cada parte separadamente** (título, descrição, ficha, categoria) e, no `duplicar`, define o **preço**. Parte reprovada volta só ela, com o motivo, em `motivo_reprova`.
 - Com tudo aprovado, vira um **envio** com o pacote completo: texto, ficha, preço, estoque, frete e fotos na ordem.
-- Enquanto a criação de anúncio pela API não existe, a equipe sobe o pacote na mão e marca "Subi na mão". Na leitura seguinte da plataforma, o anúncio novo entra no catálogo e sai da lista "Falta subir".
+- O sistema roda a **prévia oficial** da plataforma (Mercado Livre, Shopee, Magalu, TikTok Shop e Amazon) e mostra ao
+  gestor o que ela recusaria. Com a prévia ok, o gestor aprova e o sistema **cria pela API** (Mercado Livre entra pausado).
+  O código do anúncio criado entra no catálogo e o SKU sai de "Falta subir". Canal sem criação pela API: sobe na mão.

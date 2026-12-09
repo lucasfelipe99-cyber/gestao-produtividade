@@ -92,12 +92,12 @@ export async function faltaSubir(u, { ocultos = false } = {}) {
 
 // monta o rascunho a partir do anúncio base: ficha, descrição, fotos aprovadas (Drive) ou as da plataforma, estoque e frete
 async function rascunhoDoBase(base) {
-  const out = { titulo: base.title, descricao: null, ficha: null, categoria: null, estoque: null, frete_gratis: null, logistica: null, preco_base: null, fotos: [], aviso: null };
+  const out = { titulo: base.title, descricao: null, ficha: null, categoria: null, estoque: null, frete_gratis: null, logistica: null, preco_base: null, tipo: null, condicao: null, fotos: [], aviso: null };
   try {
     const { detalheAnuncio } = await import('./relatorios.js');
     const d = await detalheAnuncio(base);
     if (d?.ok) Object.assign(out, { titulo: d.titulo || base.title, descricao: d.descricao || null, ficha: d.ficha || null, categoria: d.categoria || null,
-      estoque: d.estoque ?? null, frete_gratis: d.frete_gratis ?? null, logistica: d.logistica || null, preco_base: d.preco ?? null,
+      estoque: d.estoque ?? null, frete_gratis: d.frete_gratis ?? null, logistica: d.logistica || null, preco_base: d.preco ?? null, tipo: d.tipo || null, condicao: d.condicao || null,
       fotos: (d.fotos || []).map((f) => (typeof f === 'string' ? f : f?.url)).filter(Boolean) });
     else out.aviso = d?.erro || 'Não consegui ler o anúncio base na plataforma';
   } catch (e) { out.aviso = e.message; }
@@ -155,7 +155,7 @@ export function registerFaltaSubir(app, { requireTab }) {
       duplicar: { conta_id: String(conta.id), conta: conta.name, marketplace: conta.canal, sku_norm: s, por: u.name, em: new Date().toISOString(),
         base: { ad_id: base.id, ad_code: base.ad_code, conta: base.conta, marketplace: base.canal, titulo: base.title, link: base.link } },
       base: { titulo: r.titulo, descricao: r.descricao, ficha: r.ficha, categoria: r.categoria, preco_base: r.preco_base },
-      envio_extra: { estoque: r.estoque, frete_gratis: r.frete_gratis, logistica: r.logistica, fotos: r.fotos },
+      envio_extra: { estoque: r.estoque, frete_gratis: r.frete_gratis, logistica: r.logistica, fotos: r.fotos, ...(r.tipo ? { tipo_anuncio: r.tipo } : {}), ...(r.condicao ? { condicao: r.condicao === 'used' ? 'usado' : 'novo' } : {}) },
       faltam: [{ k: 'titulo', l: 'Título' }, { k: 'descricao', l: 'Descrição' }, { k: 'ficha', l: 'Ficha técnica da plataforma' }, { k: 'categoria', l: 'Categoria' }],
       ...(r.aviso ? { alerta: `Anúncio base: ${r.aviso}` } : {}),
     };

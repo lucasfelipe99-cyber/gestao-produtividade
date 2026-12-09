@@ -226,6 +226,29 @@ export function registerAgentApi(app) {
     }
     res.json(out);
   }));
+  // categoria e atributos do CANAL DE DESTINO de um anúncio novo (Relatório de Vendas, cinco canais) — para montar a categoria e a ficha da plataforma
+  const itemNovo = async (req) => {
+    const id = parseInt(req.body?.item_id, 10);
+    const it = id ? await one('SELECT * FROM gc_items WHERE id=$1 AND company_id=$2', [id, req.agent.company_id]) : null;
+    if (!it || !req.agent.tabs.includes(it.tab)) throw new HttpError(404, 'item_id não encontrado para esta função');
+    const c = parseInt(req.body?.cliente_id, 10);
+    if (c && Number(it.business_id) !== c) throw new HttpError(409, `cliente_id ${c} não é o cliente do item ${id}. Nada foi feito: confira se não misturou clientes.`);
+    const { contaDoNovo } = await import('./relatorios.js');
+    const conta = await contaDoNovo(it, it.data?.envio_partes?.anuncio_novo || {});
+    if (conta.erro) throw new HttpError(409, conta.erro);
+    return { it, conta };
+  };
+  app.post(`${r}/categorias/buscar`, wrap(async (req, res) => {
+    const { it, conta } = await itemNovo(req);
+    const { buscarCategorias } = await import('./relatorios.js');
+    res.json({ ...(await buscarCategorias(conta.acc, conta.canal, req.body?.texto || it.title, req.body?.titulo)), conta: conta.acc.name });
+  }));
+  app.post(`${r}/categorias/atributos`, wrap(async (req, res) => {
+    const { conta } = await itemNovo(req);
+    if (!req.body?.categoria_id) throw new HttpError(400, 'Informe categoria_id (o id que veio em /categorias/buscar)');
+    const { atributosCategoria } = await import('./relatorios.js');
+    res.json(await atributosCategoria(conta.acc, conta.canal, req.body.categoria_id));
+  }));
   // o padrão iComm de anúncio de alta performance (base de todos os agentes)
   app.get(`${r}/padrao`, wrap(async (req, res) => {
     const g = await guiaDoAgente(req.agent.company_id, 'padrao');

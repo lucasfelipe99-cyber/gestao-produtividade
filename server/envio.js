@@ -4,7 +4,7 @@
 // Regra dos 7 dias: depois de uma alteração, o anúncio fica 7 dias sem nova alteração (para medir o efeito); o que chegar nesse
 // período espera na fila e sai no primeiro envio depois da trava.
 import { pool, broadcast } from './db.js';
-import { simulateItem, simularAnuncio, enviarAnuncioDeVerdade, detalheAnuncio } from './relatorios.js';
+import { simulateItem, simularAnuncio, enviarAnuncioDeVerdade, detalheAnuncio, simularCriacao, criarAnuncioDeVerdade } from './relatorios.js';
 import { gravarStatus, BLOQUEADOS, AD_LIBERADO_SQL } from './status.js';
 import { precisaAprovar, curvaLabel } from './curva.js';
 import { settings } from './gestao.js';
@@ -14,6 +14,67 @@ const hist = (who, what) => JSON.stringify([{ at: new Date().toISOString(), by: 
 const hoje = () => new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' })).toISOString().slice(0, 10);
 const maisDias = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 export const NOME_PARTE = { titulo: 'Título', descricao: 'Descrição', fotos: 'Fotos', video: 'Vídeo', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações', anuncio_novo: 'Anúncio novo' };
+
+// anúncio criado: o código entra no catálogo (na linha planejada do SKU naquela conta, ou numa linha nova) e sai do "Falta subir"
+const STATUS_CRIADO = (s) => (/pause/i.test(s || '') ? 'pausado' : /active|ativo|normal/i.test(s || '') ? 'ativo' : /an[áa]lise|review|process|accepted/i.test(s || '') ? 'em_revisao' : null);
+export async function vincularAnuncioCriado(it, r) {
+  const conta = r.conta_id ? (await Q('SELECT * FROM mkt_accounts WHERE id=$1', [r.conta_id]))[0] : null;
+  if (!conta || !r.item_id) return null;
+  const st = STATUS_CRIADO(r.status);
+  const titulo = it.data?.envio_partes?.anuncio_novo?.titulo || it.title || it.sku;
+  const plan = (await Q(`SELECT id FROM ads WHERE account_id=$1 AND NOT archived AND lower(replace(coalesce(sku,''),' ',''))=lower(replace(coalesce($2,''),' ',''))
+    AND (coalesce(ad_code,'') = '' OR ad_code ~ '\\s') ORDER BY id LIMIT 1`, [conta.id, it.sku]))[0];
+  let id;
+  if (plan) {
+    id = plan.id;
+    await pool.query(`UPDATE ads SET ad_code=$2, link=coalesce($3, link), title=coalesce(nullif(title,''), $4), plat_status=coalesce($5, plat_status), plat_status_at=now(), updated_at=now() WHERE id=$1`, [id, String(r.item_id), r.link || null, titulo, st]);
+  } else {
+    id = (await Q(`INSERT INTO ads (company_id, business_id, channel_id, account_id, ad_code, link, sku, title, plat_status, plat_status_at, origem) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),'criado_pela_api') RETURNING id`,
+      [it.company_id, conta.business_id, conta.channel_id, conta.id, String(r.item_id), r.link || null, it.sku, titulo, st]))[0].id;
+  }
+  broadcast(it.company_id, { type: 'ads' });
+  return id;
+}
+
+// ---- anúncio novo: completa o que faltar com a ficha do produto (marca, EAN, peso, medidas, garantia) e o padrão ----
+const numero = (x) => {
+  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+  const t = String(x ?? '').trim();
+  const v = parseFloat(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t); // "1.289,90" (brasileiro) ou "1289.90"
+  return Number.isFinite(v) ? v : null;
+};
+export function pesoEmGramas(t) {
+  const m = String(t || '').toLowerCase().match(/(\d+(?:[.,]\d+)?)\s*(kg|g)\b/);
+  if (!m) return null; const v = parseFloat(m[1].replace(',', '.')); return Math.round(m[2] === 'kg' ? v * 1000 : v);
+}
+export function medidasEmCm(t) {
+  const s2 = String(t || '').toLowerCase();
+  const m = s2.match(/(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)\s*(mm|cm|m)?\b/);
+  if (!m) return null;
+  const f = m[4] === 'mm' ? 0.1 : m[4] === 'm' ? 100 : 1;
+  const [c, l, a] = [m[1], m[2], m[3]].map((x) => Math.round(parseFloat(x.replace(',', '.')) * f * 10) / 10);
+  return { comprimento: c, largura: l, altura: a };
+}
+const textoDe = (v) => (v == null ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(textoDe).join(' ') : typeof v === 'object' ? Object.values(v).map(textoDe).join(' ') : String(v));
+export async function completarNovo(it, n0) {
+  const n = { ...n0 }, completados = [];
+  const poe = (k, v) => { if ((n[k] == null || n[k] === '') && v != null && v !== '') { n[k] = v; completados.push(k); } };
+  const { fichaDoSku } = await import('./fichas.js');
+  const f = it.sku ? (await fichaDoSku(it.business_id, it.sku).catch(() => null))?.conteudo || {} : {};
+  poe('sku', it.sku);
+  poe('marca', typeof f.marca === 'string' ? f.marca.replace(/\s*\(.*\)\s*$/, '').trim() : null);
+  const ean = textoDe(f.ean).match(/\b\d{8,14}\b/); poe('gtin', n.ean || (ean ? ean[0] : null));
+  poe('peso', pesoEmGramas(textoDe(f.peso_embalagem)) || pesoEmGramas(textoDe(f.peso_produto)));
+  const med = medidasEmCm(textoDe(f.dimensoes_embalagem)) || medidasEmCm(textoDe(f.dimensoes_produto));
+  if (med) { poe('comprimento', med.comprimento); poe('largura', med.largura); poe('altura', med.altura); }
+  const gar = textoDe(f.garantia).match(/(\d+)\s*(dias|meses|mês|ano|anos)/i);
+  if (gar && !/não informa|nao informa|similar/i.test(textoDe(f.garantia).split('.')[0])) poe('garantia', `${gar[1]} ${gar[2]}`);
+  poe('condicao', 'novo');
+  if (!n.tipo_anuncio && n.tipo) poe('tipo_anuncio', n.tipo);
+  if (n.preco != null) n.preco = numero(n.preco);
+  if (n.estoque != null) n.estoque = parseInt(n.estoque, 10);
+  return { novo: n, completados };
+}
 
 // entra na fila de envio. UM envio por anúncio: cada parte nova substitui a versão anterior da mesma parte
 // (a anterior fica guardada em versoes_anteriores). Antes de subir: prévia do que muda na plataforma + aprovação
@@ -53,12 +114,15 @@ export async function prepararEnvio(itemId) {
   const it = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1 AND i.tab='envio' AND i.stage='na_fila'`, [itemId]))[0];
   if (!it) return null;
   const d = it.data || {};
-  // anúncio novo (criar/duplicar): a criação pela API ainda não existe — a prévia é o pacote para subir na mão
+  // anúncio novo (criar/duplicar): completa com a ficha do produto e roda a prévia da plataforma (nada é publicado)
   if (!it.ad_id && d.envio_partes?.anuncio_novo) {
-    const n = d.envio_partes.anuncio_novo;
-    const previa = { ok: true, manual: true, mudaria: [{ campo: 'Anúncio novo', de: null, para: n.titulo || it.title || it.sku }],
-      avisos: ['A criação de anúncio pela API ainda não existe: abra o pacote, suba na mão e marque "Subi na mão".'] };
-    await pool.query('UPDATE gc_items SET data = data || $2::jsonb, updated_at=now() WHERE id=$1', [it.id, JSON.stringify({ previa })]);
+    const { novo, completados } = await completarNovo(it, d.envio_partes.anuncio_novo);
+    let previa = await simularCriacao(it, novo);
+    if (previa.manual) previa = { ...previa, ok: true, mudaria: [{ campo: 'Anúncio novo', de: null, para: novo.titulo || it.title || it.sku }],
+      avisos: [`${previa.erro}: abra o pacote, suba na mão e marque "Subi na mão".`] };
+    await pool.query('UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1',
+      [it.id, JSON.stringify({ previa, envio_partes: { ...d.envio_partes, anuncio_novo: novo }, ...(completados.length ? { completado_da_ficha: completados } : {}) }),
+        hist('Sistema', previa.manual ? 'Anúncio novo: este canal ainda sobe na mão (pacote pronto)' : previa.ok ? `Prévia da plataforma: pode criar (${previa.canal})` : `Prévia da plataforma: não criaria — ${previa.erro || 'veja os erros'}`)]);
     broadcast(it.company_id, { type: 'gc' });
     return previa;
   }
@@ -209,7 +273,22 @@ export async function enviarFila(companyId, quem = 'Sistema', soIds = null) {
     await pool.query('UPDATE gc_items SET data = data || $2::jsonb WHERE id=$1', [principal.id, JSON.stringify({ envio_partes: partes })]);
     // subida ligada em Configurações → aplica na plataforma; desligada → modo teste (mostra o que mudaria, nada sobe)
     let envio, real = false;
-    if (s.upload_enabled) {
+    const novo = !ad.ad_id && partes.anuncio_novo;
+    if (novo && s.upload_enabled) {
+      // ANÚNCIO NOVO: cria na plataforma (a chave = id deste envio: o mesmo pedido nunca cria dois anúncios)
+      const base = (await Q(`SELECT * FROM gc_items WHERE id=$1`, [principal.id]))[0];
+      const r = await criarAnuncioDeVerdade(base, partes.anuncio_novo, `envio-${principal.id}`);
+      if (!r.ok) {
+        const motivo = r.erro || 'a plataforma não criou, sem motivo informado';
+        await tratarFalha(base, lista, { ok: false, erro: motivo, mudaria: [{ campo: 'Anúncio novo', ok: false, erro: motivo }] }, motivo, quem);
+        continue;
+      }
+      const adId = await vincularAnuncioCriado(base, r);
+      envio = { teste: false, ok: true, criado: true, item_id: r.item_id, link: r.link || null, status: r.status || null, canal: r.canal, ja_criado: !!r.ja_criado, ad_id: adId,
+        avisos: r.avisos || [], mudaria: [{ campo: 'Anúncio novo', de: null, para: `${r.item_id}${r.status ? ` (${r.status})` : ''}`, ok: true }] };
+      real = true;
+    } else if (novo) envio = await simularCriacao((await Q(`SELECT * FROM gc_items WHERE id=$1`, [principal.id]))[0], partes.anuncio_novo);
+    else if (s.upload_enabled) {
       const base = (await Q(`SELECT i.*, a.ad_code, a.account_id FROM gc_items i LEFT JOIN ads a ON a.id=i.ad_id WHERE i.id=$1`, [principal.id]))[0];
       envio = await enviarAnuncioDeVerdade({ ...base, envio_item_id: base.id }, partes);
       real = !!envio.ok;

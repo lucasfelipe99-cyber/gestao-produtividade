@@ -229,6 +229,16 @@ describe('8. Falta subir e duplicar para outro canal', () => {
     assert.equal((await t.api('admin', `/agents/items/${it8.id}/decide`, { method: 'POST', body: { ok: true, parte: 'preco', valor: '1.289,90' } })).status, 200);
     const d = (await t.one('SELECT data FROM gc_items WHERE id=$1', [it8.id])).data;
     assert.equal(d.partes.preco.valor, 1289.9);
+    // com ponto decimal também ("29.90" não pode virar 2990)
+    const { decidir } = await import('../server/agents.js');
+    const it9 = await t.one('SELECT * FROM gc_items WHERE id=$1', [it8.id]);
+    const partes = { ...it9.data.partes }; delete partes.preco;
+    await t.db.query(`UPDATE gc_items SET data = jsonb_set(data, '{partes}', $2::jsonb) WHERE id=$1`, [it8.id, JSON.stringify(partes)]);
+    await decidir(await t.one('SELECT * FROM gc_items WHERE id=$1', [it8.id]), { id: null, name: 'teste', company_id: t.d.empresa }, { ok: true, parte: 'preco', valor: '29.90' });
+    assert.equal((await t.one('SELECT data FROM gc_items WHERE id=$1', [it8.id])).data.partes.preco.valor, 29.9);
+    await t.db.query(`UPDATE gc_items SET data = jsonb_set(data, '{partes}', $2::jsonb) WHERE id=$1`, [it8.id, JSON.stringify(partes)]);
+    await decidir(await t.one('SELECT * FROM gc_items WHERE id=$1', [it8.id]), { id: null, name: 'teste', company_id: t.d.empresa }, { ok: true, parte: 'preco', valor: '1.289,90' });
+    assert.equal((await t.one('SELECT data FROM gc_items WHERE id=$1', [it8.id])).data.partes.preco.valor, 1289.9);
   });
   it('com tudo aprovado vira pacote para subir na mão: não sobe pela API, e "Subi na mão" conclui', async () => {
     const it8 = await t.one(`SELECT id FROM gc_items WHERE kind='duplicar' ORDER BY id DESC LIMIT 1`);
@@ -371,5 +381,33 @@ describe('13. Status do anúncio antes dos agentes', () => {
     const { travarPorStatus } = await import('../server/travas.js');
     await travarPorStatus(t.d.empresa, { forcar: true });
     assert.equal((await t.one('SELECT stage FROM gc_items WHERE id=$1', [x.it])).stage, 'aguardando_aprovacao');
+  });
+});
+
+describe('14. Anúncio novo pela API (prévia oficial, correção, criação com chave)', () => {
+  it('prévia aponta o erro, a correção libera, e a criação usa a chave do envio e põe o código no catálogo', async () => {
+    const conta = await t.one(`SELECT id, channel_id FROM mkt_accounts WHERE name='Loja Shopee'`);
+    await t.db.query(`UPDATE mkt_accounts SET rv_conta='loja', rv_cliente='alfa', rv_canal='shopee' WHERE id=$1`, [conta.id]);
+    const id = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, channel_id, ad_id, sku, title, stage, data, history)
+      VALUES ($1,'envio','envio',$2,$3,NULL,'SNOVO','Produto novo','na_fila',$4,'[]') RETURNING id`,
+    [t.d.empresa, t.d.alfa, conta.channel_id, JSON.stringify({ envio_partes: { anuncio_novo: { titulo: 'Produto novo', descricao: 'x', preco: 50, estoque: 5, fotos: ['https://exemplo/1.jpg'], conta_id: String(conta.id), categoria: { id: 'CAT1' } } } })])).id;
+    let r = await t.api('admin', `/agents/envios/${id}/previa`, { method: 'POST' });
+    assert.equal(r.json.previa.ok, false); assert.match(r.json.previa.erro, /Peso/);
+    assert.equal((await t.api('admin', `/agents/envios/${id}/aprovar`, { method: 'POST' })).status, 409, 'não pode aprovar com a prévia recusando');
+    r = await t.api('admin', `/anuncios-novos/${id}/dados`, { method: 'POST', body: { campos: { peso: '120', preco: '1.289,90' } } });
+    assert.equal(r.status, 200); assert.equal(r.json.previa.ok, true);
+    const n = (await t.one('SELECT data FROM gc_items WHERE id=$1', [id])).data.envio_partes.anuncio_novo;
+    assert.equal(n.peso, 120); assert.equal(n.preco, 1289.9); assert.equal(n.condicao, 'novo');
+    assert.ok((await t.api('admin', `/anuncios-novos/${id}/categorias`, { method: 'POST', body: { texto: 'teste' } })).json.sugestoes.length);
+    await t.db.query(`INSERT INTO ai_settings (company_id, upload_enabled) VALUES ($1, true) ON CONFLICT (company_id) DO UPDATE SET upload_enabled=true`, [t.d.empresa]);
+    assert.equal((await t.api('admin', `/agents/envios/${id}/aprovar`, { method: 'POST' })).status, 200);
+    let it = null;
+    for (let k = 0; k < 30 && it?.stage !== 'enviado'; k++) { await new Promise((ok) => setTimeout(ok, 300)); it = await t.one('SELECT stage, data FROM gc_items WHERE id=$1', [id]); }
+    await t.db.query(`UPDATE ai_settings SET upload_enabled=false WHERE company_id=$1`, [t.d.empresa]);
+    assert.equal(it.stage, 'enviado'); assert.equal(it.data.envio.item_id, 'NOVO1');
+    const criar = t.rvLog.filter((x) => x.rota === '/anuncios/criar');
+    assert.equal(criar.length, 1); assert.equal(criar[0].body.chave, `envio-${id}`); assert.equal(criar[0].body.confirmar, true);
+    const ad = await t.one(`SELECT ad_code, plat_status, account_id FROM ads WHERE ad_code='NOVO1'`);
+    assert.equal(ad.account_id, conta.id); assert.equal(ad.plat_status, 'pausado');
   });
 });

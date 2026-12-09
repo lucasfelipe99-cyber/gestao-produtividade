@@ -291,7 +291,8 @@ export async function decidir(it, u, { ok, motivo = null, parte = '', video, fot
       let valorAprovado = ok ? it.data.draft?.[parte] : undefined;
       if (parte === 'preco') {
         if (!ok) throw new HttpError(400, 'O preço não é reprovado: informe o valor e aprove');
-        const v = Number(String(valor ?? '').replace(/\./g, '').replace(',', '.'));
+        const t = String(valor ?? '').trim(); // "1.289,90" (brasileiro) ou "29.90"
+        const v = typeof valor === 'number' ? valor : Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
         if (!(v > 0)) throw new HttpError(400, 'Informe o preço (R$) para aprovar');
         valorAprovado = Math.round(v * 100) / 100;
       }
@@ -815,7 +816,8 @@ export function registerAgents(app, { requireTab }) {
   app.post('/api/agents/envios/:id/aprovar', T, wrap(async (req, res) => {
     const it = await loadVisible(req.user, int(req.params.id));
     if (it.tab !== 'envio') throw new HttpError(404, 'Envio não encontrado');
-    if (it.data?.envio_partes?.anuncio_novo && !it.ad_id) throw new HttpError(409, 'Anúncio novo: a criação pela API ainda não existe. Use "Ver pacote" e "Subi na mão".');
+    if (it.data?.envio_partes?.anuncio_novo && !it.ad_id && !(it.data?.previa?.criar && it.data?.previa?.ok && !it.data?.previa?.manual))
+      throw new HttpError(409, it.data?.previa?.manual ? 'Este canal ainda sobe na mão: use "Ver pacote" e "Subi na mão".' : 'Anúncio novo: a prévia da plataforma ainda não deixa criar. Corrija o que ela apontou e rode a prévia de novo.');
     if (!it.data?.previa) throw new HttpError(409, 'Espere a prévia do que muda antes de aprovar');
     // galeria com poucas fotos: só sobe com confirmação (a plataforma troca a galeria inteira pela lista)
     const nFotos = Array.isArray(it.data?.envio_partes?.fotos) ? it.data.envio_partes.fotos.length : null;

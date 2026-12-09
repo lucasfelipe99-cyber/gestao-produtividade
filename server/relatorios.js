@@ -25,7 +25,8 @@ export function rvCanal(name) {
   if (n.includes('temu')) return 'temu';
   return null;
 }
-export const COM_API = ['mercadolivre', 'shopee', 'magalu'];
+export const COM_API = ['mercadolivre', 'shopee', 'magalu']; // ler e alterar anúncio existente (TikTok e Amazon entram quando o Relatório de Vendas tiver)
+export const COM_CRIACAO = ['mercadolivre', 'shopee', 'magalu', 'tiktokshop', 'amazon']; // criar anúncio novo, buscar categoria e atributos
 
 async function rv(method, path, body, timeout = 300000) {
   if (!rvEnabled()) throw new HttpError(400, 'A ligação com o Relatório de Vendas não está configurada (RELATORIOS_TOKEN no Render).');
@@ -133,6 +134,57 @@ export async function detalheAnuncio(ad) {
       visivel ? null : new Date()]);
   }
   return r;
+}
+
+// ---- anúncio novo pela API (contrato anuncio-novo-gestao.md do Relatório de Vendas) ----
+// conta de destino do anúncio novo: a escolhida ao duplicar; senão a primeira conta ligada do cliente naquele canal
+export async function contaDoNovo(it, novo = {}) {
+  const id = Number(novo.conta_id || it?.data?.duplicar?.conta_id || it?.data?.envio_partes?.anuncio_novo?.conta_id) || null;
+  const acc = id ? await one('SELECT m.*, c.name AS channel_name FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id WHERE m.id=$1', [id])
+    : await one('SELECT m.*, c.name AS channel_name FROM mkt_accounts m JOIN channels c ON c.id=m.channel_id WHERE m.business_id=$1 AND m.channel_id=$2 AND m.active ORDER BY (m.rv_conta IS NOT NULL) DESC, m.position, m.id LIMIT 1', [it.business_id, it.channel_id]);
+  if (!acc) return { erro: 'O cliente não tem conta neste canal' };
+  const canal = acc.rv_canal || rvCanal(acc.channel_name);
+  if (!rvEnabled()) return { acc, canal, erro: 'Ligação com o Relatório de Vendas não configurada' };
+  if (!COM_CRIACAO.includes(canal)) return { acc, canal, sem_api: true, erro: `${acc.channel_name} ainda não tem criação de anúncio pela API — sobe na mão` };
+  if (!acc.rv_conta) return { acc, canal, erro: `A conta "${acc.name}" (${acc.channel_name}) ainda não está ligada ao Relatório de Vendas — Configurações → Integrações` };
+  return { acc, canal };
+}
+export async function buscarCategorias(acc, canal, texto, titulo) {
+  return rv('POST', '/categorias/buscar', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal, texto: String(texto || '').slice(0, 200), titulo: titulo ? String(titulo).slice(0, 200) : undefined }, 60000);
+}
+export async function atributosCategoria(acc, canal, categoriaId) {
+  return rv('POST', '/categorias/atributos', { cliente: acc.rv_cliente, conta: acc.rv_conta, canal, categoria_id: String(categoriaId || '') }, 60000);
+}
+// fotos para a plataforma: id de foto aprovada vira link https (Drive ou link assinado do sistema)
+async function fotosHttps(companyId, fotos, previa) {
+  const { linkFotoDoDrive } = await import('./drive.js');
+  const out = [];
+  for (const f of fotos || []) out.push(typeof f === 'number' ? (previa ? `gestao://foto/${f}` : ((await linkFotoDoDrive(companyId, f).catch(() => null)) || linkPublicoFoto(f))) : f);
+  return out;
+}
+const limpaNovo = (n) => { const { conta, conta_id, logistica, duplicado_de, ...resto } = n || {}; return resto; };
+// prévia (não publica nada): o que a plataforma recusaria, campo por campo
+export async function simularCriacao(it, novo) {
+  const c = await contaDoNovo(it, novo);
+  // sem criação pela API (canal sem API, conta não ligada, ligação desligada): o anúncio sobe na mão, com o motivo
+  if (c.erro) return { teste: true, ok: false, criar: true, manual: true, erro: c.erro, canal: c.canal || null, mudaria: [], avisos: [] };
+  const dados = { ...limpaNovo(novo), sku: novo.sku || it.sku, fotos: await fotosHttps(it.company_id, novo.fotos, false) };
+  let r;
+  try { r = await rv('POST', '/anuncios/simular', { cliente: c.acc.rv_cliente, conta: c.acc.rv_conta, canal: c.canal, acao: 'criar', dados: { anuncio_novo: dados } }, 120000); }
+  catch (e) { r = { ok: false, erro: e.message }; }
+  const pode = r.pode_criar !== undefined ? !!r.pode_criar : !!r.ok;
+  return { teste: true, criar: true, em: new Date().toISOString(), canal: c.canal, conta: c.acc.name, ok: !!r.ok && pode, pode_criar: pode,
+    erro: r.erro || (!pode && (r.erros || []).length ? (r.erros || []).join(' · ') : null), erros: r.erros || [], mudaria: r.mudaria || [], avisos: r.avisos || [] };
+}
+// CRIA de verdade (só depois da aprovação do gestor). A chave (id do envio) garante que o mesmo pedido não cria dois anúncios.
+export async function criarAnuncioDeVerdade(it, novo, chave) {
+  const c = await contaDoNovo(it, novo);
+  if (c.erro) return { ok: false, sem_api: !!c.sem_api, erro: c.erro };
+  const dados = { ...limpaNovo(novo), sku: novo.sku || it.sku, fotos: await fotosHttps(it.company_id, novo.fotos, false) };
+  try {
+    const r = await rv('POST', '/anuncios/criar', { cliente: c.acc.rv_cliente, conta: c.acc.rv_conta, canal: c.canal, sku: dados.sku, chave: String(chave), confirmar: true, dados: { anuncio_novo: dados } }, 300000);
+    return { ...r, conta_id: c.acc.id, canal: c.canal };
+  } catch (e) { return { ok: false, erro: e.message }; }
 }
 
 // modo teste: o que mudaria na plataforma com o que foi aprovado

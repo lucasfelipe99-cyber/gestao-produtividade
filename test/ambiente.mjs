@@ -36,8 +36,34 @@ export async function subir() {
   await new Promise((ok) => img.listen(0, '127.0.0.1', ok));
   const imgBase = `http://127.0.0.1:${img.address().port}`;
 
-  // o app de verdade, apontando para o banco de teste (sem nenhuma integração externa configurada)
-  const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test', PORT: String(PORTA), DATABASE_URL: url, JWT_SECRET: SEGREDO };
+  // Relatório de Vendas falso: só a criação de anúncio novo (prévia, criar com chave) e categorias; o resto responde "sem API"
+  const rvLog = [];
+  const criados = {};
+  const rvFalso = http.createServer((q, r) => {
+    let b = ''; q.on('data', (c) => { b += c; });
+    q.on('end', () => {
+      const body = (() => { try { return JSON.parse(b || '{}'); } catch { return {}; } })();
+      const rota = q.url.replace('/api/agente/v1', '');
+      rvLog.push({ rota, body });
+      const n = body.dados?.anuncio_novo || {};
+      let out = { ok: false, sem_api: true, erro: 'Ainda sem API (Relatório falso)' };
+      if (rota === '/anuncios/simular' && body.acao === 'criar') out = n.peso ? { ok: true, pode_criar: true, erros: [], avisos: ['ok'], mudaria: [{ campo: 'Anúncio novo', para: n.titulo }] }
+        : { ok: true, pode_criar: false, erros: ['Peso da embalagem é obrigatório'], avisos: [] };
+      if (rota === '/anuncios/criar') {
+        if (!body.chave || body.confirmar !== true) out = { ok: false, erro: 'sem chave' };
+        else if (criados[body.chave]) out = { ...criados[body.chave], ok: true, ja_criado: true };
+        else out = criados[body.chave] = { ok: true, item_id: `NOVO${Object.keys(criados).length + 1}`, link: 'https://exemplo/novo', status: 'paused' };
+      }
+      if (rota === '/categorias/buscar') out = { ok: true, sugestoes: [{ id: 'CAT1', nome: 'Categoria teste', caminho: 'A > B', folha: true }] };
+      if (rota === '/categorias/atributos') out = { ok: true, categoria: { id: body.categoria_id }, atributos: [{ id: 'BRAND', nome: 'Marca', obrigatorio: true }] };
+      r.writeHead(200, { 'content-type': 'application/json' }); r.end(JSON.stringify(out));
+    });
+  });
+  await new Promise((ok) => rvFalso.listen(0, '127.0.0.1', ok));
+
+  // o app de verdade, apontando para o banco de teste (o Relatório de Vendas é o falso acima)
+  const env = { PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'test', PORT: String(PORTA), DATABASE_URL: url, JWT_SECRET: SEGREDO,
+    RELATORIOS_URL: `http://127.0.0.1:${rvFalso.address().port}`, RELATORIOS_TOKEN: 'x'.repeat(40) };
   const proc = spawn(process.execPath, ['server/index.js'], { cwd: RAIZ, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   proc.stdout.on('data', (d) => { log += d; });
@@ -82,8 +108,9 @@ export async function subir() {
     proc.kill('SIGTERM');
     await db.end().catch(() => {});
     img.close();
+    rvFalso.close();
   }
-  return { api, agente, db, one, d: dados, imgBase, url, descer, log: () => log };
+  return { api, agente, db, one, d: dados, imgBase, url, descer, log: () => log, rvLog };
 }
 
 async function semear(db, one, imgBase) {

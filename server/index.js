@@ -28,6 +28,7 @@ import { aplicarModo, limparTipos, CONS_TABS, ALUNO_TABS, TIPOS, podeConsultoria
 import { registerConsultoria, consTick } from './consultoria.js';
 import { registerReunioes } from './reunioes.js';
 import { registerFaltaSubir } from './faltasubir.js';
+import { registerAnunciosNovos } from './anunciosnovos.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -2235,6 +2236,7 @@ registerAgents(app, { requireTab });
 registerConsultoria(app);
 registerReunioes(app, { requireTab });
 registerFaltaSubir(app, { requireTab });
+registerAnunciosNovos(app, { requireTab });
 import('./clips.js').then((m) => setTimeout(() => m.unificarPorSku().then((n) => n && console.log(`[clips] ${n} SKU(s) com pedidos de vídeo unificados`)).catch((e) => console.error('[clips]', e.message)).then(() => m.retomarDownloads()).catch((e) => console.error('[clips]', e.message)), 30_000)).catch(() => {});
 import('./status.js').then((m) => setTimeout(() => m.statusInicial().catch((e) => console.error('[status anúncios]', e.message)), 60_000)).catch(() => {});
 // anúncio excluído/inativo: trabalho recusado direto; pausado: espera o gestor liberar (roda mesmo com os agentes desligados)
