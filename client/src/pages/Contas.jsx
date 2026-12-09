@@ -70,9 +70,9 @@ export default function Contas() {
 }
 
 // ---------- lista por canal, com Aprovar / Reprovar ----------
-const decide = async (id, ok, extra = {}) => {
+const decide = async (id, ok, extra = {}, motivoPadrao = '') => {
   let motivo = null;
-  if (!ok) { motivo = window.prompt('Por que reprovar? (o agente usa isso para refazer)'); if (motivo === null) return false; }
+  if (!ok) { motivo = window.prompt('Por que reprovar? (o agente usa isso para refazer)', motivoPadrao); if (motivo === null) return false; }
   try { await api(`/agents/items/${id}/decide`, { method: 'POST', body: { ok, motivo, ...extra } }); emitLocal(); toast(ok ? 'Aprovado' : 'Reprovado — volta para o agente', 'success'); return true; }
   catch (e) { toast(e.message, 'error'); return false; }
 };
@@ -206,10 +206,10 @@ function RetryButton({ it, onDone, sm }) {
   };
   return <button className={'btn' + (sm ? ' sm' : '')} title="Devolve ao agente para refazer do zero" onClick={go}>↻ Tentar novamente</button>;
 }
-function DecideBar({ it, onClose }) {
-  if (!WAIT.includes(it.stage)) return <><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>;
+function DecideBar({ it, onClose, motivoPadrao = '', antes = null }) {
+  if (!WAIT.includes(it.stage)) return <>{antes}<RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={onClose}>Fechar</button></>;
   const label = it.stage === 'aprovar_capa' ? 'a capa' : it.stage === 'aprovar_fotos' ? 'as fotos' : '';
-  return (<><RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false)) onClose(); }}>Reprovar {label}</button>
+  return (<>{antes}<RetryButton it={it} onDone={onClose} /><span className="grow" /><button className="btn" onClick={async () => { if (await decide(it.id, false, {}, motivoPadrao)) onClose(); }}>Reprovar {label}</button>
     <button className="btn primary" onClick={async () => { if (await decide(it.id, true)) onClose(); }}>Aprovar {label}</button></>);
 }
 const PARTE_NOME = { titulo: 'Título', descricao: 'Descrição', ficha: 'Ficha técnica da plataforma', categoria: 'Categoria', variacoes: 'Variações', preco: 'Preço' };
@@ -583,19 +583,133 @@ function ClipDetail({ it, onClose }) {
     </Modal>
   );
 }
+// ficha do produto: primeiro o que decidir (nota do Grok e pontos para conferir), depois os campos por assunto, as fontes no fim
+const GRUPOS_FICHA = [
+  ['Resumo', ['resumo', 'tipo', 'publico', 'diferenciais']],
+  ['Identificação', ['marca', 'modelo', 'modelo_alfanumerico', 'ean', 'categoria']],
+  ['Medidas e características', ['dimensoes_produto', 'peso_produto', 'dimensoes_embalagem', 'peso_embalagem', 'material', 'cor', 'voltagem', 'conteudo_embalagem', 'especificacoes', 'variacoes', 'compatibilidade']],
+  ['Uso', ['usos', 'cuidados']],
+  ['Garantia e origem', ['garantia', 'origem', 'certificacoes']],
+  ['Para vender', ['argumentos_venda', 'objecoes', 'perguntas_frequentes', 'palavras_chave', 'concorrentes', 'regras_marketplace']],
+];
+const semAcento = (x) => String(x || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+// "Confetes brancos (fabricante)" → valor + etiqueta da fonte
+const EH_FONTE = /^(fabricante|segundo o an[uú]ncio|dados da plataforma|an[uú]ncio\b.*|cat[aá]logo\b.*|site\b.*|joompulse\b.*|shopee\b.*|mercado livre\b.*|ml\b.*)$/i;
+const separaFonte = (v) => { const m = typeof v === 'string' && v.match(/^([\s\S]*\S)\s*\(([^()]{2,60})\)\s*\.?$/); return m && EH_FONTE.test(m[2].trim()) ? [m[1], m[2]] : [v, null]; };
+// lista de objetos de 2 campos (pergunta/resposta, nome/comentário, termo/fonte): mostra como lista simples
+function ListaPares({ v }) {
+  const ks = Object.keys(v[0] || {});
+  if (ks.includes('termo')) return <div className="fc-kw">{v.map((x, i) => <span key={i} title={x.fonte || ''}>{x.termo}</span>)}</div>;
+  const [a, b] = ks;
+  return <div className="fc-pares">{v.map((x, i) => <div key={i}><b>{String(x[a] ?? '')}</b><div className="muted">{String(x[b] ?? '')}</div></div>)}</div>;
+}
+const ehPares = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => x && typeof x === 'object' && !Array.isArray(x) && Object.keys(x).length === 2 && Object.values(x).every((y) => typeof y === 'string'));
+const PALAVRA = { anuncio: 'anúncio', shopee: 'Shopee', tiktok: 'TikTok', amazon: 'Amazon', magalu: 'Magalu', ml: 'ML', mercado: 'Mercado', livre: 'Livre' };
 function FichaDetail({ it, onClose }) {
   const f = it.data?.ficha || {};
   const lab = Object.fromEntries((it.data?.campos || []).map((x) => [x.k, x.l]));
+  const nome = (k) => { if (lab[k]) return lab[k]; const t = k.split('_').map((w) => PALAVRA[w] || w).join(' '); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const revs = it.data?.revisoes || [];
+  const ult = revs.length ? revs[revs.length - 1] : null;
+  const [verParecer, setVerParecer] = useState(false);
+  const [verFontes, setVerFontes] = useState(false);
+  const [verPend, setVerPend] = useState(false);
+  const [ed, setEd] = useState(null); // { k, texto, modo: 'texto' | 'linhas' | 'json', erro }
+  const podeEditar = it.stage === 'aguardando_aprovacao';
+  const editados = it.data?.ficha_editados || {};
+  const abrirEdicao = (k) => {
+    const v = f[k];
+    if (v == null || typeof v === 'string') return setEd({ k, texto: v || '', modo: 'texto' });
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return setEd({ k, texto: v.join('\n'), modo: 'linhas' });
+    return setEd({ k, texto: JSON.stringify(v, null, 2), modo: 'json' });
+  };
+  const salvarEdicao = async () => {
+    let valor = ed.texto;
+    if (ed.modo === 'linhas') valor = ed.texto.split('\n').map((x) => x.trim()).filter(Boolean);
+    if (ed.modo === 'json') { try { valor = JSON.parse(ed.texto); } catch { return setEd({ ...ed, erro: 'O formato ficou inválido. Confira aspas, vírgulas e chaves.' }); } }
+    try { await api(`/agents/items/${it.id}/ficha-campo`, { method: 'POST', body: { k: ed.k, valor } }); emitLocal(); toast(`${nome(ed.k)} corrigido`, 'success'); setEd(null); }
+    catch (e) { setEd({ ...ed, erro: e.message }); }
+  };
+  const chaves = Object.keys(f);
+  // cada ponto do Grok vai para o campo da ficha que ele cita (dimensoes → dimensoes_produto e dimensoes_embalagem)
+  const pontos = (ult?.problemas || []).map((x, i) => {
+    const c = semAcento(x.campo);
+    const alvo = chaves.filter((k) => k !== 'fontes' && k !== 'pendencias' && (k === c || k.startsWith(c + '_') || c.startsWith(k + '_') || semAcento(nome(k)) === c));
+    return { ...x, i, alvo };
+  });
+  const conferir = new Map();
+  pontos.forEach((p) => p.alvo.forEach((k) => conferir.set(k, [...(conferir.get(k) || []), p])));
+  const usados = new Set(GRUPOS_FICHA.flatMap(([, ks]) => ks).concat(['fontes', 'pendencias']));
+  const grupos = [...GRUPOS_FICHA, ['Outros', chaves.filter((k) => !usados.has(k))]].map(([t, ks]) => [t, ks.filter((k) => k in f && !vazioFicha(f[k]))]).filter(([, ks]) => ks.length);
+  const pend = f.pendencias;
+  const fontes = f.fontes;
+  const nFontes = Array.isArray(fontes) ? fontes.length : fontes ? 1 : 0;
+  const corrigido = (p) => p.alvo.length > 0 && p.alvo.every((k) => (it.data?.ficha_editados || {})[k]);
+  const motivo = pontos.filter((p) => !corrigido(p)).map((p) => `${nome(p.alvo[0] || p.campo)}: ${p.problema}`).join('\n');
+  const ir = (k) => document.getElementById(`fc-${it.id}-${k}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const custo = (it.data?.execucoes_claude || []);
   return (
-    <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>
-      <p><Stage s={it.stage} /> {it.data?.alerta && <span className="tag danger">{it.data.alerta}</span>} <span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></p>
-      <ClaudeGrok it={it} />
-      {Object.keys(f).length ? <table className="simple ficha-tab"><tbody>{Object.entries(f).map(([k, v]) => <tr key={k}><th style={{ width: 210 }}>{lab[k] || k.replace(/_/g, ' ')}</th><td><FichaValor v={v} /></td></tr>)}</tbody></table>
-        : <p className="muted small">O agente ainda não entregou a ficha.</p>}
+    <Modal title={`${KIND[it.kind] || 'Ficha'} · ${it.sku} · ${it.business_name}`} wide onClose={onClose}
+      footer={<DecideBar it={it} onClose={onClose} motivoPadrao={motivo} antes={custo.length > 0 && <span className="small muted fc-custo">Feita pelo Claude · {custo.length === 1 ? '1 execução' : `${custo.length} execuções`} · US$ {custo.reduce((a, x) => a + (x.custo_usd || 0), 0).toFixed(2).replace('.', ',')}</span>} />}>
+      <div className="fc-topo"><Stage s={it.stage} />{it.data?.alerta && <span className="tag danger">{it.data.alerta}</span>}<span className="small muted">Uma ficha por SKU: vale para todos os anúncios deste SKU do cliente.</span></div>
+      {ult && (
+        <div className="fc-grok">
+          <span className={'fc-nota ' + (ult.aprovado ? 'ok' : 'no')}>Grok {ult.aprovado ? 'aprovou' : 'reprovou'}{ult.nota != null ? ` · nota ${ult.nota}` : ''}</span>
+          <span className="small muted">{fmtDateTime(ult.em)}{revs.length > 1 ? ` · ${revs.length}ª rodada` : ''}</span>
+          {ult.resumo && <button className="link small" onClick={() => setVerParecer(!verParecer)}>{verParecer ? 'esconder parecer' : 'ver parecer completo'}</button>}
+        </div>
+      )}
+      {verParecer && <div className="fc-parecer small">{[...revs].reverse().map((p) => <div key={p.rodada}>{revs.length > 1 && <b>Rodada {p.rodada}: </b>}{p.resumo}</div>)}</div>}
+      {(pontos.length > 0 || !vazioFicha(pend)) && (
+        <div className="fc-conferir">
+          {pontos.length > 0 && <><div className="fc-ct">⚠ {pontos.length === 1 ? '1 ponto para conferir' : `${pontos.length} pontos para conferir`}</div>
+            {pontos.map((p) => (
+              <div key={p.i} className="fc-pt">
+                {p.alvo.length ? <button className="link" onClick={() => ir(p.alvo[0])}>{nome(p.alvo[0])}</button> : <b>{nome(semAcento(p.campo))}</b>}
+                <span className={corrigido(p) ? 'fc-feito' : ''}>{corrigido(p) && <span className="fc-editado" style={{ marginLeft: 0, marginRight: 6 }}>✓ corrigido</span>}{p.problema}{p.gravidade === 'grave' && <span className="tag danger" style={{ marginLeft: 6 }}>grave</span>}{p.correcao && <span className="muted"> → {p.correcao}</span>}</span>
+              </div>
+            ))}</>}
+          {!vazioFicha(pend) && <div className="fc-pend"><button className="link small" onClick={() => setVerPend(!verPend)}>{verPend ? '▾' : '▸'} O agente não conseguiu confirmar ({Array.isArray(pend) ? pend.length : 1})</button>{verPend && <div style={{ marginTop: 4 }}><FichaValor v={pend} /></div>}</div>}
+        </div>
+      )}
+      {!chaves.length ? <p className="muted small">O agente ainda não entregou a ficha.</p> : grupos.map(([t, ks]) => (
+        <div key={t}>
+          <div className="fc-grupo">{t}</div>
+          {ks.map((k) => {
+            const [v, fonte] = separaFonte(f[k]);
+            const cf = conferir.get(k);
+            return (
+              <div key={k} id={`fc-${it.id}-${k}`} className={'fc-campo' + (cf ? ' conf' : '')}>
+                <div className="fc-k">{nome(k)}{cf && !editados[k] && <span className="fc-selo" title={cf.map((p) => p.problema).join('\n')}>conferir</span>}
+                  {editados[k] && <span className="fc-editado" title={`Valor do agente: ${typeof it.data?.ficha_original?.[k] === 'string' ? it.data.ficha_original[k] : JSON.stringify(it.data?.ficha_original?.[k])}`}>corrigido por {editados[k].por}</span>}</div>
+                {ed?.k === k ? (
+                  <div className="fc-ed">
+                    <textarea autoFocus rows={Math.min(14, Math.max(3, ed.texto.split('\n').length + 1))} value={ed.texto} onChange={(e) => setEd({ ...ed, texto: e.target.value, erro: null })} />
+                    <div className="small muted">{ed.modo === 'linhas' ? 'Um item por linha.' : ed.modo === 'json' ? 'Campo com estrutura: mantenha o formato.' : ''} O valor do agente fica guardado.</div>
+                    {ed.erro && <div className="small" style={{ color: 'var(--tx-c4273f, #c4273f)' }}>{ed.erro}</div>}
+                    <div className="row gap-s" style={{ marginTop: 6 }}><button className="btn sm" onClick={() => setEd(null)}>Cancelar</button><button className="btn sm primary" onClick={salvarEdicao}>Salvar</button></div>
+                  </div>
+                ) : <div className="fc-v">{Array.isArray(v) && v.every((x) => typeof x === 'string')
+                  ? <ul className="ficha-ul">{v.map((x, i) => { const [t, fo] = separaFonte(x); return <li key={i}>{t}{fo && <span className="fc-fonte">{fo}</span>}</li>; })}</ul>
+                  : ehPares(v) ? <ListaPares v={v} />
+                    : <><FichaValor v={v} />{fonte && <span className="fc-fonte">{fonte}</span>}</>}</div>}
+                {podeEditar && ed?.k !== k && <button className="fc-lapis" title={`Corrigir ${nome(k)}`} onClick={() => abrirEdicao(k)}>✎</button>}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+      {nFontes > 0 && (
+        <div className="fc-fontes">
+          <button className="link" onClick={() => setVerFontes(!verFontes)}>{verFontes ? '▾' : '▸'} Fontes dos dados ({nFontes})</button>
+          {verFontes && <div className="small" style={{ marginTop: 6 }}><FichaValor v={fontes} /></div>}
+        </div>
+      )}
       <History h={it.history} />
     </Modal>
   );
 }
+const vazioFicha = (v) => v == null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
 function GenericDetail({ it, onClose }) {
   return (
     <Modal title={`${it.sku || ''} · ${it.title}`} wide onClose={onClose} footer={<DecideBar it={it} onClose={onClose} />}>

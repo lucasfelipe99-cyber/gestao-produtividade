@@ -254,3 +254,27 @@ describe('8. Falta subir e duplicar para outro canal', () => {
     assert.deepEqual(s7.bases, []); assert.equal(s8.planejada.anotacao, 'SEM ESTOQUE');
   });
 });
+
+describe('9. Lápis da ficha do produto', () => {
+  let id;
+  before(async () => {
+    id = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, sku, title, stage, data, history)
+      VALUES ($1,'ficha','ficha',$2,'S1','Ficha S1','aguardando_aprovacao','{"ficha":{"garantia":"30 dias (similar)","usos":["festa"]}}','[]') RETURNING id`, [t.d.empresa, t.d.alfa])).id;
+  });
+  it('corrige o campo e guarda o valor do agente', async () => {
+    assert.equal((await t.api('admin', `/agents/items/${id}/ficha-campo`, { method: 'POST', body: { k: 'garantia', valor: '3 meses (fabricante)' } })).status, 200);
+    assert.equal((await t.api('admin', `/agents/items/${id}/ficha-campo`, { method: 'POST', body: { k: 'garantia', valor: '6 meses' } })).status, 200);
+    const d = (await t.one('SELECT data FROM gc_items WHERE id=$1', [id])).data;
+    assert.equal(d.ficha.garantia, '6 meses');
+    assert.equal(d.ficha_original.garantia, '30 dias (similar)', 'o valor do agente tem que ficar guardado, mesmo depois de duas correções');
+    assert.ok(d.ficha_editados.garantia.por);
+  });
+  it('não mexe em ficha que não está aguardando aprovação nem em cliente que o colaborador não vê', async () => {
+    const beta = (await t.one(`INSERT INTO gc_items (company_id, tab, kind, business_id, sku, title, stage, data, history)
+      VALUES ($1,'ficha','ficha',$2,'S2','Ficha S2','aguardando_aprovacao','{"ficha":{"garantia":"x"}}','[]') RETURNING id`, [t.d.empresa, t.d.beta])).id;
+    assert.ok([403, 404].includes((await t.api('soAlfa', `/agents/items/${beta}/ficha-campo`, { method: 'POST', body: { k: 'garantia', valor: 'y' } })).status));
+    assert.equal((await t.one('SELECT data FROM gc_items WHERE id=$1', [beta])).data.ficha.garantia, 'x', 'a ficha da Beta não pode ter mudado');
+    await t.db.query(`UPDATE gc_items SET stage='aprovado' WHERE id=$1`, [id]);
+    assert.equal((await t.api('admin', `/agents/items/${id}/ficha-campo`, { method: 'POST', body: { k: 'garantia', valor: 'x' } })).status, 409);
+  });
+});

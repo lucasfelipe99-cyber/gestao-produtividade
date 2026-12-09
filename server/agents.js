@@ -687,6 +687,29 @@ export function registerAgents(app, { requireTab }) {
   }));
 
   // aprovar ou reprovar (com motivo). Reprovou o que a IA fez → volta para ela refazer.
+  // lápis da ficha do produto: corrige um campo antes de aprovar. O valor do agente fica guardado em data.ficha_original (nada se perde)
+  app.post('/api/agents/items/:id/ficha-campo', T, wrap(async (req, res) => {
+    const u = req.user;
+    const it = await loadVisible(u, int(req.params.id));
+    if (it.tab !== 'ficha') throw new HttpError(404, 'Item não encontrado');
+    if (it.stage !== 'aguardando_aprovacao') throw new HttpError(409, 'Só dá para corrigir a ficha enquanto ela aguarda a sua aprovação');
+    const k = String(req.body?.k || '').trim().slice(0, 60);
+    if (!/^[a-z0-9_]+$/.test(k)) throw new HttpError(400, 'Campo inválido');
+    let v = req.body?.valor;
+    if (typeof v === 'string') v = v.slice(0, 8000);
+    else if (v != null && typeof v === 'object') { if (JSON.stringify(v).length > 20000) throw new HttpError(400, 'Valor grande demais'); }
+    else throw new HttpError(400, 'Valor inválido');
+    const d = it.data || {};
+    const ficha = { ...(d.ficha || {}) };
+    const original = { ...(d.ficha_original || {}) };
+    if (!(k in original)) original[k] = k in ficha ? ficha[k] : null;
+    ficha[k] = v;
+    const editados = { ...(d.ficha_editados || {}), [k]: { por: u.name, em: new Date().toISOString() } };
+    await pool.query(`UPDATE gc_items SET data = data || $2::jsonb, history = history || $3::jsonb, updated_at=now() WHERE id=$1`,
+      [it.id, JSON.stringify({ ficha, ficha_original: original, ficha_editados: editados }), JSON.stringify([{ at: new Date().toISOString(), by: u.name, what: `Corrigiu o campo ${k} da ficha` }])]);
+    broadcast(it.company_id, { type: 'gc' });
+    res.json({ ok: true });
+  }));
   app.post('/api/agents/items/:id/decide', T, wrap(async (req, res) => {
     const u = req.user;
     const it = await loadVisible(u, int(req.params.id));
