@@ -101,7 +101,7 @@ export default function TaskForm({ initial = {}, onClose, onSaved }) {
         <div className="tf-row4">
           {f.recurrence || initial.kind === 'daily'
             ? <Field label="Data"><input type="date" value={f.due_date} onChange={set('due_date')} /><small className="muted">diária: começa e termina no mesmo dia</small></Field>
-            : <Field label="Início"><input type="date" value={f.start_date || ''} max={f.due_date || undefined} onChange={set('start_date')} /></Field>}
+            : <Field label="Início"><input type="date" value={f.start_date || ''} onChange={(e) => { const v = e.target.value; setF({ ...f, start_date: v, due_date: v && (!f.due_date || f.due_date < v) ? v : f.due_date }); }} /></Field>}
           {!(f.recurrence || initial.kind === 'daily') && <Field label="Finalização (prazo)"><input type="date" value={f.due_date} min={f.start_date || undefined} onChange={set('due_date')} /></Field>}
           <Field label="Prioridade">
             <select value={f.priority} onChange={set('priority')} style={{ minWidth: 0 }}>{Object.entries(PRIORITY).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
