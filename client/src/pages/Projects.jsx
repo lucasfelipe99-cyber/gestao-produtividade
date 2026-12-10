@@ -281,7 +281,7 @@ function TaskRow({ t, people, call, stages }) {
       </div>
       {t.status !== 'done' && <button className={'pj-doing' + (t.status === 'doing' ? ' on' : '')} onClick={() => call(`/project-tasks/${t.id}`, 'PATCH', { status: t.status === 'doing' ? 'todo' : 'doing' })}>{t.status === 'doing' ? 'Fazendo' : 'A fazer'}</button>}
       <Assignees ids={t.assignee_ids || []} people={people} onChange={(ids) => call(`/project-tasks/${t.id}`, 'PATCH', { assignee_ids: ids })} />
-      <input type="date" className="pj-date pj-start" value={t.start_date || ''} max={t.due_date || undefined} title="Início" onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { start_date: e.target.value })} />
+      <input type="date" className="pj-date pj-start" value={t.start_date || ''} title="Início" onChange={(e) => { const v = e.target.value; call(`/project-tasks/${t.id}`, 'PATCH', v && t.due_date && t.due_date < v ? { start_date: v, due_date: v } : { start_date: v }); }} />
       <span className="muted small">→</span>
       <input type="date" className={'pj-date' + (isLate ? ' late' : '')} value={t.due_date || ''} min={t.start_date || undefined} title={isLate ? 'Atrasada' : 'Finalização (prazo)'} onChange={(e) => call(`/project-tasks/${t.id}`, 'PATCH', { due_date: e.target.value })} />
       {t.original_due_date && t.due_date && t.due_date > t.original_due_date && <span className="tag warn" title={`Prazo original ${fmtFull(t.original_due_date)} · adiada ${t.postpone_count || 1} vez(es)`}>adiada</span>}
