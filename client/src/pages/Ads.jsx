@@ -1030,6 +1030,14 @@ export function ImportSales({ onClose, biz }) {
             ))}</tbody>
           </table>
         </div>
+        {pv.mistura ? (
+          <div className="imp-block" style={{ borderLeft: '3px solid var(--warn, #d97706)', paddingLeft: 10 }}>
+            <b>Vendas de outro cliente barradas</b>
+            <p className="small" style={{ margin: '6px 0' }}><b>{intf(pv.mistura.linhas)}</b> linha(s) ({brl(pv.mistura.faturamento)}) têm anúncios que são de outro cliente. Elas não entram aqui: ficam guardadas na quarentena.</p>
+            <table className="plain-table small"><thead><tr><th>Conta do relatório</th><th>É de</th><th>Anúncios</th><th>Faturamento</th></tr></thead>
+              <tbody>{pv.mistura.contas.map((c) => <tr key={c.conta}><td>{c.conta}</td><td>{c.outro_cliente}</td><td>{c.anuncios}</td><td>{brl(c.faturamento)}</td></tr>)}</tbody></table>
+          </div>
+        ) : null}
         <div className="imp-block">
           <b>Vínculo com os anúncios</b>
           {pv.unmatched_count ? (<>

@@ -661,7 +661,34 @@ export function registerAds(app, { requireTab }) {
       lines++;
       if (!from || day < from) from = day; if (!to || day > to) to = day;
     }
-    if (!agg.size) throw new HttpError(400, unknownChan.size ? `Nenhum marketplace do arquivo está cadastrado: ${[...unknownChan].join(', ')}` : body.source === 'dashboard' ? 'Não encontrei vendas deste cliente no Dashboard nesse mês' : 'Não encontrei vendas no arquivo');
+    // trava contra mistura de clientes: venda com ID de anúncio que é de OUTRO cliente não entra neste cliente.
+    // Se metade ou mais dos anúncios vendidos de uma conta do relatório forem de outro cliente, a conta inteira fica de fora (e não é criada).
+    // O que fica de fora vai para a quarentena (sales_quarentena), guardado, até alguém decidir.
+    const proprios = new Set((await db.query(`SELECT channel_id, upper(ad_code) AS code FROM ads WHERE business_id=$1 AND NOT archived AND coalesce(ad_code,'') <> ''`, [businessId])).rows.map((r) => `${r.channel_id}|${r.code}`));
+    const doOutro = new Map();
+    for (const r of (await db.query(`SELECT a.channel_id, upper(a.ad_code) AS code, a.business_id, b.name FROM ads a JOIN businesses b ON b.id=a.business_id
+        WHERE a.company_id=$1 AND a.business_id <> $2 AND NOT a.archived AND NOT b.archived AND coalesce(a.ad_code,'') <> ''`, [u.company_id, businessId])).rows) {
+      const k = `${r.channel_id}|${r.code}`;
+      if (!proprios.has(k)) doOutro.set(k, { id: r.business_id, nome: r.name });
+    }
+    const outroDe = (a) => (a.code ? doOutro.get(`${a.ch}|${normCode(a.code)}`) : null) || null;
+    const porFonte = new Map();
+    for (const a of agg.values()) {
+      if (!a.code || !(a.gross || a.qty)) continue;
+      const k = `${a.ch}|${a.acc}`; const f = porFonte.get(k) || { total: 0, outros: 0, outro: null };
+      f.total++; const o = outroDe(a); if (o) { f.outros++; f.outro = o; }
+      porFonte.set(k, f);
+    }
+    const quarentena = [];
+    for (const [key, a] of agg) {
+      const f = porFonte.get(`${a.ch}|${a.acc}`);
+      const fonteToda = !!(f && f.outros && f.outros * 2 >= f.total);
+      const o = outroDe(a) || (fonteToda ? f.outro : null);
+      if (!o) continue;
+      quarentena.push({ ...a, outro: o, fonte_toda: fonteToda });
+      agg.delete(key);
+    }
+    if (!agg.size && !quarentena.length) throw new HttpError(400, unknownChan.size ? `Nenhum marketplace do arquivo está cadastrado: ${[...unknownChan].join(', ')}` : body.source === 'dashboard' ? 'Não encontrei vendas deste cliente no Dashboard nesse mês' : 'Não encontrei vendas no arquivo');
     // contas do relatório → contas do sistema
     const sources = new Map();
     for (const a of agg.values()) {
@@ -717,12 +744,23 @@ export function registerAds(app, { requireTab }) {
       if (!a.ad_id && realAd(a)) { const k = `${a.ch}|${a.acc}|${a.code}`; const m = unmatched.get(k) || { channel_id: a.ch, mkt: a.mkt, source: a.acc, code: a.code, sku: a.sku, title: a.title, gross: 0, qty: 0 }; m.gross += a.gross + a.cancel; m.qty += a.qty; unmatched.set(k, m); }
     }
     const existing = (await db.query(`SELECT count(*)::int AS n, COALESCE(sum(gross+cancel),0)::float AS fat FROM sales_daily WHERE business_id=$1 AND day BETWEEN $2 AND $3`, [businessId, from, to])).rows[0];
-    return { businessId, agg, sources: [...sources.values()], unmatched: [...unmatched.values()].sort((x, y) => y.gross - x.gross), from, to, lines, existing,
+    return { businessId, agg, quarentena, sources: [...sources.values()], unmatched: [...unmatched.values()].sort((x, y) => y.gross - x.gross), from, to, lines, existing,
       unknown_metrics: [...unknownMetric].map(([k, n]) => ({ k, n })), unknown_channels: [...unknownChan], channels: chans };
   }
+  const resumoMistura = (list) => {
+    if (!list.length) return null;
+    const contas = new Map();
+    for (const a of list) {
+      const k = `${a.mkt} · ${a.acc}`; const c = contas.get(k) || { conta: k, outro_cliente: a.outro.nome, linhas: 0, faturamento: 0, anuncios: new Set() };
+      c.linhas++; c.faturamento += a.gross + a.cancel; if (a.code) c.anuncios.add(a.code); contas.set(k, c);
+    }
+    return { linhas: list.length, faturamento: +list.reduce((s, a) => s + a.gross + a.cancel, 0).toFixed(2),
+      contas: [...contas.values()].map((c) => ({ ...c, faturamento: +c.faturamento.toFixed(2), anuncios: c.anuncios.size })) };
+  };
   const salesView = (p) => ({
     from: p.from, to: p.to, lines: p.lines, rows: p.agg.size, existing: p.existing,
     sources: p.sources.map((s) => ({ key: s.key, channel_id: s.channel_id, mkt: s.mkt, source: s.source, account: s.account, options: s.options, faturamento: +(s.gross + s.cancel).toFixed(2), bruto: +s.gross.toFixed(2), cancelamento: +s.cancel.toFixed(2), unidades: s.qty, anuncios: s.codes.size })),
+    mistura: resumoMistura(p.quarentena),
     unmatched: p.unmatched.slice(0, 200), unmatched_count: p.unmatched.length, unknown_metrics: p.unknown_metrics, unknown_channels: p.unknown_channels, channels: p.channels,
   });
   app.post('/api/sales/preview', T, wrap(async (req, res) => {
@@ -769,9 +807,24 @@ export function registerAds(app, { requireTab }) {
           AS x(ch, acc, ad, code, sku, title, cat, day, origin, ${MCOLS.join(', ')})`,
         [u.company_id, p.businessId, imp, A((a) => a.ch), A((a) => accOf.get(`${a.ch}|${a.acc}`)), A((a) => a.ad_id || null), A((a) => a.code), A((a) => a.sku), A((a) => a.title), A((a) => a.category),
           A((a) => a.day), A((a) => a.origin), ...MCOLS.map((m) => A((a) => +Number(a[m] || 0).toFixed(3)))]);
+      // quarentena: guarda o que foi barrado por mistura (reimportar o mesmo período substitui o que estava pendente)
+      if (p.quarentena.length) {
+        const fontes = [...new Set(p.quarentena.map((a) => `${a.ch}|${a.acc}`))];
+        await db.query(`DELETE FROM sales_quarentena WHERE business_id=$1 AND origem='importacao' AND status='pendente' AND day BETWEEN $2 AND $3
+          AND (channel_id::text || '|' || source_name) = ANY($4::text[])`, [p.businessId, p.from, p.to, fontes]);
+        for (const a of p.quarentena) {
+          const valores = Object.fromEntries(MCOLS.map((m) => [m, +Number(a[m] || 0).toFixed(3)]));
+          await db.query(`INSERT INTO sales_quarentena (company_id, business_id, outro_business_id, channel_id, source_name, ad_code, sku, title, day, origin, valores, gross, motivo)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+            [u.company_id, p.businessId, a.outro.id, a.ch, a.acc, a.code, a.sku, a.title, a.day, a.origin, JSON.stringify(valores), +(a.gross + a.cancel).toFixed(2),
+              a.fonte_toda ? `A conta "${a.acc}" do relatório vende anúncios de ${a.outro.nome}` : `O anúncio ${a.code} é de ${a.outro.nome}`]);
+        }
+        console.warn('[mistura de clientes]', JSON.stringify({ cliente: p.businessId, ...resumoMistura(p.quarentena) }));
+      }
       const linked = list.filter((a) => a.ad_id).length;
       const fat = list.reduce((s, a) => s + a.gross + a.cancel, 0);
-      const counts = { periodo: `${p.from} a ${p.to}`, linhas: list.length, vinculadas: linked, anuncios_criados: created, substituidas: del.rowCount, faturamento: +fat.toFixed(2) };
+      const mist = resumoMistura(p.quarentena);
+      const counts = { periodo: `${p.from} a ${p.to}`, linhas: list.length, ...(mist ? { barradas_mistura: mist } : {}), vinculadas: linked, anuncios_criados: created, substituidas: del.rowCount, faturamento: +fat.toFixed(2) };
       await db.query('UPDATE ad_imports SET counts=$2 WHERE id=$1', [imp, JSON.stringify(counts)]);
       return counts;
     });

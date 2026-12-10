@@ -448,3 +448,27 @@ describe('16. API do Claude', () => {
     assert.equal(reg.n, 1);
   });
 });
+
+describe('17. Vendas de outro cliente não entram (mistura de clientes)', () => {
+  const csv = (linhas) => 'data:text/csv;base64,' + Buffer.from(['Marketplace;Marketplace venda;SKU;Id anúncio;Data;Categoria;Sub Categoria;Valor completo;Type', ...linhas].join('\n')).toString('base64');
+  const linha = (conta, sku, code, valor) => `Mercado Livre;${conta};${sku};${code};2026-12-01;Faturamento;Bruto;${valor};Organico`;
+  it('anúncio da Beta no relatório da Alfa vai para a quarentena; conta do relatório que é da Beta nem é criada', async () => {
+    const body = { business_id: t.d.alfa, filename: 'vendas.csv', create_missing: false, data: csv([
+      linha('Conta', 'S1', 'MLB1', '100'), linha('Conta', 'S7', 'MLB7', '50'), linha('Conta', 'S2', 'MLB2', '30'),
+      linha('Beta Loja', 'S2', 'MLB2', '70') ]) };
+    const pv = await t.api('admin', '/sales/preview', { method: 'POST', body });
+    assert.equal(pv.status, 200, JSON.stringify(pv.json));
+    assert.equal(pv.json.mistura?.linhas, 2, 'as duas linhas do MLB2 (da Beta) ficam de fora');
+    assert.ok(!pv.json.sources.some((s) => s.source === 'Beta Loja'), 'a conta "Beta Loja" não aparece para ser criada');
+    const r = await t.api('admin', '/sales/apply', { method: 'POST', body });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const naAlfa = await t.one(`SELECT count(*)::int AS n, coalesce(sum(gross),0)::float AS fat FROM sales_daily WHERE business_id=$1 AND day='2026-12-01'`, [t.d.alfa]);
+    assert.deepEqual(naAlfa, { n: 2, fat: 150 });
+    const q = await t.one(`SELECT count(*)::int AS n, coalesce(sum(gross),0)::float AS fat FROM sales_quarentena WHERE business_id=$1 AND outro_business_id=$2`, [t.d.alfa, t.d.beta]);
+    assert.deepEqual(q, { n: 2, fat: 100 }, 'guardadas na quarentena, nada se perde');
+    assert.equal((await t.one(`SELECT count(*)::int AS n FROM mkt_accounts WHERE business_id=$1 AND name='Beta Loja'`, [t.d.alfa])).n, 0);
+    // reimportar o mesmo período não duplica a quarentena
+    await t.api('admin', '/sales/apply', { method: 'POST', body });
+    assert.equal((await t.one(`SELECT count(*)::int AS n FROM sales_quarentena WHERE business_id=$1`, [t.d.alfa])).n, 2);
+  });
+});

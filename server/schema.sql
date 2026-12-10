@@ -1241,3 +1241,25 @@ CREATE TABLE IF NOT EXISTS claude_api_log (
   erro TEXT
 );
 CREATE INDEX IF NOT EXISTS claude_api_log_em ON claude_api_log (company_id, em DESC);
+
+-- v69: vendas barradas por mistura de clientes (código de anúncio de outro cliente). Ficam guardadas aqui, fora dos números, até alguém decidir
+CREATE TABLE IF NOT EXISTS sales_quarentena (
+  id BIGSERIAL PRIMARY KEY,
+  company_id INT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  business_id INT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  outro_business_id INT REFERENCES businesses(id) ON DELETE SET NULL,
+  channel_id INT REFERENCES channels(id) ON DELETE SET NULL,
+  account_id INT,
+  source_name TEXT,
+  ad_code TEXT, sku TEXT, title TEXT,
+  day DATE NOT NULL,
+  origin TEXT,
+  valores JSONB NOT NULL DEFAULT '{}'::jsonb,
+  gross NUMERIC(14,2) NOT NULL DEFAULT 0,
+  tem_no_outro BOOLEAN,
+  motivo TEXT NOT NULL,
+  origem TEXT NOT NULL DEFAULT 'importacao',
+  status TEXT NOT NULL DEFAULT 'pendente',
+  em TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS sales_quarentena_biz ON sales_quarentena (business_id, day);
